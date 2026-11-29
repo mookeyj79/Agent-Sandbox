@@ -19,7 +19,7 @@ Done when `git status --short` shows nothing of this change left uncommitted.
 
 ## 2. Open the PR
 
-`git push -u origin <branch>`. If the branch already has an open PR (`gh pr view --json number,state`), use that one and go to step 3. Otherwise write the body with the `pr` skill, or as a short summary of what changed and why if it isn't installed, and create the PR with `gh pr create --base <default> --title ... --body-file <file>`.
+`git push -u origin <branch>`. If the branch already has an open PR (`gh pr view --json number,state`), use that one and go to step 3. Otherwise write the body with the `pr` skill, or as a short summary of what changed and why if it isn't installed, and create the PR with `gh pr create --base <default> --title ... --body-file <file>`. Then read its number back with `gh pr view --json number -q .number 2>/dev/null` and use that in steps 3 and 4: what `gh pr create` printed also holds gh's stderr notices (an uncommitted-changes warning, the `hint:` block), and passing it to `gh pr merge` fails with `invalid qualified head ref format`.
 
 To edit an existing body, read it with stderr dropped: `gh api repos/<owner>/<repo>/pulls/<n> --jq .body 2>/dev/null`. gh prints a `hint:` block on stderr for any PR call, and a reader that merges stderr into stdout (the REPL's `$`) writes the hint back into the body.
 
