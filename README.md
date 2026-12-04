@@ -49,7 +49,7 @@ First check the [requirements](#1-requirements). On Windows, that means Windows 
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.ps1)))
 ```
 
-**Ubuntu 24.04+ or Debian 13+:**
+**Ubuntu 24.04+ or Debian 13+**, or a distro built on them such as Linux Mint 22+:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.sh | bash
@@ -186,7 +186,7 @@ git clone https://github.com/mookeyj79/Claude-Sandbox.git
 echo "source $PWD/Claude-Sandbox/claude-sandbox.sh" >> ~/.bashrc   # or ~/.zshrc
 ```
 
-Other distros (Arch, openSUSE, Debian 12, ...): see [Install `sbx`](#2-install-sbx) for the tarball.
+On a distro built on Ubuntu or Debian (Linux Mint, Pop!_OS, ...), follow the steps for the release it's built on. Other distros (Arch, openSUSE, Debian 12, ...): see [Install `sbx`](#2-install-sbx) for the tarball.
 
 **macOS (Sonoma 14+, Apple silicon):** `brew trust docker/tap && brew install docker/tap/sbx git gh`, then steps 3–5 above.
 

@@ -105,6 +105,22 @@ nowhere() {
     [ -z "$(tool_calls 'sbx-releases')" ]
 }
 
+@test "Linux Mint on Ubuntu 24.04: installs as Ubuntu" {
+    printf 'ID=linuxmint\nVERSION_ID="22.1"\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=noble\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"linuxmint 22.1 (ubuntu noble): installing as ubuntu"* ]]
+    [ -n "$(tool_calls '^get-docker REPO_ONLY=1$')" ]
+    grep -qx docker-sbx "$FAKE_TOOLS_DIR/packages"
+}
+
+@test "LMDE on Debian 13: installs as Debian" {
+    printf 'ID=linuxmint\nVERSION_ID="7"\nID_LIKE=debian\nDEBIAN_CODENAME=trixie\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    install
+    [ "$status" -eq 0 ]
+    [ -n "$(tool_calls 'sbx-releases/releases/latest/download/DockerSandboxes-linux-amd64-ubuntu2404\.deb')" ]
+}
+
 @test "a re-run changes nothing" {
     install
     [ "$status" -eq 0 ]
@@ -296,6 +312,22 @@ nowhere() {
     install
     [ "$status" -eq 1 ]
     [[ "$output" == *"claude-sandbox install: Debian 12: the install supports Debian 13+ and Ubuntu 24.04+"* ]]
+    [ -z "$(tool_calls '^(apt-get|usermod)')" ]
+}
+
+@test "a derivative of an old Ubuntu, or of no known base, stops before installing anything" {
+    printf 'ID=linuxmint\nVERSION_ID="21.3"\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=jammy\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    install
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"claude-sandbox install: linuxmint 21.3 (ubuntu jammy): the install supports"* ]]
+    printf 'ID=linuxmint\nVERSION_ID="22"\nID_LIKE="ubuntu debian"\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    install
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"(ubuntu release unknown): the install supports"* ]]
+    os arch ""
+    install
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"claude-sandbox install: arch: the install supports"* ]]
     [ -z "$(tool_calls '^(apt-get|usermod)')" ]
 }
 
