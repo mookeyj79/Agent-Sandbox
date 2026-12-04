@@ -34,7 +34,7 @@ Describe 'claude' {
         New-Item -ItemType Directory -Force (Join-Path $store 'projects/p') | Out-Null
         claude --resume 6>$null
         $calls = Get-SbxCall
-        ($calls -like 'create --name *')[0] | Should -BeLike "create --name $key-???? claude $project *"
+        ($calls -like 'create --no-input --name *')[0] | Should -BeLike "create --no-input --name $key-???? claude $project *"
         $calls -like 'exec * bash /tmp/claude-sandbox/setup.sh - - -' | Should -Not -BeNullOrEmpty
         $calls -like 'exec * claude --resume' | Should -Not -BeNullOrEmpty
         $calls -like "cp *sandbox $key-????:/tmp/claude-sandbox" | Should -Not -BeNullOrEmpty
@@ -67,6 +67,14 @@ Describe 'claude' {
         $env:CLAUDE_SANDBOX_SHARE_HISTORY = '0'
         claude 6>$null
         Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeLike '*claude-history*'
+    }
+
+    It 'creates the history folder before mounting it, so sbx has nothing to ask' {
+        Remove-Item (Join-Path $env:LOCALAPPDATA 'claude-sandbox') -Recurse -Force -ErrorAction SilentlyContinue
+        $out = (claude 6>&1) -join "`n"
+        Test-Path (Join-Path $env:LOCALAPPDATA 'claude-sandbox\history') | Should -BeTrue
+        @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 1
+        $out | Should -Not -Match "couldn't mount earlier sessions"
     }
 
     It 'starts without the mounts if sbx rejects them' {
