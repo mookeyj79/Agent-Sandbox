@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-#  install.sh: the install for Debian 13+ and Ubuntu 24.04+ (see GLOSSARY.md).
+#  install.sh: the install for Debian 13+ and Ubuntu 24.04+, and distros built on
+#  them such as Linux Mint 22+ (see GLOSSARY.md).
 #
 #    curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.sh | bash
 #
@@ -62,17 +63,33 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 # --- Platform -------------------------------------------------------------------------
-unsupported="the install supports Debian 13+ and Ubuntu 24.04+; on other systems follow the README's Setup by hand"
+unsupported="the install supports Debian 13+ and Ubuntu 24.04+, and distros built on them; on other systems follow the README's Setup by hand"
 command -v apt-get >/dev/null 2>&1 || die "apt-get not found: $unsupported"
 [ -r "$OS_RELEASE" ] || die "can't read $OS_RELEASE: $unsupported"
-# shellcheck disable=SC1090  # os-release is the system's, read in a subshell
-DISTRO=$(. "$OS_RELEASE" && printf '%s' "${ID:-}")
+# os_release KEY: a value from os-release (the system's, read in a subshell)
 # shellcheck disable=SC1090
-DISTRO_VERSION=$(. "$OS_RELEASE" && printf '%s' "${VERSION_ID:-0}")
+os_release() { (. "$OS_RELEASE" && printf '%s' "${!1:-}"); }
+DISTRO=$(os_release ID)
+DISTRO_VERSION=$(os_release VERSION_ID)
 case "$DISTRO" in
-    debian) version_ge "$DISTRO_VERSION" 13 || die "Debian $DISTRO_VERSION: $unsupported" ;;
-    ubuntu) version_ge "$DISTRO_VERSION" 24.04 || die "Ubuntu $DISTRO_VERSION: $unsupported" ;;
-    *) die "${DISTRO:-this distro}: $unsupported" ;;
+    debian) version_ge "${DISTRO_VERSION:-0}" 13 || die "Debian $DISTRO_VERSION: $unsupported" ;;
+    ubuntu) version_ge "${DISTRO_VERSION:-0}" 24.04 || die "Ubuntu $DISTRO_VERSION: $unsupported" ;;
+    *)
+        # A derivative (Linux Mint, Pop!_OS, LMDE, ...): its own version means nothing to sbx, so
+        # judge the Ubuntu or Debian release it is built on, by codename. Old codenames are listed,
+        # so a release newer than this script still passes.
+        case " $(os_release ID_LIKE) " in
+            *" ubuntu "*) base=ubuntu codename=$(os_release UBUNTU_CODENAME)
+                old="trusty xenial bionic cosmic disco eoan focal groovy hirsute impish jammy kinetic lunar mantic" ;;
+            *" debian "*) base=debian codename=$(os_release DEBIAN_CODENAME)
+                old="jessie stretch buster bullseye bookworm" ;;
+            *) die "${DISTRO:-this distro}: $unsupported" ;;
+        esac
+        what="${DISTRO:-this distro} ${DISTRO_VERSION} ($base ${codename:-release unknown})"
+        case " $old " in *" ${codename:-?} "*) die "$what: $unsupported" ;; esac
+        [ -n "$codename" ] || die "$what: $unsupported"
+        step "$what: installing as $base"
+        DISTRO=$base ;;
 esac
 ARCH=$(dpkg --print-architecture)
 case "$ARCH" in amd64 | arm64) ;; *) die "sbx has no build for $ARCH" ;; esac
