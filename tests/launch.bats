@@ -30,7 +30,7 @@ host_claude() {
     mkdir -p "$store/projects/p"; echo s0 > "$store/projects/p/s0.jsonl"
     run claude --resume
     [ "$status" -eq 0 ]
-    [[ "$(calls_matching '^create ')" == "create --name $key-"*" claude $project "* ]]
+    [[ "$(calls_matching '^create ')" == "create --no-input --name $key-"*" claude $project "* ]]
     [[ "$(calls_matching '^exec ')" == *"bash /tmp/claude-sandbox/setup.sh - - -"* ]]
     [[ "$(calls_matching '^exec ')" == *" claude --resume" ]]
     [ -n "$(calls_matching "^cp .*/sandbox $key-[a-z0-9]{4}:/tmp/claude-sandbox\$")" ]
@@ -70,6 +70,15 @@ host_claude() {
     : > "$FAKE_SBX_DIR/calls"
     CLAUDE_SANDBOX_SHARE_HISTORY=0 run claude
     [[ "$(calls_matching '^create ')" != *"claude-history"* ]]
+}
+
+@test "creates the history folder before mounting it, so sbx has nothing to ask" {
+    rm -rf "$XDG_DATA_HOME/claude-sandbox"
+    run claude
+    [ "$status" -eq 0 ]
+    [ -d "$XDG_DATA_HOME/claude-sandbox/history" ]
+    [ "$(calls_matching '^create ' | wc -l)" -eq 1 ]
+    [[ "$output" != *"couldn't mount earlier sessions"* ]]
 }
 
 @test "starts without the mounts if sbx rejects them" {

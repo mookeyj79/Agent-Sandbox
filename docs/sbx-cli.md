@@ -264,11 +264,44 @@ The install counts you as signed in only on an `Authentication <mark> authentica
 
 `-f` / `--force` overwrites an existing secret without asking, so the install runs `sbx secret set github --command 'gh auth token' -f --no-input` on every run. `-t` puts the value in shell history. `sbx secret set github --command --help` doesn't show help: it stores `--help` as the command, and the verify step fails.
 
+## `sbx create`
+
+The wrappers run `sbx create --no-input --name <name> claude <workspace> [<host>:<path>:ro ...]`. Real output from sbx 0.55.0 on Linux Mint, with the wrappers' two history mounts:
+
+```
+❯ sbx create --name sbx-test claude "$PWD" \
+    "$HOME/.local/share/claude-sandbox/history:/claude-history-sandbox:ro" \
+    "$HOME/.claude/projects:/claude-history-host:ro"
+
+    ○ claude — now ships as a kit; resolving docker.io/sbx/claude:latest
+
+  Workspace directory /home/<user>/.local/share/claude-sandbox/history does not exist. Would you like to create it? (y/N) y
+
+  Created workspace directory /home/<user>/.local/share/claude-sandbox/history
+
+  SANDBOX
+    Name:       sbx-test
+    Agent:      claude
+    Kit:        docker.io/sbx/claude@sha256:50775e14...
+    Workspace:  ~/Dev/<project> (rw)
+                ~/.local/share/claude-sandbox/history → /claude-history-sandbox (ro)
+                ~/.claude/projects → /claude-history-host (ro)
+    ...
+
+  IMAGE
+    ✓ image — ready
+
+    ✓ Created sandbox sbx-test
+        try: sbx run --name sbx-test
+```
+
+**A missing mount folder:** sbx asks before creating it, as above. The wrappers hide `create`'s output, so without `--no-input` that question was invisible and the first `claude` on a new machine waited forever. The wrappers now create the history folder first, and pass `--no-input` so any other question fails at once. What `--no-input` prints for this question isn't captured; the fake sbx uses the generic message from [`sbx skills add`](#sbx-skills-add).
+
 ## Not captured yet
 
 The wrappers also call these. Their behaviour is known only from the wrappers working in practice, not from captured `--help` or error output:
 
-- `sbx create --name <name> claude <workspace> [<host>:<path>:ro ...]`: the extra mounts fail on `sbx` older than 0.51.0, and the wrappers retry without them.
+- `sbx create` with mounts on `sbx` older than 0.51.0: the mounts fail, and the wrappers retry without them.
 - `sbx cp <src> <dest>`: one side is `<sandbox>:<path>`. Files copied in arrive owned by root.
 - `sbx exec [-it] <sandbox> <command...>`: used instead of `sbx run`, which always adds `--dangerously-skip-permissions`.
 - `sbx stop <sandbox>` and `sbx rm --force <sandbox>`.

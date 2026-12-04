@@ -318,19 +318,21 @@ _claude_sandbox_main() {
     # Read-only views of earlier sessions. sandbox/setup.sh tells Claude where they are.
     local mounts=()
     if [ "${CLAUDE_SANDBOX_SHARE_HISTORY:-1}" != "0" ]; then
+        # sbx asks before creating a missing mount folder, and with --no-input fails instead.
+        mkdir -p "$(_claude_sandbox_store_root)"
         mounts+=("$(_claude_sandbox_hostpath "$(_claude_sandbox_store_root)"):/claude-history-sandbox:ro")
         [ -d "$HOME/.claude/projects" ] &&
             mounts+=("$(_claude_sandbox_hostpath "$HOME/.claude/projects"):/claude-history-host:ro")
     fi
 
     echo "$_CLAUDE_SANDBOX_TAG: starting $name" >&2
-    if ! out="$(sbx create --name "$name" claude "$(_claude_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
+    if ! out="$(sbx create --no-input --name "$name" claude "$(_claude_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
         # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
         [ "${#mounts[@]}" -gt 0 ] || { echo "$out" >&2; return 1; }
         echo "$_CLAUDE_SANDBOX_TAG: couldn't mount earlier sessions, starting without them: $out" >&2
         echo "claude-sandbox: these mounts need sbx 0.51.0 or newer. Check with: sbx version" >&2
         sbx rm --force "$name" >/dev/null 2>&1
-        if ! out="$(sbx create --name "$name" claude "$(_claude_sandbox_hostpath "$PWD")" 2>&1)"; then
+        if ! out="$(sbx create --no-input --name "$name" claude "$(_claude_sandbox_hostpath "$PWD")" 2>&1)"; then
             echo "$out" >&2
             return 1
         fi

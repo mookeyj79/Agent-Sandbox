@@ -334,19 +334,21 @@ function claude {
     # Read-only views of earlier sessions. sandbox/setup.sh tells Claude where they are.
     $mounts = @()
     if ($env:CLAUDE_SANDBOX_SHARE_HISTORY -ne '0') {
+        # sbx asks before creating a missing mount folder, and with --no-input fails instead.
+        New-Item -ItemType Directory -Force -Path $script:ClaudeSandboxStore | Out-Null
         $mounts += "${script:ClaudeSandboxStore}:/claude-history-sandbox:ro"
         $hostSessions = Join-Path $HOME '.claude\projects'
         if (Test-Path $hostSessions) { $mounts += "${hostSessions}:/claude-history-host:ro" }
     }
 
     Write-Host "$($script:ClaudeSandboxTag): starting $name" -ForegroundColor DarkGray
-    $out = & sbx create --name $name claude $path @mounts 2>&1
+    $out = & sbx create --no-input --name $name claude $path @mounts 2>&1
     if ($LASTEXITCODE -ne 0 -and $mounts.Count -gt 0) {
         # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
         Write-Host "$($script:ClaudeSandboxTag): couldn't mount earlier sessions, starting without them: $out" -ForegroundColor Yellow
         Write-Host "claude-sandbox: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
         & sbx rm --force $name *> $null
-        $out = & sbx create --name $name claude $path 2>&1
+        $out = & sbx create --no-input --name $name claude $path 2>&1
     }
     if ($LASTEXITCODE -ne 0) { $out | Write-Host; return }
 
