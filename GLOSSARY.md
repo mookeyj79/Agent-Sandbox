@@ -1,6 +1,6 @@
-# Claude Sandbox
+# Agent Sandbox
 
-Running Claude Code in a throwaway Docker Sandbox per launch, while keeping session history and skills as if it ran on the host.
+Running a coding agent (Claude Code, OpenCode) in a throwaway Docker Sandbox per launch, while keeping session history and skills as if it ran on the host.
 
 ## Language
 
@@ -9,7 +9,7 @@ A coding agent a sandbox runs, named by its sbx agent id (`claude`, `opencode`).
 _Avoid_: environment, tool, harness, `code` (for Claude Code)
 
 **Wrapper**:
-The `claude` function a user's shell loads (bash/zsh or PowerShell) that replaces running Claude on the host with running it in a fresh sandbox. There are two, and they must behave the same.
+The shell functions a user's shell loads (bash/zsh or PowerShell): `agent-sandbox`, plus `<id>` and `<id>-local` for each chosen agent. They replace running an agent on the host with running it in a fresh sandbox. There are two, and they must behave the same.
 _Avoid_: launcher, script
 
 **Install**:
@@ -17,11 +17,11 @@ The re-runnable `install.sh` / `install.ps1` that readies a machine to run the w
 _Avoid_: setup (that's `sandbox/setup.sh`), bootstrap (Nowhere's), installer
 
 **Project**:
-The host folder `claude` was run from. Sessions, history and sandbox names all belong to a project.
+The host folder an agent was launched from. Sessions, history and sandbox names all belong to a project.
 _Avoid_: workspace, repo
 
 **Project key**:
-The name of a project in the history store, derived from its folder path. Both wrappers must give the same key for the same folder.
+The name of a project in the history store, derived from its folder path. It doesn't depend on the agent. Both wrappers must give the same key for the same folder.
 _Avoid_: base, base name, hash
 
 **History store**:
@@ -29,15 +29,15 @@ The host folder holding each project's saved sessions and prompt history, so `--
 _Avoid_: backup, cache
 
 **Earlier sessions**:
-Read-only views of the history store (and the host's own sessions) mounted into a sandbox so Claude can look things up in past chats.
+Read-only views of the history store (and the host's own sessions) mounted into a sandbox so the agent can look things up in past chats.
 _Avoid_: shared history
 
 **Prepare (a sandbox)**:
-Copy this repo's `sandbox/` folder and the project's history into a new sandbox, then run `sandbox/setup.sh` once. If any step fails, Claude isn't started.
+Copy this repo's `sandbox/` folder and the project's history into a new sandbox, then run `sandbox/setup.sh` once. If any step fails, the agent isn't started.
 _Avoid_: setup (that's the script), init, bootstrap
 
 **Staging folder**:
-`/tmp/claude-sandbox` inside a sandbox, where prepare puts `sandbox/` and the project's history (`history/`). It's the only path the wrappers and `sandbox/setup.sh` both know.
+`/tmp/agent-sandbox` inside a sandbox, where prepare puts `sandbox/` and the project's history (`history/`). It's the only path the wrappers and `sandbox/setup.sh` both know.
 
 **Close (a sandbox)**:
 Save a sandbox's history to the history store, then delete it. If the save fails, the sandbox is kept, stopped, instead.
