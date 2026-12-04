@@ -130,8 +130,24 @@ apt_install git curl ca-certificates
 # so a gh from dpkg without that repository is replaced; a gh installed some other way is kept.
 GH_LIST=$APT_DIR/sources.list.d/github-cli.list
 GH_KEY=$APT_DIR/keyrings/githubcli-archive-keyring.gpg
+GH_URI=https://cli.github.com/packages
+# gh_listed_elsewhere: another sources file (Nowhere's nowhere-gh.sources, a hand-made one) lists
+# GitHub's repository; it's kept, since apt refuses two entries for one URI with different keys
+GH_OTHER=""
+gh_listed_elsewhere() {
+    local f
+    for f in "$APT_DIR"/sources.list "$APT_DIR"/sources.list.d/*; do
+        { [ -f "$f" ] && [ "$f" != "$GH_LIST" ]; } || continue
+        grep -qF -- "$GH_URI" "$f" && GH_OTHER=$f && return 0
+    done
+    return 1
+}
 if command -v gh >/dev/null 2>&1 && ! dpkg -s gh >/dev/null 2>&1; then
     step "gh: installed outside apt; keeping it"
+elif gh_listed_elsewhere; then
+    [ ! -f "$GH_LIST" ] || die "$GH_LIST and $GH_OTHER both list GitHub's gh repository, so apt refuses to run. Remove this install's copy: sudo rm -f $GH_LIST $GH_KEY, then re-run"
+    step "gh: GitHub's apt repository is already listed in $GH_OTHER; keeping it"
+    apt_install gh
 elif [ -f "$GH_LIST" ]; then
     apt_install gh
 else
