@@ -271,6 +271,26 @@ nowhere() {
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
 }
 
+@test "GitHub's repository listed by another file (Nowhere's) is kept, not added twice" {
+    mkdir -p "$CLAUDE_SANDBOX_APT_DIR/sources.list.d"
+    printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"already listed in $CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"* ]]
+    [ ! -e "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list" ]
+    [ -z "$(tool_calls 'githubcli-archive-keyring')" ]
+    grep -qx gh "$FAKE_TOOLS_DIR/packages"
+}
+
+@test "GitHub's repository listed twice stops with the command that fixes apt" {
+    ready
+    printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"
+    install
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"claude-sandbox install: $CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list and $CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources both list"* ]]
+    [[ "$output" == *"sudo rm -f $CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list"* ]]
+}
+
 @test "the distro's gh is replaced by GitHub's" {
     ready
     rm "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
