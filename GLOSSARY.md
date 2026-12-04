@@ -4,6 +4,10 @@ Running Claude Code in a throwaway Docker Sandbox per launch, while keeping sess
 
 ## Language
 
+**Agent**:
+A coding agent a sandbox runs, named by its sbx agent id (`claude`, `opencode`). Each sandbox runs one agent.
+_Avoid_: environment, tool, harness, `code` (for Claude Code)
+
 **Wrapper**:
 The `claude` function a user's shell loads (bash/zsh or PowerShell) that replaces running Claude on the host with running it in a fresh sandbox. There are two, and they must behave the same.
 _Avoid_: launcher, script
