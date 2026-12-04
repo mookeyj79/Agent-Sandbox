@@ -201,6 +201,17 @@ sbx has no `whoami` or status command, and `sbx login --no-input` fails the same
     try: echo "$DOCKER_PAT" | sbx login --username <user> --password-stdin
 ```
 
+`sbx login` when you're already signed in says so. On Linux Mint 22.3 (sbx version not recorded) it also printed a warning about sbx's schedule service:
+
+```
+❯ sbx login
+
+  You are signed in [username: <user>]
+  warning: schedule credential exchange failed: the schedule service could not verify your Docker sign-in
+```
+
+The sign-in itself worked: the install then finished and sandboxes started. Nothing here uses sbx's schedule service, so the warning can be ignored.
+
 `sbx diagnose` is what reports both the sign-in and the global network policy, in its CONNECTION section. It takes a few seconds:
 
 ```
