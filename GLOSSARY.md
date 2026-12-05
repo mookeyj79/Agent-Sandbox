@@ -8,6 +8,10 @@ Running a coding agent (Claude Code, OpenCode) in a throwaway Docker Sandbox per
 A coding agent a sandbox runs, named by its sbx agent id (`claude`, `opencode`). Each sandbox runs one agent.
 _Avoid_: environment, tool, harness, `code` (for Claude Code)
 
+**Chosen agents**:
+The agents whose `<id>` and `<id>-local` commands the wrapper defines, picked at install. Choosing an agent only adds its commands: any agent can still be run with `agent-sandbox --agent <id>`.
+_Avoid_: installed agents, enabled agents
+
 **Wrapper**:
 The shell functions a user's shell loads (bash/zsh or PowerShell): `agent-sandbox`, plus `<id>` and `<id>-local` for each chosen agent. They replace running an agent on the host with running it in a fresh sandbox. There are two, and they must behave the same.
 _Avoid_: launcher, script
