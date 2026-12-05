@@ -25,6 +25,26 @@ setup() {
     export FAKE_TOOLS_DIR="$BATS_TEST_TMPDIR/tools"
     mkdir -p "$FAKE_TOOLS_DIR"
     ln -s "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/opencode"
+    # Stand-in for curl: serves $FAKE_TOOLS_DIR/web/<host>/<path> (none to start with, so every
+    # fetch fails as if offline), and fails for a host listed in $FAKE_TOOLS_DIR/down.
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
+#!/bin/sh
+out="" url=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out=$2; shift ;;
+        -H|--max-time) shift ;;
+        http*) url=$1 ;;
+    esac
+    shift
+done
+echo "curl [$url]" >> "$FAKE_TOOLS_DIR/calls"
+path="${url#*://}"
+grep -qx "${path%%/*}" "$FAKE_TOOLS_DIR/down" 2>/dev/null && exit 6
+[ -f "$FAKE_TOOLS_DIR/web/$path" ] || exit 22
+if [ -n "$out" ]; then cp "$FAKE_TOOLS_DIR/web/$path" "$out"; else cat "$FAKE_TOOLS_DIR/web/$path"; fi
+SH
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
     PATH="$BATS_TEST_TMPDIR/bin:$PATH"
     echo '{"model":"keep-me","effortLevel":"high","permissions":{"defaultMode":"bypassPermissions"}}' > "$HOME/.claude/settings.json"
 }
@@ -524,7 +544,45 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     ! grep -q 'Earlier sessions' "$oc/AGENTS.md"
 }
 
-@test "--save for OpenCode writes nothing yet and succeeds, so close deletes the sandbox" {
+# A stored OpenCode session $1 (an exported session file in the staged history), last updated at $2.
+stored_session() {
+    chmod u+w "$stage/history"
+    printf '{"info":{"id":"%s","time":{"updated":%s}},"messages":[]}\n' "$1" "$2" > "$stage/history/$1.json"
+}
+# The sessions `opencode session list` reports: pairs of id and updated.
+sessions() {
+    local json="" sep=""
+    while [ $# -gt 0 ]; do json="$json$sep{\"id\":\"$1\",\"updated\":$2}"; sep=,; shift 2; done
+    echo "[$json]" > "$FAKE_TOOLS_DIR/sessions.json"
+}
+calls_of() { grep -F "opencode [session] [$1]" "$FAKE_TOOLS_DIR/calls" 2>/dev/null || true; }
+
+@test "OpenCode prepare imports the stored sessions into the project, oldest first" {
+    stored_session ses_b 300; stored_session ses_a 100; stored_session ses_c 200
+    mkdir -p "$BATS_TEST_TMPDIR/project"; cd "$BATS_TEST_TMPDIR/project"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    local p="$BATS_TEST_TMPDIR/project"
+    [ "$(calls_of import)" = "opencode [session] [import] [$stage/history/ses_a.json] [--directory] [$p]
+opencode [session] [import] [$stage/history/ses_c.json] [--directory] [$p]
+opencode [session] [import] [$stage/history/ses_b.json] [--directory] [$p]" ]
+}
+
+@test "OpenCode prepare with an empty store imports nothing" {
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ -z "$(calls_of import)" ]
+}
+
+@test "OpenCode prepare fails if a session can't be imported" {
+    stored_session ses_a 100
+    echo 1 > "$FAKE_TOOLS_DIR/opencode-exit"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"couldn't restore"* ]]
+}
+
+@test "--save for OpenCode with no sessions writes nothing and succeeds, so close deletes the sandbox" {
     fake_sudo
     run bash "$stage/setup.sh" --agent opencode --save
     [ "$status" -eq 0 ]
@@ -665,4 +723,230 @@ SH
     credentials 3600 fresh > "$HOME/.claude/.credentials.json"
     bash "$stage/setup.sh" --agent opencode --save
     [ -z "$(ls -A "$stage/claude-subscription-out")" ]
+}
+
+# ---- OpenCode update: the newest 2.x from the npm registry -----------------------------------
+
+reg="registry.npmjs.org"
+# The npm registry's @opencode/cli, with these versions ($@), each naming its Linux binaries.
+npm_versions() {
+    local v vs=""
+    for v; do
+        vs="$vs${vs:+,}\"$v\": {\"optionalDependencies\": {\"@opencode/cli-linux-x64\": \"$v\", \"@opencode/cli-linux-x64-musl\": \"$v\", \"@opencode/cli-linux-arm64\": \"$v\"}}"
+    done
+    mkdir -p "$FAKE_TOOLS_DIR/web/$reg/@opencode"
+    echo "{\"versions\": {$vs}}" > "$FAKE_TOOLS_DIR/web/$reg/@opencode/cli"
+}
+# opencode.ai answers, so `opencode upgrade` is used.
+installer_up() { mkdir -p "$FAKE_TOOLS_DIR/web/opencode.ai"; echo installer > "$FAKE_TOOLS_DIR/web/opencode.ai/install"; }
+upgrades() { grep '^opencode \[upgrade\]' "$FAKE_TOOLS_DIR/calls" || true; }
+
+@test "updates OpenCode to the newest 2.x, never to 3.x or a prerelease" {
+    installer_up
+    npm_versions 2.4.4 2.9.9 2.10.0 2.11.0-beta.1 3.0.0
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ "$(upgrades)" = 'opencode [upgrade] [2.10.0]' ]
+}
+
+@test "leaves OpenCode alone when it is already the newest 2.x" {
+    installer_up
+    npm_versions 2.4.4 3.0.0
+    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ -z "$(upgrades)" ]
+}
+
+@test "a failed or timed-out OpenCode update only warns, keeping the kit's version" {
+    installer_up
+    npm_versions 2.4.4 2.5.0
+    local code
+    for code in 1 124; do
+        echo "$code" > "$FAKE_TOOLS_DIR/opencode-exit"
+        echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+        run bash "$stage/setup.sh" --agent opencode
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"WARNING: couldn't update OpenCode to 2.5.0, continuing with 2.4.4. To retry: opencode upgrade 2.5.0"* ]]
+    done
+}
+
+@test "an unreachable npm registry only warns, and nothing is upgraded" {
+    installer_up
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: couldn't find OpenCode 2.x on the npm registry"* ]]
+    [ -z "$(upgrades)" ]
+}
+
+# The Linux binary package for version $1 on the npm registry, its bin/opencode printing $2.
+npm_binary() {
+    local arch p="$BATS_TEST_TMPDIR/pkg"
+    case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=x64 ;; esac
+    mkdir -p "$p/package/bin" "$FAKE_TOOLS_DIR/web/$reg/@opencode/cli-linux-$arch" "$FAKE_TOOLS_DIR/web/$reg/tarballs"
+    printf '#!/bin/sh\necho %s\n' "$2" > "$p/package/bin/opencode"
+    tar -czf "$FAKE_TOOLS_DIR/web/$reg/tarballs/oc.tgz" -C "$p" package
+    echo "{\"dist\": {\"tarball\": \"https://$reg/tarballs/oc.tgz\"}}" > "$FAKE_TOOLS_DIR/web/$reg/@opencode/cli-linux-$arch/$1"
+}
+
+@test "takes OpenCode's binary from the npm registry when opencode.ai is unreachable" {
+    # A copy, not the link to the shared fake, since the update replaces it.
+    rm "$BATS_TEST_TMPDIR/bin/opencode"
+    cp "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/opencode"
+    echo opencode.ai > "$FAKE_TOOLS_DIR/down"
+    npm_versions 2.4.4 2.5.0 3.0.0
+    npm_binary 2.5.0 "new opencode 2.5.0"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [[ "$output" != *WARNING* ]]
+    [ -z "$(upgrades)" ]
+    [ "$("$BATS_TEST_TMPDIR/bin/opencode")" = "new opencode 2.5.0" ]
+}
+
+@test "a failed npm fallback only warns, keeping the kit's OpenCode" {
+    echo opencode.ai > "$FAKE_TOOLS_DIR/down"
+    npm_versions 2.4.4 2.5.0
+    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: couldn't update OpenCode to 2.5.0, continuing with 2.4.4"* ]]
+    [ "$(readlink "$BATS_TEST_TMPDIR/bin/opencode")" = "$REPO_ROOT/tests/fake-tools/opencode" ]
+}
+
+@test "--save for OpenCode exports only the sessions changed since they were imported" {
+    fake_sudo
+    stored_session ses_a 100; stored_session ses_b 200
+    # An import sets updated to the time of the import.
+    sessions ses_a 1000 ses_b 1001
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    # ses_b continued, ses_c new, ses_a untouched.
+    sessions ses_a 1000 ses_b 1500 ses_c 1600
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -eq 0 ]
+    [ "$(ls "$stage/out")" = "ses_b.json
+ses_c.json" ]
+    [ "$(jq -r .info.time.updated "$stage/out/ses_b.json")" = 1500 ]
+    [ "$(jq -r .info.id "$stage/out/ses_c.json")" = ses_c ]
+    [ -z "$(calls_of export | grep ses_a)" ]
+}
+
+@test "--save for OpenCode skips a session no newer than its stored copy" {
+    fake_sudo
+    stored_session ses_a 500
+    sessions ses_a 500 ses_b 600
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -eq 0 ]
+    [ "$(ls "$stage/out")" = ses_b.json ]
+}
+
+@test "--save for OpenCode fails when a session can't be exported, so the wrapper keeps the sandbox" {
+    fake_sudo
+    sessions ses_a 100
+    touch "$FAKE_TOOLS_DIR/export-fails"
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"couldn't save opencode's history"* ]]
+}
+
+@test "--save for OpenCode fails when the sessions can't be listed" {
+    fake_sudo
+    echo 1 > "$FAKE_TOOLS_DIR/opencode-exit"
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -ne 0 ]
+}
+
+# ---- Ollama -------------------------------------------------------------------------------
+# A stand-in Ollama server behind curl. With a status, curl gets that HTTP status and body (the
+# sbx proxy answers a dead server with 502); without one, nothing answers (curl exits 7). Each
+# Ollama URL asked for is logged to $FAKE_TOOLS_DIR/curl-urls. Any other URL goes to setup()'s
+# web stand-in, where OpenCode is already the newest 2.x, so the update stays quiet.
+fake_ollama() {
+    [ $# -gt 0 ] && printf '%s' "$1" > "$FAKE_TOOLS_DIR/ollama-status"
+    [ $# -gt 1 ] && printf '%s' "$2" > "$FAKE_TOOLS_DIR/ollama-body"
+    npm_versions 2.4.4
+    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    mv "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/curl-web"
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
+#!/usr/bin/env bash
+out=/dev/stdout fmt="" url="" args=("$@")
+while [ $# -gt 0 ]; do
+    case "$1" in -o) out=$2; shift 2 ;; -w) fmt=$2; shift 2 ;; -H|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+done
+[[ "$url" == */api/tags ]] || exec "$(dirname "$0")/curl-web" "${args[@]}"
+echo "$url" >> "$FAKE_TOOLS_DIR/curl-urls"
+if [ ! -f "$FAKE_TOOLS_DIR/ollama-status" ]; then
+    [ -n "$fmt" ] && printf '000'
+    echo "curl: (7) Failed to connect" >&2
+    exit 7
+fi
+cat "$FAKE_TOOLS_DIR/ollama-body" > "$out" 2>/dev/null
+[ -n "$fmt" ] && cat "$FAKE_TOOLS_DIR/ollama-status"
+exit 0
+SH
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+}
+tags='{"models":[{"name":"qwen3:8b","model":"qwen3:8b"},{"name":"gpt-oss:20b","model":"gpt-oss:20b"}]}'
+kit_opencode_json() {
+    mkdir -p "$oc"
+    echo '{"$schema":"https://opencode.ai/config.json","provider":{"kit":{"name":"Kit"}},"share":"disabled"}' > "$oc/opencode.json"
+}
+
+@test "Ollama: localhost becomes host.docker.internal, and on 200 OpenCode gets an ollama provider listing its models" {
+    fake_ollama 200 "$tags"
+    kit_opencode_json
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(cat "$FAKE_TOOLS_DIR/curl-urls")" = http://host.docker.internal:11434/api/tags ]
+    [ "$(jq -r .provider.ollama.npm "$oc/opencode.json")" = @ai-sdk/openai-compatible ]
+    [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://host.docker.internal:11434/v1 ]
+    [ "$(jq -r '.provider.ollama.models | keys_unsorted | join(" ")' "$oc/opencode.json")" = "qwen3:8b gpt-oss:20b" ]
+    # Beside the kit's own providers and settings; no default model set.
+    [ "$(jq -r .provider.kit.name "$oc/opencode.json")" = Kit ]
+    [ "$(jq -r .share "$oc/opencode.json")" = disabled ]
+    [ "$(jq -r '.model // "none"' "$oc/opencode.json")" = none ]
+    [[ "$output" != *WARNING* ]]
+}
+
+@test "Ollama: 127.0.0.1 is rewritten too, and any other address is used as is" {
+    fake_ollama 200 "$tags"
+    bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=127.0.0.1:11500 2>/dev/null
+    bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=192.168.1.20:11434 2>/dev/null
+    [ "$(cat "$FAKE_TOOLS_DIR/curl-urls")" = "http://host.docker.internal:11500/api/tags
+http://192.168.1.20:11434/api/tags" ]
+    [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://192.168.1.20:11434/v1 ]
+}
+
+@test "Ollama: unset, set but empty, or 'unset' does nothing" {
+    fake_ollama 200 "$tags"
+    kit_opencode_json
+    cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+    for s in AGENT_SANDBOX_OLLAMA- AGENT_SANDBOX_OLLAMA= AGENT_SANDBOX_OLLAMA=unset; do
+        run bash "$stage/setup.sh" --agent opencode "$s"
+        [ "$status" -eq 0 ]
+        [[ "$output" != *Ollama* ]]
+    done
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ ! -e "$FAKE_TOOLS_DIR/curl-urls" ]
+    cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "Ollama: a dead server (502 from the sbx proxy) warns once, adds no provider and OpenCode starts anyway" {
+    fake_ollama 502 'sbx proxy: upstream request to localhost:11434 failed: dial tcp [::1]:11434: connect: connection refused'
+    kit_opencode_json
+    cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"agent-sandbox: WARNING: "*"http://host.docker.internal:11434"*"HTTP 502"*"connection refused"*"OpenCode starts without"* ]]
+    cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "Ollama: no answer at all warns once, adds no provider and OpenCode starts anyway" {
+    fake_ollama
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"agent-sandbox: WARNING: "*"no answer from the Ollama server at http://host.docker.internal:11434"* ]]
+    [ "$(jq -r '.provider.ollama // "none"' "$oc/opencode.json" 2>/dev/null || echo none)" = none ]
 }

@@ -25,6 +25,9 @@
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   AGENT_SANDBOX_SHARE_HISTORY=0   keep them out (this folder's own sessions are still restored)
 #
+# AGENT_SANDBOX_OLLAMA=<host>:<port> gives OpenCode an ollama provider for that Ollama server
+# (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
+#
 # Escape hatches:
 #   <id>-local ...            run the agent on the host (defined only if it is installed there)
 #   command claude ...        the same, even when claude-local isn't defined
@@ -77,7 +80,7 @@ _agent_sandbox_agent() {
     case "$1" in
         claude) printf '%s\t%s\t%s\t%s' claude yes kit \
                     "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
-        opencode) printf '%s\t%s\t%s\t%s' opencode yes kit "AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
+        opencode) printf '%s\t%s\t%s\t%s' opencode yes kit "AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
         *) return 1 ;;
     esac
 }

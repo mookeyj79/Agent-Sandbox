@@ -361,6 +361,66 @@ write_settings() {
     ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
+# ---- Ollama -------------------------------------------------------------------------------
+# AGENT_SANDBOX_OLLAMA=<host>:<port> connects an agent to an Ollama server: each agent with
+# Ollama support passes the setting in its row, and its prepare calls probe_ollama, then writes
+# a provider from the result into its own config. Agent Sandbox never manages the server or the
+# network policy, and never changes the agent's default model or sign-in.
+
+# Set by probe_ollama: the server's base URL (http://<host>:<port>) and its models, one per line.
+ollama_url="" ollama_models="" ollama_probed=""
+
+# Read the setting and ask the server for its models (/api/tags). Returns 0 with ollama_url and
+# ollama_models set when the server answered HTTP 200; else 1: the setting is off, or (after one
+# warning, naming agent $1) the server didn't answer, and the agent starts without the provider.
+# localhost and 127.0.0.1 become host.docker.internal, where the sbx proxy reaches the host's
+# localhost. Probes once per run. Call it directly, not in $(...), so the results stay set.
+probe_ollama() {
+    local agent="$1" value addr host body code reason
+    [ -n "$ollama_probed" ] && { [ -n "$ollama_url" ]; return; }
+    ollama_probed=1
+    value="$(resolve_setting AGENT_SANDBOX_OLLAMA "")"
+    [ -n "$value" ] || return 1
+    addr="${value#http://}"
+    addr="${addr%/}"
+    host="${addr%%:*}"
+    case "$host" in localhost|127.0.0.1) addr="host.docker.internal${addr#"$host"}" ;; esac
+    body="$work/ollama-tags.json"
+    # The sbx proxy answers for a dead server itself (HTTP 502), so only the status says it's up.
+    code="$(curl -sS --max-time 10 -o "$body" -w '%{http_code}' "http://$addr/api/tags" 2>/dev/null)"
+    if [ "$code" = 200 ] && ollama_models="$(jq -r '.models[].name' "$body" 2>/dev/null)"; then
+        ollama_url="http://$addr"
+        rm -f "$body"
+        return 0
+    fi
+    case "$code" in
+        200) reason="its model list (/api/tags) couldn't be read" ;;
+        ""|000) reason="no answer from the Ollama server at http://$addr" ;;
+        *) reason="the Ollama server at http://$addr answered HTTP $code: $(head -c 300 "$body" 2>/dev/null | tr -s '\r\n' ' ')" ;;
+    esac
+    rm -f "$body"
+    ollama_models=""
+    echo "agent-sandbox: WARNING: $reason, so $agent starts without its ollama provider. Check that Ollama is running and AGENT_SANDBOX_OLLAMA=$value is right, then start a new sandbox." >&2
+    return 1
+}
+
+# OpenCode's ollama provider, OpenAI-compatible at <server>/v1, beside the kit's providers in
+# its global config. Only warns if it can't be written: OpenCode works without it.
+add_ollama_opencode() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+    probe_ollama OpenCode || return 0
+    { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
+        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" '
+            .provider.ollama = {
+                npm: "@ai-sdk/openai-compatible",
+                name: "Ollama",
+                options: {baseURL: $url},
+                models: ([$models | split("\n")[] | select(. != "") | {key: ., value: {name: .}}] | from_entries)
+            }
+        ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } ||
+        { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so OpenCode starts without it" >&2; }
+}
+
 # ---- Claude -------------------------------------------------------------------------------
 # Claude's own prepare steps, run alongside the tooling install. Fails if Claude mustn't start.
 prepare_claude() {
@@ -388,17 +448,140 @@ save_claude() {
     [ ! -f "$c/history.jsonl" ] || cp "$c/history.jsonl" "$out/history.jsonl"
 }
 
+# ---- OpenCode history ---------------------------------------------------------------------
+# OpenCode keeps every session in one database, which also holds its credentials, so the store
+# holds sessions instead: one `opencode session export` file per session, <session-id>.json.
+# Sessions bind to the folder `sbx exec` starts in, the project's same-path mount.
+
+# Where prepare records each session's `updated` just after the imports. An import sets
+# `updated` to the time of the import, so this, not the stored file, says what the sandbox
+# changed.
+opencode_imported="$work/opencode-imported.tsv"
+
+# The project's sessions, one "<id>\t<updated>" line each. `session list` prints nothing at all
+# when there are none.
+opencode_sessions() {
+    local list
+    list="$(opencode session list --format json)" || return 1
+    [ -n "$list" ] || return 0
+    printf '%s' "$list" | jq -r '.[] | [.id, .updated] | @tsv'
+}
+
+# Import each stored session into the project, oldest `updated` first, so `opencode -c` (newest
+# import) continues the session that was newest when saved. Importing one already there is a
+# no-op.
+restore_opencode_history() {
+    local f u sorted="" files=()
+    for f in "$stage/history"/*.json; do
+        [ -f "$f" ] || continue
+        u="$(jq -r '.info.time.updated // 0' "$f")" || return 1
+        sorted="$sorted$u"$'\t'"$f"$'\n'
+    done
+    [ -n "$sorted" ] || return 0
+    while IFS=$'\t' read -r u f; do files+=("$f"); done < <(printf '%s' "$sorted" | sort -n)
+    for f in "${files[@]}"; do
+        opencode session import "$f" --directory "$PWD" >/dev/null || return 1
+    done
+    opencode_sessions > "$opencode_imported"
+}
+
+# OpenCode's history for the store: each session changed in this sandbox, exported to
+# out/<session-id>.json. A session is skipped unless its `updated` is newer than both its stored
+# copy and its import, so a window that only read a session can't overwrite another window's
+# newer save of it. No database or credentials leave the sandbox.
+save_opencode() {
+    local rows id u last stored
+    rows="$(opencode_sessions)" || { echo "agent-sandbox: couldn't list OpenCode's sessions" >&2; return 1; }
+    while IFS=$'\t' read -r id u; do
+        [ -n "$id" ] || continue
+        case "$id" in
+            *[!A-Za-z0-9_-]*) echo "agent-sandbox: WARNING: skipped OpenCode session '$id': not a usable file name" >&2; continue ;;
+        esac
+        if [[ "$u" =~ ^[0-9]+$ ]]; then
+            last="$(awk -F'\t' -v id="$id" '$1 == id { print $2; exit }' "$opencode_imported" 2>/dev/null)"
+            stored="$stage/history/$id.json"
+            [ -f "$stored" ] && last="$(printf '%s\n%s\n' "${last:-0}" "$(jq -r '.info.time.updated // 0' "$stored")" | sort -n | tail -n 1)"
+            [[ "${last:-0}" =~ ^[0-9]+$ ]] && [ "$u" -le "${last:-0}" ] && continue
+        fi
+        if ! opencode session export "$id" > "$out/$id.json" || [ ! -s "$out/$id.json" ]; then
+            rm -f "$out/$id.json"
+            echo "agent-sandbox: couldn't export OpenCode session $id" >&2
+            return 1
+        fi
+    done <<< "$rows"
+}
+
 # ---- OpenCode -----------------------------------------------------------------------------
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
-# which hides ~/.claude/CLAUDE.md. Its history isn't saved yet, so it has no save step.
+# which hides ~/.claude/CLAUDE.md, OpenCode is updated, and Ollama is added when it is set.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
+    restore_opencode_history || { echo "agent-sandbox: couldn't restore OpenCode's sessions from $stage/history" >&2; return 1; }
     mkdir -p "$(dirname "$f")" || { echo "agent-sandbox: couldn't make $(dirname "$f")" >&2; return 1; }
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"
     note_earlier_sessions opencode "$f"
     note_sandbox_rules "$f"
+    update_opencode
+    add_ollama_opencode
     prepare_claude_subscription
+}
+
+# Update OpenCode to the newest 2.x.y of @opencode/cli on the npm registry, so the session gets
+# fixes the kit doesn't have yet. A move to 3.x is never automatic. When opencode.ai (where
+# `opencode upgrade` comes from) is unreachable, the binary comes from the npm registry instead.
+# Any failure only warns, leaving the kit's version in place.
+update_opencode() {
+    local meta v now
+    echo "agent-sandbox: updating OpenCode" >&2
+    now="$(opencode --version 2>/dev/null)"
+    meta="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.npm.install-v1+json' \
+        https://registry.npmjs.org/@opencode/cli 2>/dev/null)" &&
+        v="$(jq -r '[.versions | keys[] | select(test("^2\\.[0-9]+\\.[0-9]+$"))]
+            | sort_by(split(".") | map(tonumber)) | last // empty' <<< "$meta" 2>/dev/null)" || v=""
+    if [ -z "$v" ]; then
+        echo "agent-sandbox: WARNING: couldn't find OpenCode 2.x on the npm registry, continuing with $now. To update by hand: opencode upgrade <version>" >&2
+        return 0
+    fi
+    [ "$v" != "$now" ] || return 0
+    if curl -fsS --max-time 10 -o /dev/null https://opencode.ai/install 2>/dev/null; then
+        # Stock macOS, where the tests also run, has no timeout(1).
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 180 opencode upgrade "$v" >/dev/null 2>&1 && return 0
+        else
+            opencode upgrade "$v" >/dev/null 2>&1 && return 0
+        fi
+    else
+        install_opencode_from_npm "$meta" "$v" && return 0
+    fi
+    echo "agent-sandbox: WARNING: couldn't update OpenCode to $v, continuing with $now. To retry: opencode upgrade $v" >&2
+}
+
+# Put OpenCode version $2 in place of the opencode on PATH, from its Linux binary package on the
+# npm registry ($1 is @opencode/cli's registry metadata, which names that package).
+install_opencode_from_npm() {
+    local arch pkg url dir="$work/opencode-npm" dest
+    case "$(uname -m)" in
+        x86_64|amd64)  arch=x64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) return 1 ;;
+    esac
+    pkg="$(jq -r --arg v "$2" --arg p "linux-$arch" \
+        '.versions[$v].optionalDependencies // {} | keys[] | select(endswith($p))' <<< "$1" 2>/dev/null)"
+    pkg="${pkg%%$'\n'*}"
+    [ -n "$pkg" ] || return 1
+    url="$(curl -fsSL --max-time 30 "https://registry.npmjs.org/$pkg/$2" 2>/dev/null | jq -r '.dist.tarball // empty' 2>/dev/null)"
+    [ -n "$url" ] || return 1
+    dest="$(command -v opencode)" || return 1
+    rm -rf "$dir" && mkdir -p "$dir" || return 1
+    curl -fsSL --max-time 150 -o "$dir/pkg.tgz" "$url" 2>/dev/null &&
+        tar -xzf "$dir/pkg.tgz" -C "$dir" 2>/dev/null &&
+        [ -f "$dir/package/bin/opencode" ] &&
+        { install -m 755 "$dir/package/bin/opencode" "$dest" 2>/dev/null ||
+            sudo install -m 755 "$dir/package/bin/opencode" "$dest"; }
+    local rc=$?
+    rm -rf "$dir"
+    return "$rc"
 }
 
 # ---- Claude subscription (OpenCode) -------------------------------------------------------

@@ -88,6 +88,24 @@ Describe 'History store' {
         Join-Path $boxes $b | Should -Not -Exist
     }
 
+    It "merges a second <Id> window's close on the same project into the store, not over it" -ForEach $rows {
+        $s = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history' | Join-Path -ChildPath $Id |
+            Join-Path -ChildPath $key
+        $save = Join-Path $env:FAKE_SBX_DIR 'save'
+        New-FakeSandbox "$Id-$key-aaaa" running
+        New-FakeSandbox "$Id-$key-bbbb" running
+        Set-FakeFile (Join-Path $save 'ses_a.json') 'a'
+        Set-FakeFile (Join-Path $save 'ses_s.json') 'first'
+        Close-AgentSandbox "$Id-$key-aaaa" | Should -BeTrue
+        Remove-Item $save -Recurse -Force
+        Set-FakeFile (Join-Path $save 'ses_b.json') 'b'
+        Set-FakeFile (Join-Path $save 'ses_s.json') 'second'
+        Close-AgentSandbox "$Id-$key-bbbb" | Should -BeTrue
+        Get-Content -Raw (Join-Path $s 'ses_a.json') | Should -Be 'a'
+        Get-Content -Raw (Join-Path $s 'ses_b.json') | Should -Be 'b'
+        Get-Content -Raw (Join-Path $s 'ses_s.json') | Should -Be 'second'
+    }
+
     It "keeps <Id>'s sandbox, stopped, when the save step fails" -ForEach $rows {
         $b = "$Id-$key-x1y2"
         New-FakeSandbox $b running

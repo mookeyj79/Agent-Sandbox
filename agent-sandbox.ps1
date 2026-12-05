@@ -22,6 +22,9 @@
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   $env:AGENT_SANDBOX_SHARE_HISTORY    = '0'        # keep them out (this folder's own sessions are still restored)
 #
+# $env:AGENT_SANDBOX_OLLAMA = '<host>:<port>' gives OpenCode an ollama provider for that Ollama
+# server (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
+#
 # Escape hatches:
 #   <id>-local ...                  run the agent on the host (defined only if it is installed there)
 #   claude.exe ...                  the same, even when claude-local isn't defined
@@ -49,7 +52,7 @@ $script:AgentSandboxSkillRepos = @('mattpocock/skills')
 $script:AgentSandboxAgents = [ordered]@{
     claude = @{ Host = 'claude'; Defines = $true; Skills = 'kit'
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
-    opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') }
+    opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') }
 }
 
 # Settings renamed from Claude-Sandbox, new name = old name. The old name is read when the new
