@@ -466,6 +466,38 @@ http://127.0.0.1:49374
 
 `native.rateLimit` holds both windows under `unifiedWindows`, not just the latest one. There, `utilization` is a fraction (0 to 1), where `oauth/usage` gives a percent, and `resetsAt` is in Unix seconds.
 
+### sbx's stored Claude sign-in in an `opencode` sandbox
+
+**It doesn't reach `claude` there, even when `claude` gets the `claude` kit's own setup.** Captured with sbx 0.55 on Windows (`claude` kit `sha256:19241760…`, `opencode` kit `sha256:93dcef58…`, `claude` 2.1.337), with the global `anthropic` secret `(oauth configured)` from `/login` in a `claude` sandbox and no Anthropic API key stored. A fresh `claude` sandbox starts with `authMethod: claude.ai`. Its setup was copied into an `opencode` sandbox with `claude` installed: its 3 `ANTHROPIC_*`/`CLAUDE_*` variables (through a wrapper that also unsets the kit's `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`), `~/.claude/.credentials.json` (286 bytes), `~/.claude/settings.json` and `~/.claude.json`.
+
+With the variables only, `claude` isn't signed in:
+
+```
+❯ sbx exec cc-oc2 bash -lc 'claude-kit auth status; claude-kit -p "Reply with the single word: pong"'
+  "loggedIn": false,
+  "authMethod": "none",
+Not logged in · Please run /login
+```
+
+With the files as well, `claude` reports the sign-in, but a request fails:
+
+```
+❯ sbx exec cc-oc2 bash -lc 'claude-kit auth status; claude-kit -p "Reply with the single word: pong"'
+  "loggedIn": true,
+  "authMethod": "claude.ai",
+  "subscriptionType": null,
+  "storedClaudeAiLogin": true,
+Failed to authenticate: OAuth session expired and could not be refreshed
+```
+
+Through `claude-agent` (connected with `OPENCODE_CLAUDE_PATH` set to that wrapper), a turn fails the same way:
+
+```
+{"type":"error","text":null,"cost":null,"error":{"type":"provider.unknown","message":"Claude Code is not logged in. Run `claude auth login` in a terminal."}}
+```
+
+What the `claude` kit's credentials file and variables hold wasn't captured (that step of the check failed). The small file and the failed refresh suggest it holds a stand-in that sbx's proxy swaps for the real token only in a `claude` sandbox. So in an `opencode` sandbox, `claude` needs its own `claude auth login` (see [Claude in an `opencode` sandbox](#claude-in-an-opencode-sandbox)).
+
 ## Not captured yet
 
 The wrappers also call these. Their behaviour is known only from the wrappers working in practice, not from captured `--help` or error output:
