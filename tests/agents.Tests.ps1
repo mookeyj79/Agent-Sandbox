@@ -82,12 +82,13 @@ Describe '<id> and <id>-local' {
         $bin = Join-Path $root 'hostbin'
         New-Item -ItemType Directory -Force $bin | Out-Null
         foreach ($line in Get-AgentRow) {
-            $hostBinary = ($line -split "`t")[1]
+            # Not $hostBinary: PowerShell names ignore case, so it would overwrite -ForEach's $HostBinary.
+            $binName = ($line -split "`t")[1]
             if ([IO.Path]::DirectorySeparatorChar -eq '\') {
-                Set-Content (Join-Path $bin "$hostBinary.cmd") "@echo host $hostBinary %*"
+                Set-Content (Join-Path $bin "$binName.cmd") "@echo host $binName %*"
             } else {
-                Set-Content (Join-Path $bin $hostBinary) "#!/bin/sh`necho host $hostBinary `"`$*`""
-                chmod +x (Join-Path $bin $hostBinary)
+                Set-Content (Join-Path $bin $binName) "#!/bin/sh`necho host $binName `"`$*`""
+                chmod +x (Join-Path $bin $binName)
             }
         }
         $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
