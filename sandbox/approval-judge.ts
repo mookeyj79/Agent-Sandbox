@@ -20,7 +20,7 @@ type Effect = "allow" | "ask" | "deny"
 type ModelRef = { providerID: string; id: string }
 
 // Actions that only read: never judged, left as OpenCode decided.
-const UNJUDGED = new Set(["read", "glob", "grep", "list", "lsp", "todoread", "todowrite", "external_directory"])
+const UNJUDGED = new Set(["read", "glob", "grep", "list", "lsp", "todoread", "todowrite"])
 
 // How long a judgement may take before the action is asked about instead. Tests shorten it.
 const timeoutMs = () => Number(process.env.AGENT_SANDBOX_JUDGE_TIMEOUT_MS) || 20_000
