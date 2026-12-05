@@ -116,7 +116,10 @@ Describe 'launch' {
         $copy = [array]::IndexOf($calls, "cp $skillsStore ${box}:/tmp/agent-sandbox/skills")
         if ($Skills -eq 'copy') {
             $copy | Should -BeGreaterOrEqual 0
-            $copy | Should -BeLessThan ([array]::IndexOf($calls, "exec $box bash /tmp/agent-sandbox/setup.sh --agent $Id"))
+            # The prepare call, whatever settings the row passes after the agent.
+            $prepare = [array]::FindIndex([string[]]$calls, [Predicate[string]] { param($c) $c -like "exec $box bash /tmp/agent-sandbox/setup.sh --agent $Id*" })
+            $prepare | Should -BeGreaterOrEqual 0
+            $copy | Should -BeLessThan $prepare
         } else {
             $calls -like '*skills*' | Should -BeNullOrEmpty
         }
