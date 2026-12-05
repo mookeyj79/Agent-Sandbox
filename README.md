@@ -90,7 +90,7 @@ Outside a sandbox that prints nothing. OpenCode works the same way: run `opencod
 | Agent | Id | Runs as | What it keeps between sandboxes |
 |---|---|---|---|
 | [Claude Code](https://claude.com/claude-code) | `claude` | `claude`, with your [defaults](#settings) | Sessions and prompt history, so `--resume` works |
-| [OpenCode](https://opencode.ai) | `opencode` | `opencode`, with every action allowed (the sbx kit's setting) | Sessions, so `opencode -c` works |
+| [OpenCode](https://opencode.ai) | `opencode` | `opencode`, with a model [judging each action](#opencodes-approval-mode) | Sessions, so `opencode -c` works |
 
 Every agent gets the same sandbox: the same [skills](#skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions).
 
@@ -124,6 +124,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 - **Old chats are searchable:** any agent can read earlier sessions from your other projects and from host Claude, read-only.
 - **Any number of windows,** with the same agent or different ones, in the same folder or different ones. Each gets its own sandbox.
 - **Your Claude defaults:** Opus, medium effort, auto permission mode.
+- **An auto approval mode for OpenCode:** a model judges each action, so routine work runs, risky actions ask you first and destructive ones are refused.
 - **A guard on `rm -r`:** a hook in Claude, and a plugin in OpenCode, stops the agent from recursively deleting the project folder, a folder at its top, or a git repo inside it.
 - **Commits as your GitHub noreply address**, so a push is never rejected for publishing a private email. Setup reads the account with `gh api user` and leaves an identity you already set.
 - **Chromium, ShellCheck, Python 3, PowerShell (`pwsh`) and [prek](https://github.com/j178/prek) installed** in every sandbox before the agent starts, with `pre-commit` running prek so hooks set up elsewhere still work (about a minute, alongside the agent's own update). If an install fails, the launch says so and how to retry.
@@ -153,6 +154,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_CLAUDE_MODEL` | `opus` | Claude's model: any model alias or ID. |
 | `AGENT_SANDBOX_CLAUDE_EFFORT` | `medium` | Claude's effort: `low`, `medium`, `high`, ... |
 | `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE` | `auto` | Claude's permission mode: `auto`, `bypassPermissions`, `default`, `acceptEdits` or `plan`. |
+| `AGENT_SANDBOX_OPENCODE_PERMISSION_MODE` | `auto` | OpenCode's [approval mode](#opencodes-approval-mode): `auto` or `allow`. |
 | `AGENT_SANDBOX_OLLAMA` | unset | OpenCode only: an [Ollama](#ollama-opencode) server's `host:port`, such as `localhost:11434`, whose models OpenCode can use. |
 | `CLAUDE_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
@@ -186,6 +188,21 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 - **Privacy:** transcripts hold everything from those sessions, including file contents, command output and anything you pasted, so any sandboxed agent can read all of it. To keep them out, set `AGENT_SANDBOX_SHARE_HISTORY` to `0`. Sessions from the current folder are still restored, because `--resume` needs them.
 
 **Why auto and not bypass?** The sandbox protects your machine, but your project folder is mounted read-write and GitHub is reachable. Auto mode runs routine work without prompts and still blocks risky actions like deleting the project or force-pushing. Choose `bypassPermissions` only if your work is always committed and pushed.
+
+### OpenCode's approval mode
+
+In `auto` mode, the default, a model judges each action OpenCode takes before it runs: routine work (building, testing, editing project files, commits) runs, risky actions (`git push`, discarding work, changes outside the project) ask you first, and plainly destructive ones (deleting the project or a repo, force-pushing to `main`, sending secrets) are refused with a reason OpenCode sees. If the judge fails, times out or gives no clear answer, OpenCode asks you. Reading and searching files aren't judged.
+
+```powershell
+$env:AGENT_SANDBOX_OPENCODE_PERMISSION_MODE = 'auto'   # auto | allow   (bash: export AGENT_SANDBOX_OPENCODE_PERMISSION_MODE=auto)
+```
+
+- **The judge** is your `small_model` from OpenCode's config if you set one, else the session's model. Each judged action adds a model call, about 2 seconds with a fast model, and uses your plan or API credit.
+- **Asking:** the TUI shows the judge's reason in its approval prompt. `opencode run` has no one to ask, so it refuses the action and the agent carries on without it.
+- **Your own rules win:** a `deny` in your OpenCode `permission` config stays final.
+- **`allow`** (or `unset`) turns the judge off and keeps the sbx kit's setting, which allows every action. The `rm -r` guard still runs either way.
+
+The judge lives in `sandbox/approval-judge.ts`, which setup copies to `~/.config/opencode/plugins/`.
 
 ### Ollama (OpenCode)
 
@@ -245,7 +262,7 @@ Each run of an agent:
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set and installs the `rm -r` guard plugin. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set, installs the `rm -r` guard plugin and, in `auto` [approval mode](#opencodes-approval-mode), the approval plugin. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
@@ -296,9 +313,10 @@ The shims and the old names go away in a later release.
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
 | `claude-sandbox.ps1`, `claude-sandbox.sh` | Shims for profiles that still load the old names (see [Moving from Claude-Sandbox](#moving-from-claude-sandbox)) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
-| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md` for OpenCode) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode when one is set, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
+| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md` for OpenCode) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode when one is set, installs OpenCode's approval plugin (`approval-judge.ts`) in auto mode, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
 | `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |
 | `sandbox/guard-rm.py`, `sandbox/guard-rm.ts` | The `rm -r` guard: the check itself, and the OpenCode plugin that runs it before each shell call |
+| `sandbox/approval-judge.ts` | OpenCode's [approval mode](#opencodes-approval-mode): the plugin that has a model judge each action |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |
 | `skills/` | Skills this repo adds to every sandbox, installed by the wrappers on the first run after each one appears |
 | `tests/` | Tests for both wrappers, run against a fake `sbx` (needs Python 3): `tests/check.sh` runs ShellCheck, bats and the OpenCode plugin tests (`bun test`, when Bun is installed) as CI does; `Invoke-Pester tests` (Pester 5) on Windows |

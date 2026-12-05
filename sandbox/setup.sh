@@ -29,6 +29,7 @@ set -u
 DEFAULT_MODEL=opus
 DEFAULT_EFFORT=medium
 DEFAULT_PERMISSION_MODE=auto
+DEFAULT_OPENCODE_PERMISSION_MODE=auto
 
 stage="$(cd "$(dirname "$0")" && pwd)"
 c="$HOME/.claude"
@@ -516,8 +517,8 @@ install_rm_guard_plugin() {
 }
 
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
-# which hides ~/.claude/CLAUDE.md, OpenCode is updated, Ollama is added when it is set, and the
-# rm guard plugin goes in.
+# which hides ~/.claude/CLAUDE.md, OpenCode is updated, Ollama is added when it is set, the rm
+# guard plugin goes in, and the approval mode is applied.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
     restore_opencode_history || { echo "agent-sandbox: couldn't restore OpenCode's sessions from $stage/history" >&2; return 1; }
@@ -529,6 +530,23 @@ prepare_opencode() {
     update_opencode
     add_ollama_opencode
     install_rm_guard_plugin || echo "agent-sandbox: WARNING: couldn't install the rm guard plugin in $(dirname "$f")/plugins" >&2
+    set_opencode_permission_mode
+}
+
+# OpenCode's approval mode, from AGENT_SANDBOX_OPENCODE_PERMISSION_MODE: auto puts in the
+# approval-judge plugin, where a model judges each action; allow (or unset/empty) leaves the kit's
+# allow-all. An unknown mode warns and is taken as auto, the careful choice. A plugin that can't be
+# placed only warns: OpenCode then runs with the kit's allow-all.
+set_opencode_permission_mode() {
+    local d="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins" mode
+    mode="$(resolve_setting AGENT_SANDBOX_OPENCODE_PERMISSION_MODE "$DEFAULT_OPENCODE_PERMISSION_MODE")"
+    case "$mode" in
+        auto) ;;
+        allow|"") rm -f "$d/approval-judge.ts"; return 0 ;;
+        *) echo "agent-sandbox: WARNING: AGENT_SANDBOX_OPENCODE_PERMISSION_MODE=$mode isn't a mode; use auto or allow. Using auto." >&2 ;;
+    esac
+    { mkdir -p "$d" && cp "$stage/approval-judge.ts" "$d/approval-judge.ts"; } ||
+        echo "agent-sandbox: WARNING: couldn't install the approval plugin in $d, so OpenCode runs without asking (the kit's allow-all)" >&2
 }
 
 # Update OpenCode to the newest 2.x.y of @opencode/cli on the npm registry, so the session gets
