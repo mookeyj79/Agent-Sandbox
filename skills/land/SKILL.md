@@ -51,6 +51,6 @@ If auto mode's safety check refuses the merge, stop. Tell the user the PR is gre
 
 `git checkout <default> && git pull --ff-only && git fetch --prune`.
 
-Watch the runs the merge commit starts (`gh run list --commit <merge sha>`) until they finish. A failed run goes in the report. A run that opens a follow-up PR (a bot's screenshot or lockfile PR) is part of this landing: wait for it, and land that PR through steps 3 and 4 before reporting.
+When the PR's head was rebased onto the default branch's tip before merging, the merge commit holds the tree CI just passed: skip its runs, unless a workflow triggered only on the default branch does more than test (deploys, publishes, opens a follow-up PR). Otherwise, or for those workflows, watch the runs the merge commit starts (`gh run list --commit <merge sha>`) until they finish. A failed run goes in the report. A run that opens a follow-up PR (a bot's screenshot or lockfile PR) is part of this landing: wait for it, and land that PR through steps 3 and 4 before reporting.
 
 Report in a few lines: PR link, merge commit, checks that ran (or "no CI"), and anything left unstaged or unverified, such as code CI doesn't exercise.
