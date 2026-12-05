@@ -397,6 +397,8 @@ exit 3
     run_setup = = = 2>/dev/null
     grep -q '^# Working in this sandbox$' "$HOME/.claude/CLAUDE.md"
     grep -q 'never copy an author or email from `git log`' "$HOME/.claude/CLAUDE.md"
+    grep -q 'Stop background tasks with TaskStop, or kill by PID' "$HOME/.claude/CLAUDE.md"
+    grep -q '^- A hook blocks `rm -r` on the project folder' "$HOME/.claude/CLAUDE.md"
 }
 
 @test "commits as the GitHub account's noreply address" {
@@ -474,6 +476,8 @@ MD
 }
 # The "# Working in this sandbox" section of a guidance file, to its end.
 rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
+# The same, without the lines that differ by agent: background tasks and the rm guard.
+shared_rules_of() { rules_of "$1" | grep -v -e 'pkill -f' -e '`rm -r`'; }
 
 @test "launch.sh runs opencode with the user's arguments unchanged" {
     run bash "$stage/launch.sh" --agent opencode -s "ses 1" ''
@@ -513,12 +517,15 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     [ ! -e "$HOME/.claude/sbx-reference.md" ]
 }
 
-@test "OpenCode gets the same sandbox rules as Claude" {
+@test "OpenCode gets Claude's sandbox rules, with its own rm guard and no TaskStop" {
     kit_agents_md
     bash "$stage/setup.sh" --agent opencode 2>/dev/null
     run_setup = = = 2>/dev/null
-    [ -n "$(rules_of "$oc/AGENTS.md")" ]
-    [ "$(rules_of "$oc/AGENTS.md")" = "$(rules_of "$HOME/.claude/CLAUDE.md")" ]
+    [ -n "$(shared_rules_of "$oc/AGENTS.md")" ]
+    [ "$(shared_rules_of "$oc/AGENTS.md")" = "$(shared_rules_of "$HOME/.claude/CLAUDE.md")" ]
+    rules_of "$oc/AGENTS.md" | grep -q '^- A plugin blocks `rm -r` on the project folder.*! rm -rf <path>'
+    rules_of "$oc/AGENTS.md" | grep -q 'Kill background tasks by PID'
+    [ -z "$(rules_of "$oc/AGENTS.md" | grep TaskStop)" ]
 }
 
 @test "OpenCode's guidance is written even when the kit has no AGENTS.md" {
@@ -1166,13 +1173,15 @@ ROWS
     done < <(basic_agents)
 }
 
-@test "each basic agent gets the sandbox rules in its own guidance file, the same text as Claude's" {
+@test "each basic agent gets Claude's sandbox rules in its own guidance file, without its TaskStop and rm guard" {
     run_setup = = = 2>/dev/null
     local id file
     while IFS=$'\t' read -r id file; do
         bash "$stage/setup.sh" --agent "$id" 2>/dev/null
-        [ -n "$(rules_of "$HOME/$file")" ]
-        [ "$(rules_of "$HOME/$file")" = "$(rules_of "$HOME/.claude/CLAUDE.md")" ]
+        [ -n "$(shared_rules_of "$HOME/$file")" ]
+        [ "$(shared_rules_of "$HOME/$file")" = "$(shared_rules_of "$HOME/.claude/CLAUDE.md")" ]
+        rules_of "$HOME/$file" | grep -q 'Kill background tasks by PID'
+        [ -z "$(rules_of "$HOME/$file" | grep -e TaskStop -e '`rm -r`')" ]
     done < <(basic_agents)
 }
 

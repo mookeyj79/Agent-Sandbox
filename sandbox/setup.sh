@@ -175,10 +175,14 @@ note_earlier_sessions() {
     } >> "$f"
 }
 
-# Rules for working in this sandbox, each one learned from a session that tripped on it. The same
-# text for every agent, appended to its guidance file $1.
+# Rules for working in this sandbox, each one learned from a session that tripped on it, appended
+# to agent $1's guidance file $2. One text for every agent, but for the lines that hold only for
+# some: TaskStop is Claude's tool, and only Claude and OpenCode get the rm guard.
+# shellcheck disable=SC2016  # backticks are Markdown here
 note_sandbox_rules() {
-    cat >> "$1" <<'RULES'
+    local agent="$1"
+    {
+        cat <<'RULES'
 # Working in this sandbox
 
 - Git commits use the GitHub noreply identity that setup put in `~/.gitconfig`. Keep it, and never copy an author or email from `git log`: GitHub rejects pushes that publish a private email.
@@ -187,10 +191,19 @@ note_sandbox_rules() {
 - On a Windows drive mount, symlinks fail (so venvs do too), and git can fail to update refs. When it does, commit in a clone outside the mount and bring the result back as patches.
 - A non-HTTP connection the proxy blocks still opens, then returns nothing. On an empty reply from a host or port, run `curl -si http://<host>:<port>/` and read the 403 body. If it says `Blocked by local rule` for `host.docker.internal`, an old deny rule is beating the allow: point the user at https://github.com/mookeyj79/Claude-Sandbox/blob/main/NETWORK-POLICY.md.
 - `prek` is installed, and `pre-commit` runs it: use `prek` for a repo's `.pre-commit-config.yaml` (`prek run --all-files`, `prek install`) instead of installing `pre-commit`.
-- `pkill -f` and `pgrep -f` patterns also match the shell running them, which kills your own command. Stop background tasks with TaskStop, or kill by PID (`ss -ltnp` finds a port's).
-- `GH_TOKEN` comes from the host, so `gh auth refresh` can't add scopes in here. When a call needs a scope the token lacks (`delete_repo`, admin), hand that one step to the user: the web UI, or `gh` on the host.
-- A hook blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.
 RULES
+        case "$agent" in
+            claude) echo '- `pkill -f` and `pgrep -f` patterns also match the shell running them, which kills your own command. Stop background tasks with TaskStop, or kill by PID (`ss -ltnp` finds a port'"'"'s).' ;;
+            *) echo '- `pkill -f` and `pgrep -f` patterns also match the shell running them, which kills your own command. Kill background tasks by PID instead (`ss -ltnp` finds a port'"'"'s).' ;;
+        esac
+        cat <<'RULES'
+- `GH_TOKEN` comes from the host, so `gh auth refresh` can't add scopes in here. When a call needs a scope the token lacks (`delete_repo`, admin), hand that one step to the user: the web UI, or `gh` on the host.
+RULES
+        case "$agent" in
+            claude) echo '- A hook blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
+            opencode) echo '- A plugin blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
+        esac
+    } >> "$2"
 }
 
 # Commit as the GitHub account's noreply address, so a push is never rejected for publishing a
@@ -496,7 +509,7 @@ prepare_claude() {
     dedupe_guidance "$c/CLAUDE.md"
     disclose_sbx_guidance "$c/CLAUDE.md"
     note_earlier_sessions claude "$c/CLAUDE.md"
-    note_sandbox_rules "$c/CLAUDE.md"
+    note_sandbox_rules claude "$c/CLAUDE.md"
     update_claude
     write_settings || { echo "agent-sandbox: couldn't write $c/settings.json" >&2; return 1; }
     install_rm_guard || echo "agent-sandbox: WARNING: couldn't install the rm guard hook in $c/settings.json" >&2
@@ -607,7 +620,7 @@ prepare_opencode() {
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"
     note_earlier_sessions opencode "$f"
-    note_sandbox_rules "$f"
+    note_sandbox_rules opencode "$f"
     update_opencode
     add_ollama_opencode
     install_rm_guard_plugin || echo "agent-sandbox: WARNING: couldn't install the rm guard plugin in $(dirname "$f")/plugins" >&2
@@ -801,7 +814,7 @@ prepare_basic() {
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"
     note_earlier_sessions "$agent" "$f"
-    note_sandbox_rules "$f"
+    note_sandbox_rules "$agent" "$f"
 }
 prepare_codex() { prepare_basic codex "$HOME/.codex/AGENTS.md" && add_ollama_codex; }
 prepare_copilot() { prepare_basic copilot "$HOME/.copilot/copilot-instructions.md" && add_ollama_copilot; }
