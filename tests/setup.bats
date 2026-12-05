@@ -544,7 +544,45 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     ! grep -q 'Earlier sessions' "$oc/AGENTS.md"
 }
 
-@test "--save for OpenCode writes nothing yet and succeeds, so close deletes the sandbox" {
+# A stored OpenCode session $1 (an exported session file in the staged history), last updated at $2.
+stored_session() {
+    chmod u+w "$stage/history"
+    printf '{"info":{"id":"%s","time":{"updated":%s}},"messages":[]}\n' "$1" "$2" > "$stage/history/$1.json"
+}
+# The sessions `opencode session list` reports: pairs of id and updated.
+sessions() {
+    local json="" sep=""
+    while [ $# -gt 0 ]; do json="$json$sep{\"id\":\"$1\",\"updated\":$2}"; sep=,; shift 2; done
+    echo "[$json]" > "$FAKE_TOOLS_DIR/sessions.json"
+}
+calls_of() { grep -F "opencode [session] [$1]" "$FAKE_TOOLS_DIR/calls" 2>/dev/null || true; }
+
+@test "OpenCode prepare imports the stored sessions into the project, oldest first" {
+    stored_session ses_b 300; stored_session ses_a 100; stored_session ses_c 200
+    mkdir -p "$BATS_TEST_TMPDIR/project"; cd "$BATS_TEST_TMPDIR/project"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    local p="$BATS_TEST_TMPDIR/project"
+    [ "$(calls_of import)" = "opencode [session] [import] [$stage/history/ses_a.json] [--directory] [$p]
+opencode [session] [import] [$stage/history/ses_c.json] [--directory] [$p]
+opencode [session] [import] [$stage/history/ses_b.json] [--directory] [$p]" ]
+}
+
+@test "OpenCode prepare with an empty store imports nothing" {
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ -z "$(calls_of import)" ]
+}
+
+@test "OpenCode prepare fails if a session can't be imported" {
+    stored_session ses_a 100
+    echo 1 > "$FAKE_TOOLS_DIR/opencode-exit"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"couldn't restore"* ]]
+}
+
+@test "--save for OpenCode with no sessions writes nothing and succeeds, so close deletes the sandbox" {
     fake_sudo
     run bash "$stage/setup.sh" --agent opencode --save
     [ "$status" -eq 0 ]
@@ -638,4 +676,46 @@ npm_binary() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"WARNING: couldn't update OpenCode to 2.5.0, continuing with 2.4.4"* ]]
     [ "$(readlink "$BATS_TEST_TMPDIR/bin/opencode")" = "$REPO_ROOT/tests/fake-tools/opencode" ]
+}
+
+@test "--save for OpenCode exports only the sessions changed since they were imported" {
+    fake_sudo
+    stored_session ses_a 100; stored_session ses_b 200
+    # An import sets updated to the time of the import.
+    sessions ses_a 1000 ses_b 1001
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    # ses_b continued, ses_c new, ses_a untouched.
+    sessions ses_a 1000 ses_b 1500 ses_c 1600
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -eq 0 ]
+    [ "$(ls "$stage/out")" = "ses_b.json
+ses_c.json" ]
+    [ "$(jq -r .info.time.updated "$stage/out/ses_b.json")" = 1500 ]
+    [ "$(jq -r .info.id "$stage/out/ses_c.json")" = ses_c ]
+    [ -z "$(calls_of export | grep ses_a)" ]
+}
+
+@test "--save for OpenCode skips a session no newer than its stored copy" {
+    fake_sudo
+    stored_session ses_a 500
+    sessions ses_a 500 ses_b 600
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -eq 0 ]
+    [ "$(ls "$stage/out")" = ses_b.json ]
+}
+
+@test "--save for OpenCode fails when a session can't be exported, so the wrapper keeps the sandbox" {
+    fake_sudo
+    sessions ses_a 100
+    touch "$FAKE_TOOLS_DIR/export-fails"
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"couldn't save opencode's history"* ]]
+}
+
+@test "--save for OpenCode fails when the sessions can't be listed" {
+    fake_sudo
+    echo 1 > "$FAKE_TOOLS_DIR/opencode-exit"
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -ne 0 ]
 }

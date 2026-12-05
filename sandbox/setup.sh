@@ -383,12 +383,75 @@ save_claude() {
     [ ! -f "$c/history.jsonl" ] || cp "$c/history.jsonl" "$out/history.jsonl"
 }
 
+# ---- OpenCode history ---------------------------------------------------------------------
+# OpenCode keeps every session in one database, which also holds its credentials, so the store
+# holds sessions instead: one `opencode session export` file per session, <session-id>.json.
+# Sessions bind to the folder `sbx exec` starts in, the project's same-path mount.
+
+# Where prepare records each session's `updated` just after the imports. An import sets
+# `updated` to the time of the import, so this, not the stored file, says what the sandbox
+# changed.
+opencode_imported="$work/opencode-imported.tsv"
+
+# The project's sessions, one "<id>\t<updated>" line each. `session list` prints nothing at all
+# when there are none.
+opencode_sessions() {
+    local list
+    list="$(opencode session list --format json)" || return 1
+    [ -n "$list" ] || return 0
+    printf '%s' "$list" | jq -r '.[] | [.id, .updated] | @tsv'
+}
+
+# Import each stored session into the project, oldest `updated` first, so `opencode -c` (newest
+# import) continues the session that was newest when saved. Importing one already there is a
+# no-op.
+restore_opencode_history() {
+    local f u sorted="" files=()
+    for f in "$stage/history"/*.json; do
+        [ -f "$f" ] || continue
+        u="$(jq -r '.info.time.updated // 0' "$f")" || return 1
+        sorted="$sorted$u"$'\t'"$f"$'\n'
+    done
+    [ -n "$sorted" ] || return 0
+    while IFS=$'\t' read -r u f; do files+=("$f"); done < <(printf '%s' "$sorted" | sort -n)
+    for f in "${files[@]}"; do
+        opencode session import "$f" --directory "$PWD" >/dev/null || return 1
+    done
+    opencode_sessions > "$opencode_imported"
+}
+
+# OpenCode's history for the store: each session changed in this sandbox, exported to
+# out/<session-id>.json. A session is skipped unless its `updated` is newer than both its stored
+# copy and its import, so a window that only read a session can't overwrite another window's
+# newer save of it. No database or credentials leave the sandbox.
+save_opencode() {
+    local rows id u last stored
+    rows="$(opencode_sessions)" || { echo "agent-sandbox: couldn't list OpenCode's sessions" >&2; return 1; }
+    while IFS=$'\t' read -r id u; do
+        [ -n "$id" ] || continue
+        case "$id" in
+            *[!A-Za-z0-9_-]*) echo "agent-sandbox: WARNING: skipped OpenCode session '$id': not a usable file name" >&2; continue ;;
+        esac
+        if [[ "$u" =~ ^[0-9]+$ ]]; then
+            last="$(awk -F'\t' -v id="$id" '$1 == id { print $2; exit }' "$opencode_imported" 2>/dev/null)"
+            stored="$stage/history/$id.json"
+            [ -f "$stored" ] && last="$(printf '%s\n%s\n' "${last:-0}" "$(jq -r '.info.time.updated // 0' "$stored")" | sort -n | tail -n 1)"
+            [[ "${last:-0}" =~ ^[0-9]+$ ]] && [ "$u" -le "${last:-0}" ] && continue
+        fi
+        if ! opencode session export "$id" > "$out/$id.json" || [ ! -s "$out/$id.json" ]; then
+            rm -f "$out/$id.json"
+            echo "agent-sandbox: couldn't export OpenCode session $id" >&2
+            return 1
+        fi
+    done <<< "$rows"
+}
+
 # ---- OpenCode -----------------------------------------------------------------------------
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
-# which hides ~/.claude/CLAUDE.md, and OpenCode is updated. Its history isn't saved yet, so it
-# has no save step.
+# which hides ~/.claude/CLAUDE.md, and OpenCode is updated.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
+    restore_opencode_history || { echo "agent-sandbox: couldn't restore OpenCode's sessions from $stage/history" >&2; return 1; }
     mkdir -p "$(dirname "$f")" || { echo "agent-sandbox: couldn't make $(dirname "$f")" >&2; return 1; }
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"

@@ -75,6 +75,23 @@ setup() {
     done < <(agent_rows)
 }
 
+@test "a second window's close on the same project merges into the store, not over it" {
+    local id rest s
+    while IFS=$'\t' read -r id rest; do
+        s="$XDG_DATA_HOME/agent-sandbox/history/$id/$key"
+        make_sandbox "$id-$key-aaaa" running; make_sandbox "$id-$key-bbbb" running
+        rm -rf "$FAKE_SBX_DIR/save"; mkdir -p "$FAKE_SBX_DIR/save"
+        echo a > "$FAKE_SBX_DIR/save/ses_a.json"; echo first > "$FAKE_SBX_DIR/save/ses_s.json"
+        _agent_sandbox_close "$id-$key-aaaa"
+        rm -rf "$FAKE_SBX_DIR/save"; mkdir -p "$FAKE_SBX_DIR/save"
+        echo b > "$FAKE_SBX_DIR/save/ses_b.json"; echo second > "$FAKE_SBX_DIR/save/ses_s.json"
+        _agent_sandbox_close "$id-$key-bbbb"
+        [ "$(cat "$s/ses_a.json")" = a ]
+        [ "$(cat "$s/ses_b.json")" = b ]
+        [ "$(cat "$s/ses_s.json")" = second ]
+    done < <(agent_rows)
+}
+
 @test "close keeps the sandbox, stopped, when the save step fails" {
     local id rest b
     while IFS=$'\t' read -r id rest; do

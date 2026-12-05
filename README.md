@@ -90,7 +90,7 @@ Outside a sandbox that prints nothing. OpenCode works the same way: run `opencod
 | Agent | Id | Runs as | What it keeps between sandboxes |
 |---|---|---|---|
 | [Claude Code](https://claude.com/claude-code) | `claude` | `claude`, with your [defaults](#settings) | Sessions and prompt history, so `--resume` works |
-| [OpenCode](https://opencode.ai) | `opencode` | `opencode`, with every action allowed (the sbx kit's setting) | Nothing yet: each sandbox starts with no sessions |
+| [OpenCode](https://opencode.ai) | `opencode` | `opencode`, with every action allowed (the sbx kit's setting) | Sessions, so `opencode -c` works |
 
 Every agent gets the same sandbox: the same [skills](#skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions).
 
@@ -120,7 +120,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 - **Same commands:** `claude`, `claude --resume`, `claude -c`, `claude "fix the bug"`, `opencode`, `opencode run "fix the bug"`, ...
 - **Host agents still there:** `claude-local` and `opencode-local` run the agent installed on your machine, with the same arguments, when there is one.
 - **A fresh sandbox every run,** deleted when the agent exits. Packages, binaries and stray processes never touch your machine.
-- **Claude's history is kept:** sessions are saved on your machine and restored into the next sandbox, so `--resume` works.
+- **History is kept:** sessions are saved on your machine and restored into the next sandbox, so `claude --resume` and `opencode -c` work.
 - **Old chats are searchable:** any agent can read earlier sessions from your other projects and from host Claude, read-only.
 - **Any number of windows,** with the same agent or different ones, in the same folder or different ones. Each gets its own sandbox.
 - **Your Claude defaults:** Opus, medium effort, auto permission mode.
@@ -135,6 +135,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 |---|---|
 | `<id>`, such as `claude` or `opencode` | Fresh sandbox for this folder, history restored, the agent starts. Deleted on exit. Defined for each chosen agent. |
 | `claude --resume` / `claude -c` | Resume an earlier Claude session from this folder. |
+| `opencode -c` | Continue the newest OpenCode session from this folder. |
 | `claude "do X"` | Start with a prompt. Every argument goes to the agent unchanged. |
 | `agent-sandbox --agent <id> ...` | The same as `<id> ...`, for scripts, and for any agent, chosen or not: every argument after the agent id goes to the agent unchanged. Without `--agent` it lists the agents, with the chosen ones marked. |
 | `<id>-local ...` | Run the agent installed on the host, with the same arguments. Only there if that agent is on your `PATH` when the terminal opens. |
@@ -176,7 +177,7 @@ Every agent can look things up in earlier chats, including ones from other proje
 
 | Path in the sandbox | Contents |
 |---|---|
-| `/agent-sandbox-history` | The history store: sessions run in sandboxes, for every agent and project (`claude/<project>/`) |
+| `/agent-sandbox-history` | The history store: sessions run in sandboxes, for every agent and project (`claude/<project>/`, `opencode/<project>/`) |
 | `/claude-history-host` | The host's `~/.claude/projects`: Claude sessions run directly on the host (mounted only if the folder exists) |
 
 Ask naturally, such as "check how we fixed this in the blog project". Other limits:
@@ -226,11 +227,11 @@ Each run of an agent:
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it updates OpenCode to the newest 2.x. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions and updates OpenCode to the newest 2.x. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
-**History store:** `%LOCALAPPDATA%\agent-sandbox\history\` on Windows (shared by PowerShell and Git Bash), or `~/.local/share/agent-sandbox/history/` on Linux/macOS (under `$XDG_DATA_HOME` instead, if you set it). There's one folder per agent, then one per project (`claude/<folder>-<hash>/`). Claude's hold session files (`projects/`) and prompt history (`history.jsonl`). Delete a project's folder to forget its history.
+**History store:** `%LOCALAPPDATA%\agent-sandbox\history\` on Windows (shared by PowerShell and Git Bash), or `~/.local/share/agent-sandbox/history/` on Linux/macOS (under `$XDG_DATA_HOME` instead, if you set it). There's one folder per agent, then one per project (`claude/<folder>-<hash>/`). Claude's hold session files (`projects/`) and prompt history (`history.jsonl`); OpenCode's hold one exported file per session (`<session-id>.json`). Delete a project's folder to forget its history.
 
 **Good to know:**
 - Several windows on one folder never lose sessions, because session files have unique names. Only the up-arrow prompt history keeps whichever window closed last.
@@ -264,7 +265,7 @@ The shims and the old names go away in a later release.
 
 - **Host agent config isn't used:** your host's `~/.claude` (global settings, status line, plugins, MCP servers, memory) and OpenCode config stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) *is* used.
 - **Separate history:** `--resume` doesn't mix host and sandboxed sessions, or sessions from different folders. Agents can still [read them](#earlier-sessions).
-- **OpenCode, for now:** its sessions aren't saved, so `opencode -c` starts fresh in each sandbox. There's no `rm -r` guard.
+- **OpenCode, for now:** there's no `rm -r` guard.
 - **Pasting images** is off by default. Turn it on with `sbx settings set clipboard.imagePaste true`.
 - **Linux only inside:** Windows tools (`powershell.exe`, host `.exe` files) aren't available. PowerShell 7 for Linux (`pwsh`) is.
 - **Blocked traffic:** local-network UDP (mDNS/SSDP) and ICMP (`ping`).

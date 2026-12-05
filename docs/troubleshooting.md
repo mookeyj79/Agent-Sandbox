@@ -18,7 +18,7 @@
 | `couldn't remove skill <name>` or `couldn't remove image <id>` | The agent still starts. Run the command printed in the message; `sbx skills ls` and `sbx df --verbose` show what's installed. |
 | `sbx` uses a lot of disk space | Look in `%LOCALAPPDATA%\DockerSandboxes\sandboxes\state\sandboxd` (Windows). The wrapper deletes unused images once a day. `sbx df --verbose` lists images, and `sbx template rm <image id>` deletes one that has 0 containers. Each sandbox's disk files show as 30 GB but are sparse: check "Size on disk" or WizTree's Allocated column. |
 | `couldn't install skill <name>, will retry next run` | The agent still starts without that skill, and the next run tries again. To install it now, run the `sbx skills add ...` command printed in the message. If it keeps failing, check `sbx login` and that GitHub is reachable. |
-| `--resume` shows no sessions | Check that the history store has a folder for this project (`claude/<folder>-<hash>/`) and that the `sandbox/` folder is next to the wrapper. OpenCode's sessions aren't saved between sandboxes yet. |
+| `--resume` (or `opencode -c`) shows no sessions | Check that the history store has a folder for this project (`claude/<folder>-<hash>/`, or `opencode/<folder>-<hash>/`) and that the `sandbox/` folder is next to the wrapper. |
 | `setting up <name> failed` or `couldn't copy setup files` | The agent wasn't started, because the sandbox wasn't fully prepared. The lines above the message say what failed. Run it again; if it keeps failing, check that `sandbox/` is next to the wrapper (`git pull` brings it back). |
 | Anything else | `sbx diagnose`. As a last resort, `sbx reset` deletes all sandboxes **and your stored login**. Saved history isn't affected. |
 
