@@ -261,6 +261,7 @@ def main(argv):
     if cmd == "exec":
         rest = [a for a in args if a not in ("-i", "-it")]
         name = rest[0]
+        write(os.path.join(SANDBOXES, name, "status"), "running")   # real sbx starts a stopped sandbox first
         # The real setup script always creates ~/.claude/projects; the fake does the same.
         # (sandbox/setup.sh itself is tested in tests/setup.bats.)
         if rest[1:3] == ["bash", "/tmp/claude-sandbox/setup.sh"]:
