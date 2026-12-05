@@ -37,7 +37,10 @@
 [CmdletBinding()]
 param(
     # The agents to choose, replacing the current set, without asking: -Agents claude,opencode
-    [string[]]$Agents
+    [string[]]$Agents,
+    # Answer "Use your Claude subscription in OpenCode?" without asking: yes, or no
+    [switch]$OpenCodeClaudeSubscription,
+    [switch]$NoOpenCodeClaudeSubscription
 )
 
 $ErrorActionPreference = 'Stop'
@@ -257,6 +260,35 @@ function Write-NoPlainCommand {
 }
 Write-NoPlainCommand
 
+# Claude subscription in OpenCode: asked once when both claude and opencode are chosen (the
+# switches answer it instead); the current value is the default. Without a terminal or a switch,
+# or with only one of them chosen, the current value is kept.
+function Get-RecordedSubscription([string]$Path) {
+    $inBlock = $false
+    foreach ($l in (Read-TextFile $Path).Lines) {
+        if ($l -eq $BeginMark) { $inBlock = $true; continue }
+        if ($inBlock -and $l -eq $EndMark) { $inBlock = $false; continue }
+        if ($inBlock -and $l -match '^\$env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION\s*=\s*(.*)$') { return $Matches[1].Trim().Trim("'", '"') }
+    }
+}
+if ($OpenCodeClaudeSubscription) { $subscription = $true }
+elseif ($NoOpenCodeClaudeSubscription) { $subscription = $false }
+else {
+    $subscription = (Get-RecordedSubscription $target) -eq '1'
+    $both = (($chosen -split ',') -ccontains 'claude') -and (($chosen -split ',') -ccontains 'opencode')
+    if ($both -and $haveTerminal) {
+        $hint = if ($subscription) { 'Y/n' } else { 'y/N' }
+        while ($true) {
+            Write-Host "Use your Claude subscription in OpenCode? [$hint] " -NoNewline
+            $answer = "$(Read-Host)".Trim()
+            if (-not $answer) { break }
+            if ($answer -match '^(y|yes)$') { $subscription = $true; break }
+            if ($answer -match '^(n|no)$') { $subscription = $false; break }
+            Write-Host 'answer y or n'
+        }
+    }
+}
+
 # --- 1. Windows Hypervisor Platform ---------------------------------------------------
 Write-Step 'checking Windows Hypervisor Platform'
 $feature = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='HypervisorPlatform'"
@@ -403,6 +435,7 @@ foreach ($f in $files) {
 
 $body = New-Object System.Collections.Generic.List[string]
 $body.Add('$env:AGENT_SANDBOX_AGENTS = ' + (ConvertTo-Literal $chosen))   # read by the wrapper as it loads, so before it
+if ($subscription) { $body.Add('$env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = ''1''') }
 if ($loaded) {
     Write-Step "$target already loads the wrapper; leaving that line as it is"
 } else {
@@ -447,3 +480,8 @@ if ($Left.Count) {
 }
 $login = if (($chosen -split ',') -ccontains 'claude') { ' Inside Claude, run /login once.' } else { '' }
 Write-Host "Open a new PowerShell 7 window (pwsh), cd into a project and run $(($chosen -split ',')[0]).$login"
+if ($subscription) {
+    Write-Host "OpenCode will use your Claude subscription. To log in: start opencode in a project, run the"
+    Write-Host "'sbx exec -it <sandbox> claude auth login' command it prints in a second terminal, and finish"
+    Write-Host "in the browser. Later OpenCode sandboxes reuse that login."
+}

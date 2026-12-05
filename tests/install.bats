@@ -583,3 +583,61 @@ nowhere() {
         [ "$output" = "/src $clone 0" ]
     fi
 }
+
+# --- Claude subscription in OpenCode --------------------------------------------------------
+
+subscription_in() { sed -n 's/^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=\(.*\)$/\1/p' "$1"; }
+
+@test "asks about the Claude subscription only when claude and opencode are both chosen" {
+    ready
+    answers "claude"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Claude subscription"* ]]
+    answers "opencode"
+    install
+    [[ "$output" != *"Claude subscription"* ]]
+    answers "claude,opencode" "y"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Use your Claude subscription in OpenCode? [y/N]"* ]]
+    [ "$(subscription_in "$HOME/.bashrc")" = 1 ]
+    # Before the wrapper loads, like the agent set.
+    [ "$(grep -A1 '^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=' "$HOME/.bashrc" | tail -n 1)" = "source '$clone/agent-sandbox.sh'" ]
+    # The login steps.
+    [[ "$output" == *"claude auth login"* ]]
+}
+
+@test "the Claude subscription question defaults to No, and on a re-run to the current value" {
+    ready
+    answers "claude,opencode" ""
+    install
+    [ -z "$(subscription_in "$HOME/.bashrc")" ]
+    [[ "$output" != *"claude auth login"* ]]
+    answers "" "yes"
+    install
+    [ "$(subscription_in "$HOME/.bashrc")" = 1 ]
+    answers "" ""
+    install
+    [[ "$output" == *"Use your Claude subscription in OpenCode? [Y/n]"* ]]
+    [ "$(subscription_in "$HOME/.bashrc")" = 1 ]
+    answers "" "n"
+    install
+    [ -z "$(subscription_in "$HOME/.bashrc")" ]
+}
+
+@test "--opencode-claude-subscription and --no-opencode-claude-subscription answer it unattended" {
+    ready
+    AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install --agents claude,opencode --opencode-claude-subscription
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"[y/N]"* ]]
+    [ "$(subscription_in "$HOME/.bashrc")" = 1 ]
+    [[ "$output" == *"claude auth login"* ]]
+    # No terminal and no flag: kept.
+    AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install --agents claude,opencode
+    [ "$(subscription_in "$HOME/.bashrc")" = 1 ]
+    answers "y"
+    install --agents claude,opencode --no-opencode-claude-subscription
+    [[ "$output" != *"[Y/n]"* ]]
+    [ -z "$(subscription_in "$HOME/.bashrc")" ]
+}

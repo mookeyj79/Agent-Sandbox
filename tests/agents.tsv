@@ -1,7 +1,7 @@
 # The agent table both wrappers must hold (tests/agents.bats, tests/agents.Tests.ps1), in table order.
 # id	host binary (alternatives split by |, first found wins)	defines <id>	skills (kit|copy)	settings passed to sandbox/setup.sh
 claude	claude	yes	kit	AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE
-opencode	opencode	yes	kit	AGENT_SANDBOX_OLLAMA
+opencode	opencode	yes	kit	AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION
 codex	codex	yes	kit	
 copilot	copilot	yes	kit	
 cursor	cursor-agent|agent	no	kit	

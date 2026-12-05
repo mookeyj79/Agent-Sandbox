@@ -406,3 +406,67 @@ old_root() { printf '%s' "$XDG_DATA_HOME/claude-sandbox/history"; }
     [ ! -e "$HOME/.claude-sandbox-skills-updated" ]
     [ -z "$(calls_matching '^skills add')" ]
 }
+
+# --- Claude subscription in OpenCode --------------------------------------------------------
+
+# A Claude login file whose access token expires at $2 (ms), with access token $1.
+login_file() { printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"r","expiresAt":%s}}\n' "$1" "$2"; }
+token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
+
+@test "OpenCode on the Claude subscription: the saved login and claude go in, and close keeps them outside the history store" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    local sub="$XDG_DATA_HOME/agent-sandbox/claude-subscription" box ostore="$XDG_DATA_HOME/agent-sandbox/history/opencode/$key"
+    mkdir -p "$sub" "$HOME/.claude"
+    echo old-claude > "$sub/claude"
+    login_file saved 100 > "$sub/.credentials.json"
+    login_file host-login 999 > "$HOME/.claude/.credentials.json"
+    mkdir -p "$FAKE_SBX_DIR/save-subscription"
+    login_file refreshed 200 > "$FAKE_SBX_DIR/save-subscription/.credentials.json"
+    echo new-claude > "$FAKE_SBX_DIR/save-subscription/claude"
+    run agent-sandbox --agent opencode
+    [ "$status" -eq 0 ]
+    box=$(calls_matching '^create ' | cut -d' ' -f4)
+    [ -n "$(calls_matching "^cp $sub $box:/tmp/agent-sandbox/claude-subscription\$")" ]
+    # The host's own login never goes in.
+    [ -z "$(calls_matching '\.claude/\.credentials\.json|\.claude ')" ]
+    [ -n "$(calls_matching "^cp $box:/tmp/agent-sandbox/claude-subscription-out ")" ]
+    [ "$(token_in "$sub/.credentials.json")" = refreshed ]
+    [ "$(cat "$sub/claude")" = new-claude ]
+    [ -z "$(find "$ostore" -name '.credentials.json' -o -name claude)" ]
+    [ "$(token_in "$HOME/.claude/.credentials.json")" = host-login ]
+}
+
+@test "Claude subscription: the newest saved login wins" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    local sub="$XDG_DATA_HOME/agent-sandbox/claude-subscription"
+    mkdir -p "$sub" "$FAKE_SBX_DIR/save-subscription"
+    # Another window saved a newer login meanwhile.
+    login_file newer 300 > "$sub/.credentials.json"
+    login_file older 200 > "$FAKE_SBX_DIR/save-subscription/.credentials.json"
+    run agent-sandbox --agent opencode
+    [ "$(token_in "$sub/.credentials.json")" = newer ]
+    # With nothing saved yet, the sandbox's login is kept.
+    rm "$sub/.credentials.json"
+    run agent-sandbox --agent opencode
+    [ "$(token_in "$sub/.credentials.json")" = older ]
+}
+
+@test "Claude subscription: a sandbox not logged in gets one warning with the login command for that sandbox, and OpenCode starts" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    echo claude-login-needed > "$FAKE_SBX_DIR/prepare-says"
+    run agent-sandbox --agent opencode
+    [ "$status" -eq 0 ]
+    box=$(calls_matching '^create ' | cut -d' ' -f4)
+    [ "$(grep -c 'claude auth login' <<<"$output")" -eq 1 ]
+    [[ "$output" == *"WARNING: "*"sbx exec -it $box claude auth login"* ]]
+    [[ "$output" != *"claude-login-needed"* ]]
+    [ -n "$(calls_matching 'launch\.sh --agent opencode')" ]
+}
+
+@test "Claude subscription off: nothing of it is copied in or out" {
+    mkdir -p "$XDG_DATA_HOME/agent-sandbox/claude-subscription"
+    echo c > "$XDG_DATA_HOME/agent-sandbox/claude-subscription/claude"
+    run agent-sandbox --agent opencode
+    [ "$status" -eq 0 ]
+    [ -z "$(calls_matching 'claude-subscription')" ]
+}

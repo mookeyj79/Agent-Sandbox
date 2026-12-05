@@ -29,6 +29,7 @@ Describe 'launch' {
         $oldStore = Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Join-Path -ChildPath 'history'
         $boxes = Join-Path $env:FAKE_SBX_DIR 'sandboxes'
         foreach ($v in 'AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE', 'AGENT_SANDBOX_SHARE_HISTORY',
+                       'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION',
                        'CLAUDE_SANDBOX_MODEL', 'CLAUDE_SANDBOX_EFFORT', 'CLAUDE_SANDBOX_PERMISSION_MODE', 'CLAUDE_SANDBOX_SHARE_HISTORY') {
             Remove-Item "env:$v" -ErrorAction SilentlyContinue
         }
@@ -369,5 +370,65 @@ Describe 'launch' {
         Join-Path $state '.claude-sandbox-skills-added' | Should -Not -Exist
         Join-Path $state '.claude-sandbox-skills-updated' | Should -Not -Exist
         Get-SbxCall | Where-Object { $_ -like 'skills add*' } | Should -BeNullOrEmpty
+    }
+
+    Context 'Claude subscription in OpenCode' {
+        BeforeEach {
+            $sub = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'claude-subscription'
+            function Get-LoginFile([string]$Token, [long]$ExpiresAt) {
+                '{"claudeAiOauth":{"accessToken":"' + $Token + '","refreshToken":"r","expiresAt":' + $ExpiresAt + '}}'
+            }
+            function Get-Token([string]$Path) { ((Get-Content -Raw $Path) | ConvertFrom-Json).claudeAiOauth.accessToken }
+        }
+        AfterEach { Remove-Item env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION -ErrorAction SilentlyContinue }
+
+        It 'copies the saved login and claude in, and close keeps them outside the history store' {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            Set-FakeFile (Join-Path $sub 'claude') 'old-claude'
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'saved' 100)
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save-subscription/.credentials.json') (Get-LoginFile 'refreshed' 200)
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save-subscription/claude') 'new-claude'
+            agent-sandbox --agent opencode 6>$null
+            $calls = Get-SbxCall
+            $box = (($calls -like 'create --no-input --name *')[0] -split ' ')[3]
+            $calls -ceq "cp $sub ${box}:/tmp/agent-sandbox/claude-subscription" | Should -Not -BeNullOrEmpty
+            # The host's own login never goes in.
+            $calls -like '*.credentials.json*' | Should -BeNullOrEmpty
+            $calls -like "cp ${box}:/tmp/agent-sandbox/claude-subscription-out *" | Should -Not -BeNullOrEmpty
+            Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'refreshed'
+            Get-Content -Raw (Join-Path $sub 'claude') | Should -Be 'new-claude'
+            $ostore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history' | Join-Path -ChildPath 'opencode'
+            @(Get-ChildItem -Recurse -Force $ostore -Include '.credentials.json', 'claude') | Should -BeNullOrEmpty
+        }
+
+        It 'keeps the newest saved login' {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            # Another window saved a newer login meanwhile.
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'newer' 300)
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save-subscription/.credentials.json') (Get-LoginFile 'older' 200)
+            agent-sandbox --agent opencode 6>$null
+            Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'newer'
+            # With nothing saved yet, the sandbox's login is kept.
+            Remove-Item -Force (Join-Path $sub '.credentials.json')
+            agent-sandbox --agent opencode 6>$null
+            Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'older'
+        }
+
+        It 'warns once, with the login command for the real sandbox, when it is not logged in, and starts OpenCode' {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'prepare-says') 'claude-login-needed'
+            $out = (agent-sandbox --agent opencode 6>&1) -join "`n"
+            $box = (((Get-SbxCall) -like 'create --no-input --name *')[0] -split ' ')[3]
+            ([regex]::Matches($out, 'claude auth login')).Count | Should -Be 1
+            $out | Should -BeLike "*WARNING: *sbx exec -it $box claude auth login*"
+            $out | Should -Not -BeLike '*claude-login-needed*'
+            (Get-SbxCall) -like '*launch.sh --agent opencode*' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'copies nothing of it in or out when off' {
+            Set-FakeFile (Join-Path $sub 'claude') 'c'
+            agent-sandbox --agent opencode 6>$null
+            (Get-SbxCall) -like '*claude-subscription*' | Should -BeNullOrEmpty
+        }
     }
 }

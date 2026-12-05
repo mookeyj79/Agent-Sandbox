@@ -100,13 +100,15 @@ parse_agents() {
     PARSED=$out
 }
 
-usage="usage: install.sh [--agents id,id...]   (the header of install.sh lists its steps)"
-CHOSEN="" FROM_FLAG=""
+usage="usage: install.sh [--agents id,id...] [--[no-]opencode-claude-subscription]   (the header of install.sh lists its steps)"
+CHOSEN="" FROM_FLAG="" SUB="" SUB_FROM_FLAG=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -h | --help) echo "$usage"; exit 0 ;;
         --agents) [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }; CHOSEN=$2 FROM_FLAG=1; shift 2 ;;
         --agents=*) CHOSEN=${1#*=} FROM_FLAG=1; shift ;;
+        --opencode-claude-subscription) SUB=1 SUB_FROM_FLAG=1; shift ;;
+        --no-opencode-claude-subscription) SUB=0 SUB_FROM_FLAG=1; shift ;;
         *) echo "$usage" >&2; exit 2 ;;
     esac
 done
@@ -234,7 +236,7 @@ choose_agents() {
             echo "choose at least one agent"
         fi
     done
-    exec 3<&-
+    # fd 3 stays open: the Claude-subscription question below reads on from where this stopped.
 }
 if [ -n "$FROM_FLAG" ]; then
     step "agents: $CHOSEN (from --agents)"
@@ -255,6 +257,39 @@ note_no_plain_command() {
     done
 }
 note_no_plain_command
+
+# Claude subscription in OpenCode: asked once when both claude and opencode are chosen (the
+# flags answer it instead); the current value is the default. Without a terminal or a flag, or
+# with only one of them chosen, the current value is kept.
+recorded_subscription() {
+    [ -f "$1" ] || return 0
+    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+        $0 == b { s = 1; next }
+        s && $0 == e { s = 0; next }
+        s && sub(/^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=/, "") { gsub(/["\047]/, ""); print; exit }' "$1"
+}
+ask_subscription() {
+    local answer hint="y/N"
+    [ "$SUB" = 1 ] && hint="Y/n"
+    # The agent question's fd 3, if it was asked, so a typed-ahead answer isn't read twice.
+    { : <&3; } 2>/dev/null || exec 3<"$TTY"
+    while :; do
+        printf 'Use your Claude subscription in OpenCode? [%s] ' "$hint"
+        IFS= read -r answer <&3 || { answer=""; echo; }   # no more input: as Enter
+        case "$answer" in
+            "") break ;;
+            [yY] | [yY][eE][sS]) SUB=1; break ;;
+            [nN] | [nN][oO]) SUB=0; break ;;
+            *) echo "answer y or n" ;;
+        esac
+    done
+    exec 3<&-
+}
+if [ -z "$SUB_FROM_FLAG" ]; then
+    SUB=0
+    [ "$(recorded_subscription "$TARGET")" != 1 ] || SUB=1
+    if [[ ",$CHOSEN," == *,claude,* && ",$CHOSEN," == *,opencode,* ]] && have_tty; then ask_subscription; fi
+fi
 
 # --- 1. KVM ---------------------------------------------------------------------------
 step "checking KVM"
@@ -488,6 +523,7 @@ done
 BLOCK=""
 add() { BLOCK="$BLOCK$1"$'\n'; }
 add "export AGENT_SANDBOX_AGENTS='$CHOSEN'"   # read by the wrapper as it loads, so before it
+[ "$SUB" != 1 ] || add "export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1"
 if [ -n "$LOADED" ]; then
     step "$TARGET already loads the wrapper; leaving that line as it is"
 else
@@ -543,4 +579,9 @@ if [ -n "$RELOGIN" ]; then
     echo "Log out and back in (or reboot) so the kvm group applies, then cd into a project and run $first."
 else
     echo "Open a new terminal, cd into a project and run $first.$login"
+fi
+if [ "$SUB" = 1 ]; then
+    echo "OpenCode will use your Claude subscription. To log in: start opencode in a project, run the"
+    echo "'sbx exec -it <sandbox> claude auth login' command it prints in a second terminal, and finish"
+    echo "in the browser. Later OpenCode sandboxes reuse that login."
 fi
