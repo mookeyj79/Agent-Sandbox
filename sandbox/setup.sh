@@ -173,7 +173,7 @@ ignore_sbx_files() {
 }
 
 # ---- Tooling ------------------------------------------------------------------------------
-# Installs Chromium, PowerShell and prek, which the image lacks. Prints "exit status 0" last on success.
+# Installs Chromium, ShellCheck, PowerShell and prek, which the image lacks. Prints "exit status 0" last on success.
 install_tools() {
     local failed="" i
     # The image ships with empty package lists, so nothing installs until an update succeeds.
@@ -187,8 +187,8 @@ install_tools() {
     # libicu for PowerShell, which needs ICU and gets none from a tarball.
     local icu
     icu="$(apt-cache pkgnames libicu | grep -E '^libicu[0-9]+$' | sort -V | tail -n 1)"
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium ${icu:+"$icu"} ||
-        failed="$failed chromium"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck ${icu:+"$icu"} ||
+        failed="$failed chromium shellcheck"
     # PowerShell from its GitHub release (github.com is always reachable: git needs it), not
     # Microsoft's apt repo, which sandbox network policies may block.
     local arch tag tgz
@@ -224,8 +224,8 @@ install_tools() {
 # $(...) subshell: only this shell can wait for its own background jobs.)
 tools_pid=""
 start_tools() {
-    command -v chromium >/dev/null 2>&1 && command -v pwsh >/dev/null 2>&1 &&
-        command -v prek >/dev/null 2>&1 && return 0
+    command -v chromium >/dev/null 2>&1 && command -v shellcheck >/dev/null 2>&1 &&
+        command -v pwsh >/dev/null 2>&1 && command -v prek >/dev/null 2>&1 && return 0
     echo "claude-sandbox: install tooling" >&2
     install_tools > "$tools_log" 2>&1 &
     tools_pid=$!
