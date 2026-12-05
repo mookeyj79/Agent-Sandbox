@@ -406,8 +406,9 @@ Describe 'launch' {
     Context 'Claude subscription in OpenCode' {
         BeforeEach {
             $sub = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'claude-subscription'
-            function Get-LoginFile([string]$Token, [long]$ExpiresAt) {
-                '{"claudeAiOauth":{"accessToken":"' + $Token + '","refreshToken":"r","expiresAt":' + $ExpiresAt + '}}'
+            function Get-LoginFile([string]$Token, [long]$ExpiresAt, [long]$RefreshExpiresAt = 0) {
+                $refresh = if ($RefreshExpiresAt) { ',"refreshTokenExpiresAt":' + $RefreshExpiresAt } else { '' }
+                '{"claudeAiOauth":{"accessToken":"' + $Token + '","refreshToken":"r","expiresAt":' + $ExpiresAt + $refresh + '}}'
             }
             function Get-Token([string]$Path) { ((Get-Content -Raw $Path) | ConvertFrom-Json).claudeAiOauth.accessToken }
         }
@@ -443,6 +444,19 @@ Describe 'launch' {
             Remove-Item -Force (Join-Path $sub '.credentials.json')
             agent-sandbox --agent opencode 6>$null
             Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'older'
+        }
+
+        It "judges newest by the refresh token's expiry, as restore judges it" {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            # The kept login's access token outlives the sandbox's, but its refresh token doesn't.
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 500 100)
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save-subscription/.credentials.json') (Get-LoginFile 'sandbox' 200 900)
+            agent-sandbox --agent opencode 6>$null
+            Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'sandbox'
+            # Against one with no refresh expiry, that file's access token expiry counts.
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 1000)
+            agent-sandbox --agent opencode 6>$null
+            Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'kept'
         }
 
         It 'warns once, with the login command for the real sandbox, when it is not logged in, and starts OpenCode' {

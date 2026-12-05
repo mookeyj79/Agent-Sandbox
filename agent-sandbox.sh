@@ -360,11 +360,15 @@ _agent_sandbox_subscription_in() {
         echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't copy the saved Claude login into $1; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)." >&2
 }
 
-# The access token's expiresAt in Claude credentials file $1 (0 if none). grep, not jq, which
+# When the login in Claude credentials file $1 expires (0 if unknown): its refreshTokenExpiresAt,
+# else its expiresAt, the field sandbox/setup.sh judges a restored login by. grep, not jq, which
 # isn't on stock macOS or Git Bash.
 _agent_sandbox_expires_at() {
-    local t
-    t="$(grep -o '"expiresAt"[[:space:]]*:[[:space:]]*[0-9]*' "$1" 2>/dev/null | head -n 1 | grep -o '[0-9]*$')"
+    local t field
+    for field in refreshTokenExpiresAt expiresAt; do
+        t="$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[0-9]*" "$1" 2>/dev/null | head -n 1 | grep -o '[0-9]*$')"
+        [ -n "$t" ] && break
+    done
     printf '%s' "${t:-0}"
 }
 

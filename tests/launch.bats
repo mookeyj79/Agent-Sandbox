@@ -425,8 +425,11 @@ old_root() { printf '%s' "$XDG_DATA_HOME/claude-sandbox/history"; }
 
 # --- Claude subscription in OpenCode --------------------------------------------------------
 
-# A Claude login file whose access token expires at $2 (ms), with access token $1.
-login_file() { printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"r","expiresAt":%s}}\n' "$1" "$2"; }
+# A Claude login file whose access token expires at $2 (ms), with access token $1, and its
+# refresh token at $3 if given.
+login_file() {
+    printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"r","expiresAt":%s%s}}\n' "$1" "$2" "${3:+,\"refreshTokenExpiresAt\":$3}"
+}
 token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
 
 @test "OpenCode on the Claude subscription: the saved login and claude go in, and close keeps them outside the history store" {
@@ -465,6 +468,21 @@ token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
     rm "$sub/.credentials.json"
     run agent-sandbox --agent opencode
     [ "$(token_in "$sub/.credentials.json")" = older ]
+}
+
+@test "Claude subscription: newest is judged by the refresh token's expiry, as restore judges it" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    local sub="$XDG_DATA_HOME/agent-sandbox/claude-subscription"
+    mkdir -p "$sub" "$FAKE_SBX_DIR/save-subscription"
+    # The kept login's access token outlives the sandbox's, but its refresh token doesn't.
+    login_file kept 500 100 > "$sub/.credentials.json"
+    login_file sandbox 200 900 > "$FAKE_SBX_DIR/save-subscription/.credentials.json"
+    run agent-sandbox --agent opencode
+    [ "$(token_in "$sub/.credentials.json")" = sandbox ]
+    # Against one with no refresh expiry, that file's access token expiry counts.
+    login_file kept 1000 > "$sub/.credentials.json"
+    run agent-sandbox --agent opencode
+    [ "$(token_in "$sub/.credentials.json")" = kept ]
 }
 
 @test "Claude subscription: a sandbox not logged in gets one warning with the login command for that sandbox, and OpenCode starts" {

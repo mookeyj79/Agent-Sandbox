@@ -488,12 +488,17 @@ function Copy-AgentSandboxSubscriptionIn {
 }
 
 function Get-AgentSandboxExpiresAt {
-    # The access token's expiresAt in Claude credentials file $Path (0 if none), read the way the
-    # bash wrapper reads it.
+    # When the login in Claude credentials file $Path expires (0 if unknown): its
+    # refreshTokenExpiresAt, else its expiresAt, the field sandbox/setup.sh judges a restored login
+    # by. Read the way the bash wrapper reads it.
     param([string]$Path)
     if (-not (Test-Path $Path)) { return [long]0 }
-    $m = [regex]::Match((Get-Content -Raw $Path), '"expiresAt"\s*:\s*(\d+)')
-    if ($m.Success) { [long]$m.Groups[1].Value } else { [long]0 }
+    $text = Get-Content -Raw $Path
+    foreach ($field in 'refreshTokenExpiresAt', 'expiresAt') {
+        $m = [regex]::Match($text, '"' + $field + '"\s*:\s*(\d+)')
+        if ($m.Success) { return [long]$m.Groups[1].Value }
+    }
+    [long]0
 }
 
 function Save-AgentSandboxSubscription {
