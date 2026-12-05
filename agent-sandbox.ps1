@@ -55,6 +55,10 @@ $script:AgentSandboxAgents = [ordered]@{
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
     opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'
                   Settings = @('AGENT_SANDBOX_OPENCODE_PERMISSION_MODE', 'AGENT_SANDBOX_OLLAMA') }
+    codex    = @{ Host = 'codex';    Defines = $true; Skills = 'kit'; Settings = @() }
+    copilot  = @{ Host = 'copilot';  Defines = $true; Skills = 'kit'; Settings = @() }
+    devin    = @{ Host = 'devin';    Defines = $true; Skills = 'kit'; Settings = @() }
+    droid    = @{ Host = 'droid';    Defines = $true; Skills = 'kit'; Settings = @() }
 }
 
 # Settings renamed from Claude-Sandbox, new name = old name. The old name is read when the new

@@ -1,6 +1,6 @@
 # Agent Sandbox
 
-**Type `claude` or `opencode` as usual: the agent runs in a fresh Docker Sandbox, not on your machine.**
+**Type `claude`, `opencode` or another agent's command as usual: the agent runs in a fresh Docker Sandbox, not on your machine.**
 
 [Install](#install) ·
 [Agents](#agents) ·
@@ -15,7 +15,7 @@
 [![Test](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml/badge.svg)](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Coding agents install packages, run scripts and start processes as they work. Agent Sandbox gives every run of an agent its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when the agent exits. Your project folder is mounted in, the same skills, tools and working rules are there every time, and nothing the agent installs touches your machine. It runs [Claude Code](https://claude.com/claude-code) and [OpenCode](https://opencode.ai); you choose which at install.
+Coding agents install packages, run scripts and start processes as they work. Agent Sandbox gives every run of an agent its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when the agent exits. Your project folder is mounted in, the same skills, tools and working rules are there every time, and nothing the agent installs touches your machine. It runs [Claude Code](https://claude.com/claude-code), [OpenCode](https://opencode.ai), Codex, GitHub Copilot CLI, Devin and Droid; you choose which at install.
 
 It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS. It used to be called Claude-Sandbox: see [Moving from Claude-Sandbox](#moving-from-claude-sandbox).
 
@@ -91,6 +91,10 @@ Outside a sandbox that prints nothing. OpenCode works the same way: run `opencod
 |---|---|---|---|
 | [Claude Code](https://claude.com/claude-code) | `claude` | `claude`, with your [defaults](#settings) | Sessions and prompt history, so `--resume` works |
 | [OpenCode](https://opencode.ai) | `opencode` | `opencode`, with a model [judging each action](#opencodes-approval-mode) | Sessions, so `opencode -c` works |
+| Codex | `codex` | `codex`, without approval prompts (set in the sbx kit's config) | Nothing: each sandbox starts with no sessions |
+| GitHub Copilot CLI | `copilot` | `copilot --yolo` | Nothing |
+| Devin | `devin` | `devin --permission-mode dangerous --respect-workspace-trust=false` | Nothing |
+| Droid | `droid` | `droid --auto high` | Nothing |
 
 Every agent gets the same sandbox: the same [skills](#skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions).
 
@@ -102,6 +106,12 @@ The install signs you in to no agent. Each agent signs in once, and sbx keeps th
 |---|---|
 | Claude Code | Run `/login` inside Claude in the first sandbox. To use an API key instead, run `sbx secret set anthropic` on the host. |
 | OpenCode | On the host, before the first `opencode` run: `sbx secret set openai --oauth` to sign in with ChatGPT, or `sbx secret set openai` for an OpenAI API key. Without it, OpenCode starts signed out. |
+| Codex | On the host: `sbx secret set openai --oauth` for a ChatGPT plan, or `sbx secret set openai` for an API key. |
+| Copilot | It should use the GitHub sign-in the install stored. Your GitHub account needs Copilot access. |
+| Devin | Sign in when Devin asks in the first sandbox, by opening the URL it prints. |
+| Droid | On the host: `sbx secret set droid` with a Factory API key, or sign in when Droid asks in the first sandbox. |
+
+The Codex, Copilot, Devin and Droid sign-ins haven't been tried on a real install yet. If one doesn't work as described, please [open an issue](https://github.com/mookeyj79/Claude-Sandbox/issues).
 
 ### Choosing agents
 
@@ -313,7 +323,7 @@ The shims and the old names go away in a later release.
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
 | `claude-sandbox.ps1`, `claude-sandbox.sh` | Shims for profiles that still load the old names (see [Moving from Claude-Sandbox](#moving-from-claude-sandbox)) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
-| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md` for OpenCode) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode when one is set, installs OpenCode's approval plugin (`approval-judge.ts`) in auto mode, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
+| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`; `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md`, `~/.copilot/copilot-instructions.md`, `~/.config/devin/AGENTS.md` or `~/.factory/AGENTS.md` for the other agents) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode when one is set, installs OpenCode's approval plugin (`approval-judge.ts`) in auto mode, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
 | `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |
 | `sandbox/guard-rm.py`, `sandbox/guard-rm.ts` | The `rm -r` guard: the check itself, and the OpenCode plugin that runs it before each shell call |
 | `sandbox/approval-judge.ts` | OpenCode's [approval mode](#opencodes-approval-mode): the plugin that has a model judge each action |
