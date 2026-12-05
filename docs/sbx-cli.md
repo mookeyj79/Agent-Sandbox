@@ -410,6 +410,62 @@ The login writes a real OAuth token to `~/.claude/.credentials.json`. This kit s
 
 `opencode session list` prints nothing when there are no sessions. `opencode session list --format json` works, and `session export` with an empty id fails with `Expected a string starting with "ses"`.
 
+### `claude-agent` on the subscription
+
+OpenCode lists `claude-agent` models only after the integration is connected. Captured with sbx 0.55 on Windows (kit `sha256:93dcef58…`), with `claude` 2.1.337 installed and signed in as above, and no Anthropic secret stored in sbx:
+
+```
+❯ sbx exec cc-oc bash -lc 'echo "key set: ${ANTHROPIC_API_KEY:+yes}"; claude auth status | grep -E "authMethod|apiKeySource"; ANTHROPIC_API_KEY= claude auth status | grep -E "authMethod|apiKeySource"'
+key set: yes
+  "authMethod": "api_key",
+  "apiKeySource": "ANTHROPIC_API_KEY"
+  "authMethod": "claude.ai",
+❯ sbx exec cc-oc bash -lc 'opencode service restart; opencode auth login claude-agent'   # stdin from an empty file, no terminal
+http://127.0.0.1:49374
+┌  Connect an integration
+◇  Connected to Claude Agent
+└  Done
+❯ sbx exec cc-oc bash -lc 'opencode models | grep ^claude-agent/; opencode auth list'
+claude-agent/claude-fable-5-2[1m]
+claude-agent/haiku
+claude-agent/opus
+claude-agent/sonnet
+Anthropic       ANTHROPIC_API_KEY           environment
+Claude Agent    Claude Agent                stored
+...
+```
+
+`opencode service restart` starts the service, and `opencode auth login claude-agent` connects with no terminal. The models show at once.
+
+**The kit's `ANTHROPIC_API_KEY` reaches the spawned `claude` and fails.** Setting `providers.claude-agent.settings.apiKey` to `""` in `~/.config/opencode/opencode.json` doesn't change that. Both ways, a turn ends in the same error:
+
+```
+❯ sbx exec cc-oc bash -lc 'opencode run -m claude-agent/sonnet --format json "Reply with the single word: pong" | jq -c "select(.type==\"text\" or .type==\"step_finish\" or .type==\"error\") | {type, text: .part.text, cost: .part.cost, error}"'
+{"type":"error","text":null,"cost":null,"error":{"type":"provider.unknown","message":"Invalid API key · Fix external API key"}}
+```
+
+This sbx holds no Anthropic secret, so the kit's key is not a valid key. With one stored, the same route might bill the API key instead of failing. That case isn't captured.
+
+**A wrapper set as `OPENCODE_CLAUDE_PATH` works.** It runs `claude` without the key:
+
+```
+❯ sbx exec cc-oc bash -lc 'printf "#!/bin/sh\nexec env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN /usr/local/bin/claude \"\$@\"\n" | sudo tee /usr/local/bin/claude-sub >/dev/null; sudo chmod +x /usr/local/bin/claude-sub; claude-sub auth status | grep authMethod; opencode service set env OPENCODE_CLAUDE_PATH /usr/local/bin/claude-sub; opencode service restart'
+  "authMethod": "claude.ai",
+http://127.0.0.1:49374
+❯ sbx exec cc-oc bash -lc 'opencode run -m claude-agent/sonnet --format json "Reply with the single word: pong" | jq -c ...'
+{"type":"text","text":"pong","cost":null,"error":null}
+{"type":"step_finish","text":null,"cost":0.0864715,"error":null}
+❯ sbx exec cc-oc bash -lc 'id=$(opencode session list --format json | jq -r ".[0].id"); opencode session export $id | jq -c "[.. | objects | select(.native? | type == \"object\" and has(\"rateLimit\")) | {cost, rateLimit: .native.rateLimit}]"'
+[{"cost":0.0864715,"rateLimit":{"status":"allowed","resetsAt":1796500200,"rateLimitType":"five_hour",
+  "overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false,
+  "unifiedWindows":{"five_hour":{"utilization":0.04,"resetsAt":1796500200,"status":"allowed"},
+                    "seven_day":{"utilization":0.16,"resetsAt":1796911200,"status":"allowed"}}}}]
+```
+
+`cost` is the price the turn would have at API rates, even on the subscription. The `rateLimit` shows the turn ran on the subscription. `oauth/usage` stayed at `utilization_precise` 3.7 across the turn, too small a change to show.
+
+`native.rateLimit` holds both windows under `unifiedWindows`, not just the latest one. There, `utilization` is a fraction (0 to 1), where `oauth/usage` gives a percent, and `resetsAt` is in Unix seconds.
+
 ## Not captured yet
 
 The wrappers also call these. Their behaviour is known only from the wrappers working in practice, not from captured `--help` or error output:
