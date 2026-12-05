@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Fake for tests/setup.bats: the opencode CLI inside a sandbox. Each call is logged as one line
 # to $FAKE_TOOLS_DIR/calls, each argument in brackets so their boundaries show, and printed the
-# same way. Exits with the number in $FAKE_TOOLS_DIR/opencode-exit, if there is one.
+# same way. Exits with the number in $FAKE_TOOLS_DIR/opencode-exit, if there is one. `--version`
+# prints $FAKE_TOOLS_DIR/opencode-version instead, if there is one.
 line="$(basename "$0")"
 for a; do line="$line [$a]"; done
 echo "$line" >> "$FAKE_TOOLS_DIR/calls"
-echo "$line"
+if [ "$*" = --version ] && [ -f "$FAKE_TOOLS_DIR/opencode-version" ]; then
+    cat "$FAKE_TOOLS_DIR/opencode-version"
+else
+    echo "$line"
+fi
 [ -f "$FAKE_TOOLS_DIR/opencode-exit" ] && exit "$(cat "$FAKE_TOOLS_DIR/opencode-exit")"
 exit 0
