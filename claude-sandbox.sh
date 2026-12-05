@@ -327,6 +327,11 @@ _claude_sandbox_main() {
 
     echo "$_CLAUDE_SANDBOX_TAG: starting $name" >&2
     if ! out="$(sbx create --no-input --name "$name" claude "$(_claude_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
+        # sbx refuses a workspace that holds its own state: the home folder or anything above it.
+        if [[ "$out" == *"overlaps Sandboxes configuration"* ]]; then
+            echo "$_CLAUDE_SANDBOX_TAG: ERROR: $here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run claude from a project folder, or claude-local to run Claude on the host." >&2
+            return 1
+        fi
         # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
         [ "${#mounts[@]}" -gt 0 ] || { echo "$out" >&2; return 1; }
         echo "$_CLAUDE_SANDBOX_TAG: couldn't mount earlier sessions, starting without them: $out" >&2

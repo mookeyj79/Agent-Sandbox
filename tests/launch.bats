@@ -90,6 +90,17 @@ host_claude() {
     [ -n "$(calls_matching ' claude$')" ]
 }
 
+@test "stops at once with a plain message when the folder can't be a workspace" {
+    touch "$FAKE_SBX_DIR/workspace-sensitive"
+    run claude
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ERROR: "*"can't be a sandbox workspace"* ]]
+    [[ "$output" != *"couldn't mount earlier sessions"* ]]
+    [[ "$output" != *"sbx version"* ]]
+    [ "$(calls_matching '^create ' | wc -l)" -eq 1 ]
+    [ -z "$(calls_matching '^exec ')" ]
+}
+
 @test "keeps the sandbox when its history can't be saved" {
     # No setup run means no ~/.claude/projects in the sandbox, so the save fails.
     PATH="$BATS_TEST_TMPDIR/bin:$PATH"
