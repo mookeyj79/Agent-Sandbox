@@ -1,8 +1,10 @@
-# Claude Code in Docker Sandboxes
+# Agent Sandbox
 
-**Type `claude` as usual: it runs in a fresh Docker Sandbox, not on your machine.**
+**Type `claude` or `opencode` as usual: the agent runs in a fresh Docker Sandbox, not on your machine.**
 
 [Install](#install) ·
+[Agents](#agents) ·
+[Settings](#settings) ·
 [Setup by hand](docs/setup.md) ·
 [Troubleshooting](docs/troubleshooting.md) ·
 [Network policy](NETWORK-POLICY.md) ·
@@ -13,9 +15,9 @@
 [![Test](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml/badge.svg)](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Claude Code installs packages, runs scripts and starts processes as it works. Agent Sandbox gives every `claude` run its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when Claude exits. Your project folder is mounted in, your sessions come back for `--resume`, and nothing Claude installs touches your machine.
+Coding agents install packages, run scripts and start processes as they work. Agent Sandbox gives every run of an agent its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when the agent exits. Your project folder is mounted in, the same skills, tools and working rules are there every time, and nothing the agent installs touches your machine. It runs [Claude Code](https://claude.com/claude-code) and [OpenCode](https://opencode.ai); you choose which at install.
 
-It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS.
+It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS. It used to be called Claude-Sandbox: see [Moving from Claude-Sandbox](#moving-from-claude-sandbox).
 
 ## Install
 
@@ -35,12 +37,24 @@ curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/insta
 
 The install does every step in [Setup](docs/setup.md) for you:
 
-- First it asks which agents you want, from a numbered list; agents it finds on your machine are ticked. Enter keeps the ticked ones. To choose without being asked, pass `--agents claude` (`-Agents claude` in PowerShell). Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile.
+- First it asks which [agents](#agents) you want, from a numbered list; agents it finds on your machine are ticked, and Claude is ticked on a first install. Enter keeps the ticked ones. Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile.
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
-- It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes.
-- It clones this repo to `~/Agent-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere; a clone already at `~/Claude-Sandbox` is reused), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
+- It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes. It doesn't sign you in to any agent: see [Signing in](#signing-in).
+- It clones this repo to `~/Agent-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
 
-It's safe to run again: anything already done is left alone. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto as` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end with the command to run.
+To choose the agents without being asked, pass them, separated by commas:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.ps1))) -Agents claude,opencode
+```
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.sh | bash -s -- --agents claude,opencode
+```
+
+The list replaces your current choice. With no terminal to ask in and no list, the install keeps your current choice (Claude on a first install).
+
+It's safe to run again: anything already done is left alone, and the agent list starts from your current choice. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto as` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end with the command to run.
 
 On Fedora, RHEL, macOS or another distro, or to do it by hand, follow [Setup by hand](docs/setup.md#by-hand).
 
@@ -61,7 +75,7 @@ The launch prints `agent-sandbox (<commit>): starting claude-<folder>-<hash>-<id
 claude-my-project-1a2b3c4d-x7k2
 ```
 
-Outside a sandbox that prints nothing. More ways to tell:
+Outside a sandbox that prints nothing. OpenCode works the same way: run `opencode`, and its sandbox is named `opencode-<folder>-<hash>-<id>`. More ways to tell:
 
 | Check | Sandboxed | Not sandboxed |
 |---|---|---|
@@ -71,35 +85,82 @@ Outside a sandbox that prints nothing. More ways to tell:
 | `! whoami` inside Claude | `agent` | your username |
 | `sbx ls` in another terminal | sandbox listed as `● running` | nothing |
 
+## Agents
+
+| Agent | Id | Runs as | What it keeps between sandboxes |
+|---|---|---|---|
+| [Claude Code](https://claude.com/claude-code) | `claude` | `claude`, with your [defaults](#settings) | Sessions and prompt history, so `--resume` works |
+| [OpenCode](https://opencode.ai) | `opencode` | `opencode`, with every action allowed (the sbx kit's setting) | Nothing yet: each sandbox starts with no sessions |
+
+Every agent gets the same sandbox: the same [skills](#skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions).
+
+### Signing in
+
+The install signs you in to no agent. Each agent signs in once, and sbx keeps the sign-in for every later sandbox:
+
+| Agent | How it signs in |
+|---|---|
+| Claude Code | Run `/login` inside Claude in the first sandbox. To use an API key instead, run `sbx secret set anthropic` on the host. |
+| OpenCode | On the host, before the first `opencode` run: `sbx secret set openai --oauth` to sign in with ChatGPT, or `sbx secret set openai` for an OpenAI API key. Without it, OpenCode starts signed out. |
+
+### Choosing agents
+
+Each **chosen agent** gets two commands, `<id>` and `<id>-local`. Any agent, chosen or not, also runs with `agent-sandbox --agent <id>`. An agent you don't choose keeps its plain command, so `opencode` still runs the OpenCode on your machine until you choose it.
+
+To change your choice, run the install again, or edit `AGENT_SANDBOX_AGENTS` in your shell profile and open a new terminal. If you set up by hand, set it yourself; unset means `claude`:
+
+```powershell
+$env:AGENT_SANDBOX_AGENTS = 'claude,opencode'    # bash: export AGENT_SANDBOX_AGENTS=claude,opencode
+```
+
+Removing an agent only removes its commands in new terminals. Its saved history and any sandboxes it left are kept.
+
 ## What you get
 
-- **Same commands:** `claude`, `claude --resume`, `claude -c`, `claude "fix the bug"`, ...
-- **Host Claude still there:** `claude-local` runs the Claude Code installed on your machine, with the same arguments, when there is one.
-- **A fresh sandbox every run,** deleted when Claude exits. Packages, binaries and stray processes never touch your machine.
-- **History is kept:** sessions are saved on your machine and restored into the next sandbox, so `--resume` works.
-- **Old chats are searchable:** Claude can read earlier sessions from your other projects and from host Claude, read-only.
-- **Any number of windows,** in the same folder or different ones. Each gets its own sandbox.
-- **Your defaults:** Opus, medium effort, auto permission mode.
-- **A guard on `rm -r`:** a hook stops Claude from recursively deleting the project folder, a folder at its top, or a git repo inside it.
+- **Same commands:** `claude`, `claude --resume`, `claude -c`, `claude "fix the bug"`, `opencode`, `opencode run "fix the bug"`, ...
+- **Host agents still there:** `claude-local` and `opencode-local` run the agent installed on your machine, with the same arguments, when there is one.
+- **A fresh sandbox every run,** deleted when the agent exits. Packages, binaries and stray processes never touch your machine.
+- **Claude's history is kept:** sessions are saved on your machine and restored into the next sandbox, so `--resume` works.
+- **Old chats are searchable:** any agent can read earlier sessions from your other projects and from host Claude, read-only.
+- **Any number of windows,** with the same agent or different ones, in the same folder or different ones. Each gets its own sandbox.
+- **Your Claude defaults:** Opus, medium effort, auto permission mode.
+- **A guard on `rm -r` in Claude:** a hook stops Claude from recursively deleting the project folder, a folder at its top, or a git repo inside it.
 - **Commits as your GitHub noreply address**, so a push is never rejected for publishing a private email. Setup reads the account with `gh api user` and leaves an identity you already set.
-- **Chromium, ShellCheck, Python 3, PowerShell (`pwsh`) and [prek](https://github.com/j178/prek) installed** in every sandbox before Claude starts, with `pre-commit` running prek so hooks set up elsewhere still work, alongside the Claude Code update (about a minute). If an install fails, the launch says so and how to retry.
-- **Skills installed for you:** [Matt Pocock's skills](https://github.com/mattpocock/skills) and this repo's own [`/clean-git`](skills/clean-git/SKILL.md), [`/clean-repo`](skills/clean-repo/SKILL.md), [`/clean-docs`](skills/clean-docs/SKILL.md), [`/create-human-guide`](skills/create-human-guide/SKILL.md), [`/land`](skills/land/SKILL.md) and [`/update-readme`](skills/update-readme/SKILL.md), refreshed daily.
+- **Chromium, ShellCheck, Python 3, PowerShell (`pwsh`) and [prek](https://github.com/j178/prek) installed** in every sandbox before the agent starts, with `pre-commit` running prek so hooks set up elsewhere still work (about a minute, alongside the agent's own update). If an install fails, the launch says so and how to retry.
+- **Skills installed for you:** [Matt Pocock's skills](https://github.com/mattpocock/skills) and this repo's own [`/clean-git`](skills/clean-git/SKILL.md), [`/clean-repo`](skills/clean-repo/SKILL.md), [`/clean-docs`](skills/clean-docs/SKILL.md), [`/create-human-guide`](skills/create-human-guide/SKILL.md), [`/land`](skills/land/SKILL.md) and [`/update-readme`](skills/update-readme/SKILL.md), refreshed daily, in every agent.
 
 ## Usage
 
 | Command | What happens |
 |---|---|
-| `claude` | Fresh sandbox for this folder, history restored, Claude starts. Deleted on exit. |
-| `claude --resume` / `claude -c` | Resume an earlier session from this folder. |
-| `claude "do X"` | Start with a prompt. |
-| `agent-sandbox --agent claude ...` | The same as `claude ...`, for scripts: every argument after the agent id goes to the agent unchanged. |
-| `claude-local ...` | Run the real Claude Code on the host, with the same arguments. Only there if Claude Code is installed on the host when the terminal opens. |
+| `<id>`, such as `claude` or `opencode` | Fresh sandbox for this folder, history restored, the agent starts. Deleted on exit. Defined for each chosen agent. |
+| `claude --resume` / `claude -c` | Resume an earlier Claude session from this folder. |
+| `claude "do X"` | Start with a prompt. Every argument goes to the agent unchanged. |
+| `agent-sandbox --agent <id> ...` | The same as `<id> ...`, for scripts, and for any agent, chosen or not: every argument after the agent id goes to the agent unchanged. Without `--agent` it lists the agents, with the chosen ones marked. |
+| `<id>-local ...` | Run the agent installed on the host, with the same arguments. Only there if that agent is on your `PATH` when the terminal opens. |
 | `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, even when `claude-local` isn't there. |
-| `$env:CLAUDE_NO_SANDBOX='1'` / `export CLAUDE_NO_SANDBOX=1` | Use the host for the rest of this shell session. |
+| `$env:CLAUDE_NO_SANDBOX='1'` / `export CLAUDE_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |
 
-### Defaults
+## Settings
 
-New sandboxes start with **Opus, medium effort, auto mode**. A flag overrides these for one run (`claude --model sonnet`), and so do in-session changes (`/model`, Shift+Tab). To change the defaults, set these in your profile (bash: `export ...`):
+Set these in your profile (bash: `export NAME=value`), then open a new terminal. The install writes `AGENT_SANDBOX_AGENTS` for you.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AGENT_SANDBOX_AGENTS` | `claude` | The [chosen agents](#choosing-agents), separated by commas. |
+| `AGENT_SANDBOX_SHARE_HISTORY` | `1` | `0` keeps [earlier sessions](#earlier-sessions) out of every agent's sandbox. |
+| `AGENT_SANDBOX_CLAUDE_MODEL` | `opus` | Claude's model: any model alias or ID. |
+| `AGENT_SANDBOX_CLAUDE_EFFORT` | `medium` | Claude's effort: `low`, `medium`, `high`, ... |
+| `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE` | `auto` | Claude's permission mode: `auto`, `bypassPermissions`, `default`, `acceptEdits` or `plan`. |
+| `CLAUDE_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
+| `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
+| `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Claude-Sandbox.git` | Install only: the repo to clone. |
+
+OpenCode has no settings of its own: it keeps the sbx kit's configuration and any you add in the sandbox.
+
+### Claude's defaults
+
+New Claude sandboxes start with **Opus, medium effort, auto mode**. A flag overrides these for one run (`claude --model sonnet`), and so do in-session changes (`/model`, Shift+Tab). To change the defaults:
 
 ```powershell
 $env:AGENT_SANDBOX_CLAUDE_MODEL           = 'opus'      # any model alias or ID
@@ -107,16 +168,16 @@ $env:AGENT_SANDBOX_CLAUDE_EFFORT          = 'medium'    # low | medium | high | 
 $env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE = 'auto'      # auto | bypassPermissions | default | acceptEdits | plan
 ```
 
-`unset` keeps the sandbox's own default (bash also accepts an empty string). For the permission mode, that default is `bypassPermissions`. The defaults themselves are at the top of `sandbox/setup.sh`. The old `CLAUDE_SANDBOX_*` names still work for now, with a warning.
+`unset` keeps the sandbox's own default (bash also accepts an empty string). For the permission mode, that default is `bypassPermissions`. The defaults themselves are at the top of `sandbox/setup.sh`.
 
 ### Earlier sessions
 
-Claude can look things up in earlier chats, including ones from other projects. Each sandbox gets two read-only mounts, and `sandbox/setup.sh` adds a note to the sandbox's `~/.claude/CLAUDE.md` saying where they are:
+Every agent can look things up in earlier chats, including ones from other projects and other agents. Each sandbox gets two read-only mounts, and `sandbox/setup.sh` adds a note to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md`) saying where they are:
 
 | Path in the sandbox | Contents |
 |---|---|
 | `/agent-sandbox-history` | The history store: sessions run in sandboxes, for every agent and project (`claude/<project>/`) |
-| `/claude-history-host` | The host's `~/.claude/projects`: sessions run directly on the host (mounted only if the folder exists) |
+| `/claude-history-host` | The host's `~/.claude/projects`: Claude sessions run directly on the host (mounted only if the folder exists) |
 
 Ask naturally, such as "check how we fixed this in the blog project". Other limits:
 
@@ -128,7 +189,7 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 
 ## Skills
 
-There's nothing to set up. The first time you run `claude`, the wrapper installs these into `sbx`, so every sandbox has them:
+There's nothing to set up. The first time you run an agent, the wrapper installs these into `sbx`, so every sandbox has them, whichever agent it runs:
 
 - **All of [Matt Pocock's skills](https://github.com/mattpocock/skills)** (`mattpocock/skills`), including drafts that the Claude plugin leaves out.
 - **This repo's own skills:**
@@ -137,8 +198,8 @@ There's nothing to set up. The first time you run `claude`, the wrapper installs
 |---|---|
 | `/clean-git` | Merges open PRs that are ready (not a draft, no conflicts, checks passing), then removes dead worktrees and merged branches. Keeps anything with unpushed or unmerged work and reports it. |
 | `/clean-repo` | Tidies the files on disk: deletes leftover junk (OS and editor files, merge leftovers, logs, stale build output), untracks junk that was committed, and adds `.gitignore` patterns so it stays out. Never deletes anything it can't identify as junk, runs the repo's checks afterwards, and leaves the change uncommitted for you to review. |
-| `/clean-docs` | Cleans AI leftovers out of the docs people read: the agent explaining its own choices, decision records and "alternatives considered" inside a guide, echoed prompts and notes-to-self. Decisions worth keeping move to `docs/adr/` or the agent docs (`CLAUDE.md`, `docs/agents/`); the rest is deleted. Claude can also run it on its own when a doc reads like an agent's notes. Leaves the change uncommitted for you to review. |
-| `/create-human-guide` | For the `ready-for-human` issues: tasks Claude can't do for you, because they need your machine, a login, a secret, a browser or your decision. Turns them all into one step-by-step guide so you can clear them in one sitting: tasks in dependency order, copy-paste commands checked against the repo, where to run each one, how to confirm it worked, and how to close the issue. Writes `human-guide.md` and leaves it uncommitted. |
+| `/clean-docs` | Cleans AI leftovers out of the docs people read: the agent explaining its own choices, decision records and "alternatives considered" inside a guide, echoed prompts and notes-to-self. Decisions worth keeping move to `docs/adr/` or the agent docs (`CLAUDE.md`, `docs/agents/`); the rest is deleted. The agent can also run it on its own when a doc reads like an agent's notes. Leaves the change uncommitted for you to review. |
+| `/create-human-guide` | For the `ready-for-human` issues: tasks the agent can't do for you, because they need your machine, a login, a secret, a browser or your decision. Turns them all into one step-by-step guide so you can clear them in one sitting: tasks in dependency order, copy-paste commands checked against the repo, where to run each one, how to confirm it worked, and how to close the issue. Writes `human-guide.md` and leaves it uncommitted. |
 | `/land` | Commits the current work, opens a PR (or uses the one already open), waits for CI on that commit, then squash-merges and updates your local default branch. Stops without merging if a check fails. |
 | `/update-readme` | Writes or refreshes the project's README as a GitHub/GitLab front page: a short pitch, a one-command install with a command that proves it works, runnable examples with their output, and links out to the docs for depth. Checks every command, link and example against the repo, recommends the images the page is missing (header, diagram, screenshots, icons) with a path, size and generation prompt for each, and leaves the change uncommitted for you to review. |
 
@@ -152,45 +213,58 @@ To also copy in skills you already have locally (`~/.claude/skills`, `~/.agents/
 
 ```mermaid
 flowchart LR
-    A[claude] --> B[Clean up stopped sandboxes<br>save their history]
+    A["claude / opencode"] --> B[Clean up stopped sandboxes<br>save their history]
     B --> C[Create sandbox<br>mount earlier sessions]
-    C --> D[Prepare: restore history,<br>tools, defaults]
-    D --> E[Claude runs]
+    C --> D[Prepare: restore history,<br>tools, guidance, defaults]
+    D --> E[Agent runs]
     E -->|exit or Ctrl+C| F[Save history<br>delete sandbox]
     F -.->|next run| A
 ```
 
-Each `claude` run:
+Each run of an agent:
 
-1. **Cleans up** stopped sandboxes left from earlier runs (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
-2. **Creates** a sandbox named `claude-<folder>-<hash>-<id>`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
-   Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of the Claude image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history, then runs `sandbox/setup.sh`. Setup restores the history, adds the sandbox's working rules to Claude's instructions, sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs the `rm -r` guard hook, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code and applies your defaults. If any of this fails, Claude isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
-4. **Starts Claude** in the sandbox, with your arguments and the permission mode from your defaults.
-5. **On exit**, including Ctrl+C, has setup save the history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
+1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
+2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
+   Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it updates OpenCode to the newest 2.x. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+4. **Starts the agent** in the sandbox, with your arguments.
+5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
-**History store:** `%LOCALAPPDATA%\agent-sandbox\history\` on Windows (shared by PowerShell and Git Bash), or `~/.local/share/agent-sandbox/history/` on Linux/macOS (under `$XDG_DATA_HOME` instead, if you set it). There's one folder per agent, then one per project (`claude/<folder>-<hash>/`), holding session files (`projects/`) and prompt history (`history.jsonl`). Delete a project's folder to forget its history. History saved by Claude-Sandbox under `claude-sandbox/history/` is moved here at the next start, and again whenever a window still running the old wrapper saves there; if a move fails, the warning gives the command to finish it by hand.
+**History store:** `%LOCALAPPDATA%\agent-sandbox\history\` on Windows (shared by PowerShell and Git Bash), or `~/.local/share/agent-sandbox/history/` on Linux/macOS (under `$XDG_DATA_HOME` instead, if you set it). There's one folder per agent, then one per project (`claude/<folder>-<hash>/`). Claude's hold session files (`projects/`) and prompt history (`history.jsonl`). Delete a project's folder to forget its history.
 
 **Good to know:**
 - Several windows on one folder never lose sessions, because session files have unique names. Only the up-arrow prompt history keeps whichever window closed last.
-- Anything Claude installs inside the sandbox (apt packages, global npm/pip tools) is gone next run. Files in your project folder are kept.
+- Anything the agent installs inside the sandbox (apt packages, global npm/pip tools) is gone next run. Files in your project folder are kept.
 - Sandboxes are microVMs, not Docker containers, so `docker ps` won't show them. Use `sbx ls`.
 
 ## Updating
 
 - **Skills** update automatically: the wrapper runs `sbx skills update` in the background at most once a day. To update now: `sbx skills update`.
 - **Claude Code** updates inside each sandbox before it starts, so a new session is already on the latest version. If the update fails, Claude starts on the image's version.
+- **OpenCode** updates inside each sandbox before it starts, to the newest 2.x (never to a new major version). If the update fails, OpenCode starts on the image's version.
 - **`sbx`:**
   - Windows: `winget upgrade Docker.sbx`
   - Ubuntu: `sudo apt update && sudo apt upgrade docker-sbx`
   - Debian, Fedora, RHEL, tarball: these installs have no repository to update from, so run the same [install command](docs/setup.md#2-install-sbx) again. It downloads the latest release.
   - macOS: `brew upgrade sbx`
-- **These scripts:** run `git pull` in the folder you cloned. The next `claude` run uses the new versions (open a new terminal first, so the wrapper reloads).
+- **These scripts:** run `git pull` in the folder you cloned. The next run uses the new versions (open a new terminal first, so the wrapper reloads).
+
+## Moving from Claude-Sandbox
+
+An install from before the rename keeps working, and moves itself over:
+
+- **Your shell profile:** a line that loads `claude-sandbox.sh` or `claude-sandbox.ps1` still works, through a shim that prints a one-line notice per terminal with the line to use instead. Re-running the install replaces its old `# >>> claude-sandbox >>>` block with the new one, and warns about a line you wrote yourself rather than editing it.
+- **Settings:** the old `CLAUDE_SANDBOX_*` names still work when the new `AGENT_SANDBOX_*` name isn't set, with one warning per terminal naming the new one. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`.
+- **History:** saved history under `claude-sandbox/history/` is moved to `agent-sandbox/history/claude/` at the next start, and again whenever a window still running the old wrapper saves there. If a move fails, the warning gives the command to finish it by hand, and the agent starts anyway. Stopped sandboxes from the old wrapper are saved and cleaned up as usual.
+- **The clone:** the install reuses an existing `~/Claude-Sandbox` when there's no `~/Agent-Sandbox`, and leaves it where it is. Its `origin` moves to the new repo URL only when it's exactly the old one, so a fork keeps its remote. The Nowhere bookmark `goto cs` becomes `goto as`.
+
+The shims and the old names go away in a later release.
 
 ## Limitations
 
-- **Host `~/.claude` isn't used:** global settings, status line, plugins, MCP servers and memory stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `.mcp.json`) *is* used.
-- **Separate history:** `--resume` doesn't mix host and sandboxed sessions, or sessions from different folders. Claude can still [read them](#earlier-sessions).
+- **Host agent config isn't used:** your host's `~/.claude` (global settings, status line, plugins, MCP servers, memory) and OpenCode config stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) *is* used.
+- **Separate history:** `--resume` doesn't mix host and sandboxed sessions, or sessions from different folders. Agents can still [read them](#earlier-sessions).
+- **OpenCode, for now:** its sessions aren't saved, so `opencode -c` starts fresh in each sandbox. There's no `rm -r` guard.
 - **Pasting images** is off by default. Turn it on with `sbx settings set clipboard.imagePaste true`.
 - **Linux only inside:** Windows tools (`powershell.exe`, host `.exe` files) aren't available. PowerShell 7 for Linux (`pwsh`) is.
 - **Blocked traffic:** local-network UDP (mDNS/SSDP) and ICMP (`ping`).
@@ -202,15 +276,17 @@ Each `claude` run:
 | `install.ps1`, `install.sh` | The install for Windows and for Ubuntu/Debian (see [Install](#install)) |
 | `agent-sandbox.ps1` | PowerShell wrapper (Windows) |
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
+| `claude-sandbox.ps1`, `claude-sandbox.sh` | Shims for profiles that still load the old names (see [Moving from Claude-Sandbox](#moving-from-claude-sandbox)) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
 | `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md` for OpenCode) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x) and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
 | `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |
 | `skills/` | Skills this repo adds to every sandbox, installed by the wrappers on the first run after each one appears |
 | `tests/` | Tests for both wrappers, run against a fake `sbx` (needs Python 3): `tests/check.sh` runs ShellCheck and bats as CI does; `Invoke-Pester tests` (Pester 5) on Windows |
+| `tests/agents.tsv` | The agent table both wrappers must match: each agent's id, host binary and the settings passed to setup |
 | `docs/sbx-cli.md` | Real `sbx` output the wrappers depend on, for working on them from inside a sandbox, where `sbx` isn't available |
 | `docs/setup.md`, `docs/troubleshooting.md` | Setup by hand, requirements and uninstall; fixes for common problems and managing sandboxes by hand |
-| `GLOSSARY.md` | The terms the code and docs use (project key, history store, sweep, ...) |
+| `GLOSSARY.md` | The terms the code and docs use (agent, chosen agents, project key, history store, sweep, ...) |
 | `CODING_STANDARDS.md` | What a review checks beyond the linters: both wrappers changed together, real `sbx` behaviour, messages that show the wrapper's commit |
 | `.githooks/` | Optional pre-commit lint, the same as CI's (ShellCheck is skipped where it isn't installed): `git config core.hooksPath .githooks` |
 
