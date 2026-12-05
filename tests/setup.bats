@@ -25,6 +25,26 @@ setup() {
     export FAKE_TOOLS_DIR="$BATS_TEST_TMPDIR/tools"
     mkdir -p "$FAKE_TOOLS_DIR"
     ln -s "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/opencode"
+    # Stand-in for curl: serves $FAKE_TOOLS_DIR/web/<host>/<path> (none to start with, so every
+    # fetch fails as if offline), and fails for a host listed in $FAKE_TOOLS_DIR/down.
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
+#!/bin/sh
+out="" url=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -o) out=$2; shift ;;
+        -H|--max-time) shift ;;
+        http*) url=$1 ;;
+    esac
+    shift
+done
+echo "curl [$url]" >> "$FAKE_TOOLS_DIR/calls"
+path="${url#*://}"
+grep -qx "${path%%/*}" "$FAKE_TOOLS_DIR/down" 2>/dev/null && exit 6
+[ -f "$FAKE_TOOLS_DIR/web/$path" ] || exit 22
+if [ -n "$out" ]; then cp "$FAKE_TOOLS_DIR/web/$path" "$out"; else cat "$FAKE_TOOLS_DIR/web/$path"; fi
+SH
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
     PATH="$BATS_TEST_TMPDIR/bin:$PATH"
     echo '{"model":"keep-me","effortLevel":"high","permissions":{"defaultMode":"bypassPermissions"}}' > "$HOME/.claude/settings.json"
 }
@@ -530,4 +550,92 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     [ "$status" -eq 0 ]
     [ -d "$stage/out" ]
     [ -z "$(ls -A "$stage/out")" ]
+}
+
+# ---- OpenCode update: the newest 2.x from the npm registry -----------------------------------
+
+reg="registry.npmjs.org"
+# The npm registry's @opencode/cli, with these versions ($@), each naming its Linux binaries.
+npm_versions() {
+    local v vs=""
+    for v; do
+        vs="$vs${vs:+,}\"$v\": {\"optionalDependencies\": {\"@opencode/cli-linux-x64\": \"$v\", \"@opencode/cli-linux-x64-musl\": \"$v\", \"@opencode/cli-linux-arm64\": \"$v\"}}"
+    done
+    mkdir -p "$FAKE_TOOLS_DIR/web/$reg/@opencode"
+    echo "{\"versions\": {$vs}}" > "$FAKE_TOOLS_DIR/web/$reg/@opencode/cli"
+}
+# opencode.ai answers, so `opencode upgrade` is used.
+installer_up() { mkdir -p "$FAKE_TOOLS_DIR/web/opencode.ai"; echo installer > "$FAKE_TOOLS_DIR/web/opencode.ai/install"; }
+upgrades() { grep '^opencode \[upgrade\]' "$FAKE_TOOLS_DIR/calls" || true; }
+
+@test "updates OpenCode to the newest 2.x, never to 3.x or a prerelease" {
+    installer_up
+    npm_versions 2.4.4 2.9.9 2.10.0 2.11.0-beta.1 3.0.0
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ "$(upgrades)" = 'opencode [upgrade] [2.10.0]' ]
+}
+
+@test "leaves OpenCode alone when it is already the newest 2.x" {
+    installer_up
+    npm_versions 2.4.4 3.0.0
+    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ -z "$(upgrades)" ]
+}
+
+@test "a failed or timed-out OpenCode update only warns, keeping the kit's version" {
+    installer_up
+    npm_versions 2.4.4 2.5.0
+    local code
+    for code in 1 124; do
+        echo "$code" > "$FAKE_TOOLS_DIR/opencode-exit"
+        echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+        run bash "$stage/setup.sh" --agent opencode
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"WARNING: couldn't update OpenCode to 2.5.0, continuing with 2.4.4. To retry: opencode upgrade 2.5.0"* ]]
+    done
+}
+
+@test "an unreachable npm registry only warns, and nothing is upgraded" {
+    installer_up
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: couldn't find OpenCode 2.x on the npm registry"* ]]
+    [ -z "$(upgrades)" ]
+}
+
+# The Linux binary package for version $1 on the npm registry, its bin/opencode printing $2.
+npm_binary() {
+    local arch p="$BATS_TEST_TMPDIR/pkg"
+    case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=x64 ;; esac
+    mkdir -p "$p/package/bin" "$FAKE_TOOLS_DIR/web/$reg/@opencode/cli-linux-$arch" "$FAKE_TOOLS_DIR/web/$reg/tarballs"
+    printf '#!/bin/sh\necho %s\n' "$2" > "$p/package/bin/opencode"
+    tar -czf "$FAKE_TOOLS_DIR/web/$reg/tarballs/oc.tgz" -C "$p" package
+    echo "{\"dist\": {\"tarball\": \"https://$reg/tarballs/oc.tgz\"}}" > "$FAKE_TOOLS_DIR/web/$reg/@opencode/cli-linux-$arch/$1"
+}
+
+@test "takes OpenCode's binary from the npm registry when opencode.ai is unreachable" {
+    # A copy, not the link to the shared fake, since the update replaces it.
+    rm "$BATS_TEST_TMPDIR/bin/opencode"
+    cp "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/opencode"
+    echo opencode.ai > "$FAKE_TOOLS_DIR/down"
+    npm_versions 2.4.4 2.5.0 3.0.0
+    npm_binary 2.5.0 "new opencode 2.5.0"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [[ "$output" != *WARNING* ]]
+    [ -z "$(upgrades)" ]
+    [ "$("$BATS_TEST_TMPDIR/bin/opencode")" = "new opencode 2.5.0" ]
+}
+
+@test "a failed npm fallback only warns, keeping the kit's OpenCode" {
+    echo opencode.ai > "$FAKE_TOOLS_DIR/down"
+    npm_versions 2.4.4 2.5.0
+    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: couldn't update OpenCode to 2.5.0, continuing with 2.4.4"* ]]
+    [ "$(readlink "$BATS_TEST_TMPDIR/bin/opencode")" = "$REPO_ROOT/tests/fake-tools/opencode" ]
 }
