@@ -101,6 +101,60 @@ host_claude() {
     [ -z "$(calls_matching 'launch\.sh')" ]
 }
 
+@test "copy rows get the host skills store copied in; kit rows don't" {
+    local id host defines skills rest box
+    mkdir -p "$FAKE_SBX_DIR/skills-store/land" "$FAKE_SBX_DIR/skills-store/tdd"
+    echo hi > "$FAKE_SBX_DIR/skills-store/land/SKILL.md"
+    while IFS=$'\t' read -r id host defines skills rest; do
+        : > "$FAKE_SBX_DIR/calls"
+        run agent-sandbox --agent "$id"
+        [ "$status" -eq 0 ]
+        box=$(calls_matching '^create ' | cut -d' ' -f4)
+        if [ "$skills" = copy ]; then
+            [ -n "$(calls_matching "^cp $FAKE_SBX_DIR/skills-store $box:/tmp/agent-sandbox/skills\$")" ]
+            # Before setup, which puts them in the agent's own skills folder.
+            [ "$(sbx_calls | grep -n 'skills-store' | cut -d: -f1)" -lt "$(sbx_calls | grep -n "setup.sh --agent $id" | head -1 | cut -d: -f1)" ]
+        else
+            [ -z "$(calls_matching 'skills')" ]
+        fi
+    done < <(agent_rows)
+}
+
+@test "copy rows with no skills installed start without a copy" {
+    local id host defines skills rest
+    while IFS=$'\t' read -r id host defines skills rest; do
+        [ "$skills" = copy ] || continue
+        : > "$FAKE_SBX_DIR/calls"
+        run agent-sandbox --agent "$id"
+        [ "$status" -eq 0 ]
+        [ -n "$(calls_matching '^skills ls')" ]
+        [ -z "$(calls_matching '^cp .*/tmp/agent-sandbox/skills')" ]
+        [ -n "$(calls_matching 'launch\.sh')" ]
+    done < <(agent_rows)
+}
+
+@test "a copy row whose skills can't be copied in isn't started" {
+    local id host defines skills rest
+    mkdir -p "$FAKE_SBX_DIR/skills-store/land"
+    touch "$FAKE_SBX_DIR/skills-cp-fails"
+    while IFS=$'\t' read -r id host defines skills rest; do
+        [ "$skills" = copy ] || continue
+        : > "$FAKE_SBX_DIR/calls"
+        run agent-sandbox --agent "$id"
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"ERROR: couldn't copy the host's skills into $id-$key-"*"so $id wasn't started"* ]]
+        [ -z "$(calls_matching "setup\.sh --agent $id( [A-Z]|\$)")" ]   # no prepare
+        [ -z "$(calls_matching 'launch\.sh')" ]
+    done < <(agent_rows)
+    # sbx skills ls failing counts the same.
+    rm "$FAKE_SBX_DIR/skills-cp-fails"
+    touch "$FAKE_SBX_DIR/skills-ls-fails"
+    run agent-sandbox --agent kiro
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ERROR: couldn't copy the host's skills into kiro-$key-"* ]]
+    [ -z "$(calls_matching 'launch\.sh')" ]
+}
+
 @test "earlier sessions are mounted read-only unless turned off" {
     mkdir -p "$HOME/.claude/projects"
     run claude

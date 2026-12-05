@@ -616,9 +616,28 @@ prepare_copilot() { prepare_basic copilot "$HOME/.copilot/copilot-instructions.m
 prepare_devin() { prepare_basic devin "${XDG_CONFIG_HOME:-$HOME/.config}/devin/AGENTS.md"; }
 prepare_droid() { prepare_basic droid "$HOME/.factory/AGENTS.md"; }
 
+# ---- Basic agents: Docker Agent, Kiro (skills copied in), Cursor --------------------------
+# sbx mounts no skills store for docker-agent and kiro, so the wrapper copies the host's store
+# into the staging skills/, and prepare puts it in the agent's own skills folder $1. Nothing
+# staged (no skills installed): nothing to do. Fails if the copy did.
+place_skills() {
+    [ -d "$stage/skills" ] || return 0
+    mkdir -p "$1" 2>/dev/null && cp -r "$stage/skills/." "$1/" 2>/dev/null && return 0
+    echo "agent-sandbox: couldn't copy the skills to $1" >&2
+    return 1
+}
+# Hyphenated, as the main step calls prepare_<id>; bash allows it.
+prepare_docker-agent() {
+    place_skills "$HOME/.agents/skills" && prepare_basic docker-agent "$HOME/AGENTS.md"
+}
+prepare_kiro() {
+    place_skills "$HOME/.kiro/skills" && prepare_basic kiro "$HOME/.kiro/steering/AGENTS.md"
+}
+# Cursor has no global guidance file, so it gets the shared steps only.
+
 # ---- Main ---------------------------------------------------------------------------------
 # Agents with steps of their own; any other id the wrappers know gets the shared steps only.
-agents="claude opencode codex copilot devin droid"
+agents="claude opencode codex copilot cursor devin docker-agent droid kiro"
 
 if [ "${1:-}" = --install-tools ]; then
     install_tools 2>&1 | tee "$tools_log"

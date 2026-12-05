@@ -95,6 +95,8 @@ The wrappers count that as removed, since it's usually a skill already removed b
   land                              C:\Users\mooke\AppData\Local\DockerSandboxes\sandboxes\state\agent-skills
 ```
 
+For agents whose kit mounts no skills store (`docker-agent`, `kiro`), the wrappers read the store's path from the first row's STORE column (everything after the skill name, which has no spaces) and `sbx cp` that folder into the sandbox. With no skills installed they copy nothing. What `ls` prints with no skills isn't captured; the fake prints only the header.
+
 ## Disk usage: `sbx df`, `sbx prune`, `sbx reset`
 
 Nearly all of sbx's disk use is under `%LOCALAPPDATA%\DockerSandboxes\sandboxes\state\sandboxd\containerd`, and most of it is cached images, not sandboxes. With one sandbox running (sbx 0.54.0), that folder held 62.7 GB: 44.6 GB of image snapshots (`io.containerd.snapshotter.v1.erofs`), 8 GB of image layers (`io.containerd.content.v1.content`) and a 10 GB block volume (sparse, see below). `sbx df` showed 23 images with one in use, and couldn't measure their size:

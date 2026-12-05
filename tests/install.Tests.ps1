@@ -62,7 +62,8 @@ BeforeAll {
         function global:Read-Host { if ($global:Answers.Count) { $global:Answers.Dequeue() } else { '' } }
     }
     # A host binary for every agent in the table
-    function Set-HostBinary { foreach ($row in Get-AgentRow) { Set-Item "Function:global:$(($row -split "`t")[1])" -Value {} } }
+    # (the first of the row's host binaries, which install looks for)
+    function Set-HostBinary { foreach ($row in Get-AgentRow) { Set-Item "Function:global:$((($row -split "`t")[1] -split '\|')[0])" -Value {} } }
     # A profile block as the install before the rename wrote it
     function Get-OldBlock { @('# >>> claude-sandbox >>>', "# Written by Claude-Sandbox's install.ps1; re-running it rewrites this block.") + $args + @('# <<< claude-sandbox <<<') }
     # git sends both GitHub URLs of this repo, and a fork's, to the test remote
@@ -146,7 +147,7 @@ Describe 'install.ps1' {
     }
     AfterEach {
         $env:PATH = $savedPath
-        $fakes = @('gh', 'winget', 'Get-CimInstance', 'Read-Host') + @(Get-AgentRow | ForEach-Object { ($_ -split "`t")[1] })
+        $fakes = @('gh', 'winget', 'Get-CimInstance', 'Read-Host') + @(Get-AgentRow | ForEach-Object { (($_ -split "`t")[1] -split '\|')[0] })
         foreach ($f in $fakes) { Remove-Item "Function:\$f" -ErrorAction SilentlyContinue }
         foreach ($v in 'AGENT_SANDBOX_REPO', 'AGENT_SANDBOX_HOME', 'AGENT_SANDBOX_PROFILE', 'AGENT_SANDBOX_DIR', 'NOWHERE_DIR', 'AGENT_SANDBOX_TTY', 'AGENT_SANDBOX_AGENTS',
                        'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1', 'GIT_CONFIG_KEY_2', 'GIT_CONFIG_VALUE_2') {
@@ -444,6 +445,16 @@ Describe 'install.ps1' {
             Invoke-Install
             $Output | Should -Match 'Enter keeps claude,later'
             Get-RecordedAgent $ProfilePath | Should -Be 'claude,later'
+        }
+
+        It 'choosing cursor or kiro says it gets no plain command, and how to run it' {
+            Set-Ready
+            Invoke-Install -Params @{ Agents = 'claude,cursor,kiro' }
+            $Failure | Should -BeNullOrEmpty
+            $Output | Should -Match ([regex]::Escape("cursor has no plain 'cursor' command, which stays your IDE's; run it with: agent-sandbox --agent cursor (or cursor-local on this machine)"))
+            $Output | Should -Match ([regex]::Escape("kiro has no plain 'kiro' command"))
+            Invoke-Install -Params @{ Agents = 'claude,codex' }
+            $Output | Should -Not -Match 'no plain'
         }
 
         It '-Agents replaces the set and skips the prompt' {

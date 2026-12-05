@@ -44,17 +44,22 @@ $script:AgentSandboxSkillTimeoutSec = 120
 $script:AgentSandboxSkillRepos = @('mattpocock/skills')
 
 # The agent table: every agent the wrapper can run, by sbx agent id, in table order. Host: its
-# host binary. Defines: whether it gets a plain `<id>` command (no for IDE launchers). Skills: kit
-# (sbx mounts them) or copy (prepare copies them in). Settings: the user settings passed to
-# sandbox/setup.sh. tests/agents.tsv holds the same table, which the bash wrapper must match too.
+# host binaries (alternatives split by '|', the first installed one wins; one may carry
+# arguments, as 'docker agent'). Defines: whether it gets a plain `<id>` command (no for IDE
+# launchers). Skills: kit (sbx mounts them) or copy (prepare copies them in). Settings: the user
+# settings passed to sandbox/setup.sh. tests/agents.tsv holds the same table, which the bash
+# wrapper must match too.
 $script:AgentSandboxAgents = [ordered]@{
     claude = @{ Host = 'claude'; Defines = $true; Skills = 'kit'
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
     opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     codex    = @{ Host = 'codex';    Defines = $true; Skills = 'kit'; Settings = @() }
     copilot  = @{ Host = 'copilot';  Defines = $true; Skills = 'kit'; Settings = @() }
+    cursor   = @{ Host = 'cursor-agent|agent'; Defines = $false; Skills = 'kit'; Settings = @() }
     devin    = @{ Host = 'devin';    Defines = $true; Skills = 'kit'; Settings = @() }
+    'docker-agent' = @{ Host = 'docker-agent|docker agent'; Defines = $true; Skills = 'copy'; Settings = @() }
     droid    = @{ Host = 'droid';    Defines = $true; Skills = 'kit'; Settings = @() }
+    kiro     = @{ Host = 'kiro-cli'; Defines = $false; Skills = 'copy'; Settings = @() }
 }
 
 # Settings renamed from Claude-Sandbox, new name = old name. The old name is read when the new
@@ -395,6 +400,10 @@ function Initialize-AgentSandbox {
         Write-Host "$($script:AgentSandboxTag): ERROR: couldn't copy setup files and history into $Sandbox, so $id wasn't started. Run it again to retry." -ForegroundColor Red
         return $false
     }
+    if ($script:AgentSandboxAgents[$id].Skills -eq 'copy' -and -not (Copy-AgentSandboxSkill $Sandbox)) {
+        Write-Host "$($script:AgentSandboxTag): ERROR: couldn't copy the host's skills into $Sandbox, so $id wasn't started. Run it again to retry; to see why, run: sbx skills ls" -ForegroundColor Red
+        return $false
+    }
     $settings = @(foreach ($v in $script:AgentSandboxAgents[$id].Settings) { ConvertTo-AgentSandboxSetting $v })
     & sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings | Out-Host
     if ($LASTEXITCODE -ne 0) {
@@ -402,6 +411,27 @@ function Initialize-AgentSandbox {
         return $false
     }
     return $true
+}
+
+function Copy-AgentSandboxSkill {
+    # For an agent whose kit doesn't mount sbx's skills store: copy the store into the staging
+    # skills/, from where sandbox/setup.sh puts it in the agent's own skills folder. The store is
+    # the STORE column of `sbx skills ls` (docs/sbx-cli.md): each row is a skill name, which has no
+    # spaces, then the store path, which can. No skills installed means nothing to copy. Returns
+    # $false if sbx couldn't list the skills or the copy failed.
+    param([string]$Sandbox)
+    $list = @(& sbx skills ls 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $store = $null
+    $on = $false
+    foreach ($line in $list) {
+        $words = @("$line".Trim() -split '\s+', 2)
+        if (-not $on) { $on = $words[0] -eq 'SKILL' -and $words.Count -eq 2 -and $words[1] -eq 'STORE'; continue }
+        if ($words.Count -eq 2 -and $words[1]) { $store = $words[1].Trim(); break }
+    }
+    if (-not $store) { return $true }
+    & sbx cp $store "${Sandbox}:$($script:AgentSandboxStage)/skills" *> $null
+    return $LASTEXITCODE -eq 0
 }
 
 function Save-AgentSandboxHistory {
@@ -554,13 +584,38 @@ function Invoke-AgentSandbox {
     }
 }
 
+function Get-AgentSandboxHostCommand {
+    # The host command for an agent: the first of its row's host binaries that is installed, as
+    # the binary's path followed by any arguments that go with it (as 'docker agent'); $null if
+    # none is.
+    param([string]$Agent)
+    foreach ($alt in ($script:AgentSandboxAgents[$Agent].Host -split '\|')) {
+        $words = @($alt -split ' ')
+        $real = Get-Command $words[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($real) { return , (@($real.Source) + @($words | Select-Object -Skip 1)) }
+    }
+    return $null
+}
+
+function Invoke-AgentSandboxHost {
+    # Run an agent's host command with the given arguments; fails like a missing command if none
+    # of its host binaries is installed.
+    param([string]$Agent, [object[]]$AgentArgs)
+    $cmd = Get-AgentSandboxHostCommand $Agent
+    if (-not $cmd) {
+        $first = ($script:AgentSandboxAgents[$Agent].Host -split '\|')[0]
+        Get-Command $first -CommandType Application -ErrorAction Stop | Out-Null
+    }
+    $rest = @($cmd | Select-Object -Skip 1) + @($AgentArgs)
+    & $cmd[0] @rest
+}
+
 function Invoke-AgentSandboxCommand {
     # What `<id>` runs: the same as agent-sandbox --agent <id>, or with $env:CLAUDE_NO_SANDBOX = '1' the host
     # binary.
     param([string]$Agent, [object[]]$AgentArgs)
     if ($env:CLAUDE_NO_SANDBOX -eq '1') {
-        $real = Get-Command $script:AgentSandboxAgents[$Agent].Host -CommandType Application -ErrorAction Stop | Select-Object -First 1
-        & $real.Source @AgentArgs
+        Invoke-AgentSandboxHost $Agent $AgentArgs
         return
     }
     Invoke-AgentSandbox $Agent $AgentArgs
@@ -581,9 +636,8 @@ foreach ($agentSandboxId in $script:AgentSandboxAgents.Keys) {
     if ($agentSandboxRow.Defines) {
         Set-Item "function:$agentSandboxId" ([scriptblock]::Create("Invoke-AgentSandboxCommand '$agentSandboxId' `$args"))
     }
-    if (Get-Command $agentSandboxRow.Host -CommandType Application -ErrorAction SilentlyContinue) {
-        Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create(
-            "`$real = Get-Command '$($agentSandboxRow.Host)' -CommandType Application -ErrorAction Stop | Select-Object -First 1; & `$real.Source @args"))
+    if (Get-AgentSandboxHostCommand $agentSandboxId) {
+        Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create("Invoke-AgentSandboxHost '$agentSandboxId' `$args"))
     }
 }
 Remove-Variable agentSandboxId, agentSandboxRow -ErrorAction SilentlyContinue

@@ -66,9 +66,12 @@ $OldBeginMark = '# >>> claude-sandbox >>>'   # the block from before the rename,
 $OldEndMark = '# <<< claude-sandbox <<<'
 $OldUrl = 'https://github.com/mookeyj79/Claude-Sandbox.git'   # a clone's origin moves off it
 $NewUrl = 'https://github.com/mookeyj79/Agent-Sandbox.git'
-# The agents, in table order: id = host binary. The wrappers hold the full table;
-# tests/agents.tsv keeps all three in step.
-$AgentTable = [ordered]@{ claude = 'claude'; opencode = 'opencode'; codex = 'codex'; copilot = 'copilot'; devin = 'devin'; droid = 'droid' }
+# The agents, in table order: id = host binary (the first of the row's host binaries). The
+# wrappers hold the full table; tests/agents.tsv keeps all three in step.
+$AgentTable = [ordered]@{ claude = 'claude'; opencode = 'opencode'; codex = 'codex'; copilot = 'copilot'; cursor = 'cursor-agent'
+    devin = 'devin'; 'docker-agent' = 'docker-agent'; droid = 'droid'; kiro = 'kiro-cli' }
+# Agents whose row defines no plain <id> command: on the host that name is their IDE's launcher.
+$NoPlainCommand = @('cursor', 'kiro')
 $SbxMin = [version]'0.51.0'
 $Left = New-Object System.Collections.Generic.List[string]   # commands left for you, listed at the end
 
@@ -243,6 +246,16 @@ if ($fromFlag) {
     $chosen = if ($recorded) { $recorded } else { 'claude' }
     Write-Step "agents: keeping $chosen (no terminal to ask in; choose them with -Agents id,id...)"
 }
+
+function Write-NoPlainCommand {
+    # Say which chosen agents get no plain <id> command, and how to run them instead.
+    foreach ($id in $NoPlainCommand) {
+        if ((",$chosen," -split ',') -ccontains $id) {
+            Write-Step "$id has no plain '$id' command, which stays your IDE's; run it with: agent-sandbox --agent $id (or $id-local on this machine)"
+        }
+    }
+}
+Write-NoPlainCommand
 
 # --- 1. Windows Hypervisor Platform ---------------------------------------------------
 Write-Step 'checking Windows Hypervisor Platform'
