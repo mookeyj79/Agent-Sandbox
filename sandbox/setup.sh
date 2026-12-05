@@ -526,9 +526,18 @@ install_rm_guard_plugin() {
     mkdir -p "$d/plugins" && cp "$stage/guard-rm.py" "$d/guard-rm.py" && cp "$stage/guard-rm.ts" "$d/plugins/guard-rm.ts"
 }
 
+# OpenCode's plan-usage plugin: a folder (server part, TUI part and their shared code) whose TUI
+# part shows the plan's 5h/7d usage in the prompt footer, for Claude through claude-agent and for
+# a ChatGPT sign-in.
+install_plan_usage_plugin() {
+    local d="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/plugins"
+    [ -d "$stage/plan-usage" ] || return 0
+    mkdir -p "$d" && rm -rf "$d/plan-usage" && cp -r "$stage/plan-usage" "$d/plan-usage"
+}
+
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
 # which hides ~/.claude/CLAUDE.md, OpenCode is updated, Ollama is added when it is set, and the
-# rm guard plugin goes in.
+# rm guard and plan-usage plugins go in.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
     restore_opencode_history || { echo "agent-sandbox: couldn't restore OpenCode's sessions from $stage/history" >&2; return 1; }
@@ -540,6 +549,7 @@ prepare_opencode() {
     update_opencode
     add_ollama_opencode
     install_rm_guard_plugin || echo "agent-sandbox: WARNING: couldn't install the rm guard plugin in $(dirname "$f")/plugins" >&2
+    install_plan_usage_plugin || echo "agent-sandbox: WARNING: couldn't install the plan-usage plugin in $(dirname "$f")/plugins" >&2
 }
 
 # Update OpenCode to the newest 2.x.y of @opencode/cli on the npm registry, so the session gets
