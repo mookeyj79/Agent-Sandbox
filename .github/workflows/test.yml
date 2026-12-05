@@ -28,6 +28,16 @@ jobs:
       - name: bats
         run: tests/check.sh test
 
+  # OpenCode's plugins, run as OpenCode runs them: under Bun.
+  plugins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - name: bun test
+        run: tests/check.sh plugins
+
   powershell:
     runs-on: windows-latest
     timeout-minutes: 10

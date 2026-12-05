@@ -384,6 +384,14 @@ save_claude() {
 }
 
 # ---- OpenCode -----------------------------------------------------------------------------
+# OpenCode's rm guard: the guard-rm plugin, whose execute.before hook passes each shell call to
+# guard-rm.py (one folder up from the plugin) and fails closed without python3.
+install_rm_guard_plugin() {
+    local d="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+    [ -f "$stage/guard-rm.ts" ] || return 0
+    mkdir -p "$d/plugins" && cp "$stage/guard-rm.py" "$d/guard-rm.py" && cp "$stage/guard-rm.ts" "$d/plugins/guard-rm.ts"
+}
+
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
 # which hides ~/.claude/CLAUDE.md. Its history isn't saved yet, so it has no save step.
 prepare_opencode() {
@@ -393,6 +401,7 @@ prepare_opencode() {
     disclose_sbx_guidance "$f"
     note_earlier_sessions opencode "$f"
     note_sandbox_rules "$f"
+    install_rm_guard_plugin || echo "agent-sandbox: WARNING: couldn't install the rm guard plugin in $(dirname "$f")/plugins" >&2
 }
 
 # ---- Main ---------------------------------------------------------------------------------
