@@ -7,12 +7,12 @@ setup() {
     setup_fake_sbx
     # Skill sync is covered in skill-sync.bats; keep it quiet here.
     { for s in "$REPO_ROOT"/skills/*/; do basename "$s"; done
-      printf '%s\n' "${_CLAUDE_SANDBOX_SKILL_REPOS[@]}"; } > "$HOME/.claude-sandbox-skills-added"
-    date > "$HOME/.claude-sandbox-skills-updated"
+      printf '%s\n' "${_AGENT_SANDBOX_SKILL_REPOS[@]}"; } > "$HOME/.agent-sandbox-skills-added"
+    date > "$HOME/.agent-sandbox-skills-updated"
     project="$BATS_TEST_TMPDIR/My Project"
     mkdir -p "$project"
     cd "$project"
-    key=$(_claude_sandbox_project_key "$project")
+    key=$(_agent_sandbox_project_key "$project")
     store="$XDG_DATA_HOME/claude-sandbox/history/$key"
 }
 
@@ -31,17 +31,17 @@ host_claude() {
     run claude --resume
     [ "$status" -eq 0 ]
     [[ "$(calls_matching '^create ')" == "create --no-input --name $key-"*" claude $project "* ]]
-    [[ "$(calls_matching '^exec ')" == *"bash /tmp/claude-sandbox/setup.sh - - -"* ]]
+    [[ "$(calls_matching '^exec ')" == *"bash /tmp/agent-sandbox/setup.sh - - -"* ]]
     [[ "$(calls_matching '^exec ')" == *" claude --resume" ]]
-    [ -n "$(calls_matching "^cp .*/sandbox $key-[a-z0-9]{4}:/tmp/claude-sandbox\$")" ]
-    [ -n "$(calls_matching "^cp .*/$key $key-[a-z0-9]{4}:/tmp/claude-sandbox/history\$")" ]
+    [ -n "$(calls_matching "^cp .*/sandbox $key-[a-z0-9]{4}:/tmp/agent-sandbox\$")" ]
+    [ -n "$(calls_matching "^cp .*/$key $key-[a-z0-9]{4}:/tmp/agent-sandbox/history\$")" ]
     [ -n "$(calls_matching "^rm --force $key-")" ]
     [ -z "$(ls "$FAKE_SBX_DIR/sandboxes")" ]
 }
 
 @test "model, effort and permission mode are passed on as set, set-but-empty, or not set" {
-    unset CLAUDE_SANDBOX_PERMISSION_MODE
-    CLAUDE_SANDBOX_MODEL=sonnet CLAUDE_SANDBOX_EFFORT= run claude
+    unset AGENT_SANDBOX_CLAUDE_PERMISSION_MODE
+    AGENT_SANDBOX_CLAUDE_MODEL=sonnet AGENT_SANDBOX_CLAUDE_EFFORT= run claude
     [[ "$(calls_matching '^exec ')" == *"setup.sh =sonnet = -"* ]]
 }
 
@@ -68,7 +68,7 @@ host_claude() {
     run claude
     [[ "$(calls_matching '^create ')" == *":/claude-history-sandbox:ro "*":/claude-history-host:ro" ]]
     : > "$FAKE_SBX_DIR/calls"
-    CLAUDE_SANDBOX_SHARE_HISTORY=0 run claude
+    AGENT_SANDBOX_SHARE_HISTORY=0 run claude
     [[ "$(calls_matching '^create ')" != *"claude-history"* ]]
 }
 
@@ -134,7 +134,7 @@ EOF
 
 @test "claude-local runs the host claude, if there is one" {
     host_claude
-    source "$REPO_ROOT/claude-sandbox.sh"
+    source "$REPO_ROOT/agent-sandbox.sh"
     run claude-local -p "hi there"
     [ "$output" = "host claude -p hi there" ]
     [ -z "$(sbx_calls)" ]
@@ -147,14 +147,14 @@ EOF
     claude-local() { :; }   # left over from an earlier source
     local saved="$PATH"
     PATH="$BATS_TEST_TMPDIR/nobin"
-    source "$REPO_ROOT/claude-sandbox.sh"
+    source "$REPO_ROOT/agent-sandbox.sh"
     PATH="$saved"
     ! type claude-local >/dev/null 2>&1
 }
 
 @test "says which commit of the wrapper is running" {
     run claude
-    [[ "$output" == *"claude-sandbox ($(git -C "$REPO_ROOT" rev-parse --short HEAD)): starting $key-"* ]]
+    [[ "$output" == *"agent-sandbox ($(git -C "$REPO_ROOT" rev-parse --short HEAD)): starting $key-"* ]]
 }
 
 @test "removes unused images only after its own sandbox exists, so its image is kept" {
@@ -162,4 +162,35 @@ EOF
     [ "$status" -eq 0 ]
     order=$(sbx_calls | grep -nE '^(create|df) ' | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ')
     [ "$order" = "create df " ]
+}
+
+# ---- The rename from Claude-Sandbox (removed with the shims, after stage 3) ----------------
+
+@test "the old claude-sandbox.sh loads the wrapper and says it was renamed, once per shell" {
+    unset -f claude _agent_sandbox_main
+    { source "$REPO_ROOT/claude-sandbox.sh"; source "$REPO_ROOT/claude-sandbox.sh"; } 2>"$BATS_TEST_TMPDIR/err"
+    declare -F claude _agent_sandbox_main >/dev/null
+    [ "$(grep -c 'claude-sandbox.sh is now agent-sandbox.sh' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/err")" -eq 1 ]
+}
+
+@test "an old CLAUDE_SANDBOX_ setting still works, with one warning per shell naming the new one" {
+    CLAUDE_SANDBOX_MODEL=opus
+    CLAUDE_SANDBOX_PERMISSION_MODE=auto
+    { claude; claude; } >/dev/null 2>"$BATS_TEST_TMPDIR/err"
+    [ "$(grep -c 'CLAUDE_SANDBOX_MODEL.*AGENT_SANDBOX_CLAUDE_MODEL' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
+    [ "$(grep -c 'CLAUDE_SANDBOX_PERMISSION_MODE.*AGENT_SANDBOX_CLAUDE_PERMISSION_MODE' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
+    [ "$(calls_matching 'setup\.sh =opus - =auto$' | wc -l)" -eq 2 ]
+}
+
+@test "an old CLAUDE_SANDBOX_SHARE_HISTORY=0 still keeps earlier sessions out" {
+    CLAUDE_SANDBOX_SHARE_HISTORY=0 run claude
+    [[ "$(calls_matching '^create ')" != *"claude-history"* ]]
+    [[ "$output" == *"AGENT_SANDBOX_SHARE_HISTORY"* ]]
+}
+
+@test "a new setting wins over its old name, silently" {
+    CLAUDE_SANDBOX_MODEL=opus AGENT_SANDBOX_CLAUDE_MODEL=sonnet run claude
+    [[ "$(calls_matching '^exec ')" == *"setup.sh =sonnet - -"* ]]
+    [[ "$output" != *"CLAUDE_SANDBOX_MODEL"* ]]
 }

@@ -25,7 +25,7 @@ sbx secret set github --command 'gh auth token'  # lets sandboxes git push and u
 # 4. Get the scripts and load the wrapper in every new terminal
 git clone https://github.com/mookeyj79/Claude-Sandbox.git
 if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force | Out-Null }
-Add-Content $PROFILE "`n. $PWD\Claude-Sandbox\claude-sandbox.ps1"
+Add-Content $PROFILE "`n. $PWD\Claude-Sandbox\agent-sandbox.ps1"
 ```
 
 **Linux:** step 1 depends on your package manager. The rest is the same everywhere.
@@ -85,7 +85,7 @@ sbx secret set github --command 'gh auth token'  # lets sandboxes git push and u
 
 # 5. Get the scripts and load the wrapper in every new terminal
 git clone https://github.com/mookeyj79/Claude-Sandbox.git
-echo "source $PWD/Claude-Sandbox/claude-sandbox.sh" >> ~/.bashrc   # or ~/.zshrc
+echo "source $PWD/Claude-Sandbox/agent-sandbox.sh" >> ~/.bashrc   # or ~/.zshrc
 ```
 
 On a distro built on Ubuntu or Debian (Linux Mint, Pop!_OS, ...), follow the steps for the release it's built on. Other distros (Arch, openSUSE, Debian 12, ...): see [Install `sbx`](#2-install-sbx) for the tarball.
@@ -222,7 +222,7 @@ git clone https://github.com/mookeyj79/Claude-Sandbox.git
 **PowerShell:** add this line to your profile (`notepad $PROFILE`), using the folder you cloned into:
 
 ```powershell
-. C:\path\to\Claude-Sandbox\claude-sandbox.ps1
+. C:\path\to\Claude-Sandbox\agent-sandbox.ps1
 ```
 
 The leading `. ` (dot, space) is required. Without it the `claude` function disappears as soon as the script ends. If your profile is split into include files (such as `conf.d\*.ps1`), the line can go in one of those.
@@ -230,7 +230,7 @@ The leading `. ` (dot, space) is required. Without it the `claude` function disa
 **bash / zsh / Git Bash:** add this to `~/.bashrc` or `~/.zshrc`:
 
 ```bash
-source /path/to/Claude-Sandbox/claude-sandbox.sh
+source /path/to/Claude-Sandbox/agent-sandbox.sh
 ```
 
 ## 8. First run
@@ -253,4 +253,4 @@ claude
    - `dnf`: `sudo dnf remove docker-sbx`
    - Tarball: `rm -rf ~/.docker/sbx`, and remove the `PATH` line from `~/.bashrc`
    - macOS: `brew uninstall sbx`
-3. Optionally delete the saved history (`%LOCALAPPDATA%\claude-sandbox\` on Windows, `~/.local/share/claude-sandbox/` on Linux/macOS), `~/.claude-sandbox-skills-updated`, `~/.claude-sandbox-skills-added`, `~/.claude-sandbox-images-pruned` and the folder you cloned.
+3. Optionally delete the saved history (`%LOCALAPPDATA%\claude-sandbox\` on Windows, `~/.local/share/claude-sandbox/` on Linux/macOS), `~/.agent-sandbox-skills-updated`, `~/.agent-sandbox-skills-added`, `~/.agent-sandbox-images-pruned` and the folder you cloned.

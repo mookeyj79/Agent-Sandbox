@@ -13,7 +13,7 @@
 [![Test](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml/badge.svg)](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Claude Code installs packages, runs scripts and starts processes as it works. Claude-Sandbox gives every `claude` run its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when Claude exits. Your project folder is mounted in, your sessions come back for `--resume`, and nothing Claude installs touches your machine.
+Claude Code installs packages, runs scripts and starts processes as it works. Agent Sandbox gives every `claude` run its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when Claude exits. Your project folder is mounted in, your sessions come back for `--resume`, and nothing Claude installs touches your machine.
 
 It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS.
 
@@ -37,7 +37,7 @@ The install does every step in [Setup](docs/setup.md) for you:
 
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
 - It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes.
-- It clones this repo to `~/Claude-Sandbox` (set `CLAUDE_SANDBOX_DIR` to put it elsewhere), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
+- It clones this repo to `~/Claude-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
 
 It's safe to run again: anything already done is left alone. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto cs` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end with the command to run.
 
@@ -53,7 +53,7 @@ claude          # first run downloads the sandbox image (~430 MB)
 /login          # inside Claude, once. Later sandboxes start signed in.
 ```
 
-The launch prints `claude-sandbox (<commit>): starting claude-<folder>-<hash>-<id>`. Inside Claude, check where you are:
+The launch prints `agent-sandbox (<commit>): starting claude-<folder>-<hash>-<id>`. Inside Claude, check where you are:
 
 ```text
 ! echo $SANDBOX_NAME
@@ -65,7 +65,7 @@ Outside a sandbox that prints nothing. More ways to tell:
 | Check | Sandboxed | Not sandboxed |
 |---|---|---|
 | `Get-Command claude` (PowerShell) / `type claude` (bash) | `Function` / `claude is a function` | `Application` / a file path |
-| On launch | `claude-sandbox (<commit>): starting claude-<folder>-<hash>-<id>` | nothing |
+| On launch | `agent-sandbox (<commit>): starting claude-<folder>-<hash>-<id>` | nothing |
 | `! echo $SANDBOX_NAME` inside Claude | `claude-my-project-1a2b3c4d-x7k2` | empty |
 | `! whoami` inside Claude | `agent` | your username |
 | `sbx ls` in another terminal | sandbox listed as `● running` | nothing |
@@ -100,12 +100,12 @@ Outside a sandbox that prints nothing. More ways to tell:
 New sandboxes start with **Opus, medium effort, auto mode**. A flag overrides these for one run (`claude --model sonnet`), and so do in-session changes (`/model`, Shift+Tab). To change the defaults, set these in your profile (bash: `export ...`):
 
 ```powershell
-$env:CLAUDE_SANDBOX_MODEL           = 'opus'      # any model alias or ID
-$env:CLAUDE_SANDBOX_EFFORT          = 'medium'    # low | medium | high | ...
-$env:CLAUDE_SANDBOX_PERMISSION_MODE = 'auto'      # auto | bypassPermissions | default | acceptEdits | plan
+$env:AGENT_SANDBOX_CLAUDE_MODEL           = 'opus'      # any model alias or ID
+$env:AGENT_SANDBOX_CLAUDE_EFFORT          = 'medium'    # low | medium | high | ...
+$env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE = 'auto'      # auto | bypassPermissions | default | acceptEdits | plan
 ```
 
-`unset` keeps the sandbox's own default (bash also accepts an empty string). For the permission mode, that default is `bypassPermissions`. The defaults themselves are at the top of `sandbox/setup.sh`.
+`unset` keeps the sandbox's own default (bash also accepts an empty string). For the permission mode, that default is `bypassPermissions`. The defaults themselves are at the top of `sandbox/setup.sh`. The old `CLAUDE_SANDBOX_*` names still work for now, with a warning.
 
 ### Earlier sessions
 
@@ -120,7 +120,7 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 
 - **Reading, not resuming:** `--resume` still only finds the current folder's sessions, so run it from the project the session belongs to.
 - **Open windows:** a sandbox's sessions reach the store when it exits, so a chat in a window that's still open isn't visible yet.
-- **Privacy:** transcripts hold everything from those sessions, including file contents, command output and anything you pasted, so any sandboxed agent can read all of it. To keep them out, set `CLAUDE_SANDBOX_SHARE_HISTORY` to `0`. Sessions from the current folder are still restored, because `--resume` needs them.
+- **Privacy:** transcripts hold everything from those sessions, including file contents, command output and anything you pasted, so any sandboxed agent can read all of it. To keep them out, set `AGENT_SANDBOX_SHARE_HISTORY` to `0`. Sessions from the current folder are still restored, because `--resume` needs them.
 
 **Why auto and not bypass?** The sandbox protects your machine, but your project folder is mounted read-write and GitHub is reachable. Auto mode runs routine work without prompts and still blocks risky actions like deleting the project or force-pushing. Choose `bypassPermissions` only if your work is always committed and pushed.
 
@@ -198,8 +198,8 @@ Each `claude` run:
 | File | Purpose |
 |---|---|
 | `install.ps1`, `install.sh` | The install for Windows and for Ubuntu/Debian (see [Install](#install)) |
-| `claude-sandbox.ps1` | PowerShell wrapper (Windows) |
-| `claude-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
+| `agent-sandbox.ps1` | PowerShell wrapper (Windows) |
+| `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
 | `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to `~/.claude/CLAUDE.md` and moves the image's rarely needed guidance (network, git auth, workspace mode) to `~/.claude/sbx-reference.md` behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code and applies defaults. The defaults are set here. |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |

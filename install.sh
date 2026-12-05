@@ -10,7 +10,7 @@
 #    1. KVM: /dev/kvm must exist; adds you to the kvm group when you aren't in it
 #    2. tools with apt: git, curl, gh (from GitHub's repository; the distro's is
 #       too old), sbx (Docker's repository on Ubuntu, the release .deb on Debian)
-#    3. the clone: the one this script runs from, else CLAUDE_SANDBOX_DIR
+#    3. the clone: the one this script runs from, else AGENT_SANDBOX_DIR
 #       (default ~/Claude-Sandbox), cloned when absent, fast-forwarded when not
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
@@ -24,19 +24,29 @@
 #  rewritten in place. Steps 4 and 5 never stop the install: what they couldn't
 #  do is listed at the end, with the commands to run.
 #
-#  CLAUDE_SANDBOX_REPO points it at another remote. The tests move the system
-#  paths it reads with CLAUDE_SANDBOX_OS_RELEASE (/etc/os-release),
-#  CLAUDE_SANDBOX_KVM (/dev/kvm), CLAUDE_SANDBOX_APT_DIR (/etc/apt) and
-#  CLAUDE_SANDBOX_TTY (/dev/tty).
+#  AGENT_SANDBOX_REPO points it at another remote. The tests move the system
+#  paths it reads with AGENT_SANDBOX_OS_RELEASE (/etc/os-release),
+#  AGENT_SANDBOX_KVM (/dev/kvm), AGENT_SANDBOX_APT_DIR (/etc/apt) and
+#  AGENT_SANDBOX_TTY (/dev/tty).
 # =============================================================================
 set -euo pipefail
 
-TAG="claude-sandbox install"
-REPO=${CLAUDE_SANDBOX_REPO:-https://github.com/mookeyj79/Claude-Sandbox.git}
-OS_RELEASE=${CLAUDE_SANDBOX_OS_RELEASE:-/etc/os-release}
-KVM=${CLAUDE_SANDBOX_KVM:-/dev/kvm}
-APT_DIR=${CLAUDE_SANDBOX_APT_DIR:-/etc/apt}
-TTY=${CLAUDE_SANDBOX_TTY:-/dev/tty}
+TAG="agent-sandbox install"
+# Settings renamed from Claude-Sandbox: the old CLAUDE_SANDBOX_* name is read when the new one
+# isn't set, with a warning. Removed with the claude-sandbox.sh shim.
+for _name in DIR REPO OS_RELEASE KVM APT_DIR TTY; do
+    _old=CLAUDE_SANDBOX_$_name _new=AGENT_SANDBOX_$_name
+    if [ -z "${!_new:-}" ] && [ -n "${!_old:-}" ]; then
+        printf -v "$_new" '%s' "${!_old}"
+        echo "$TAG: WARNING: $_old is now $_new. The old name still works for now; to keep it working, rename it where you set it." >&2
+    fi
+done
+unset _name _old _new
+REPO=${AGENT_SANDBOX_REPO:-https://github.com/mookeyj79/Claude-Sandbox.git}
+OS_RELEASE=${AGENT_SANDBOX_OS_RELEASE:-/etc/os-release}
+KVM=${AGENT_SANDBOX_KVM:-/dev/kvm}
+APT_DIR=${AGENT_SANDBOX_APT_DIR:-/etc/apt}
+TTY=${AGENT_SANDBOX_TTY:-/dev/tty}
 BEGIN_MARK="# >>> claude-sandbox >>>"
 END_MARK="# <<< claude-sandbox <<<"
 SBX_MIN=0.51.0
@@ -192,26 +202,26 @@ fi
 SELF=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    [ -f "$SELF/claude-sandbox.sh" ] || SELF=""
+    [ -f "$SELF/agent-sandbox.sh" ] || SELF=""
 fi
 if [ -n "$SELF" ]; then
     DIR=$SELF
     step "using the clone at $DIR"
 else
-    DIR=${CLAUDE_SANDBOX_DIR:-$HOME/Claude-Sandbox}
+    DIR=${AGENT_SANDBOX_DIR:-$HOME/Claude-Sandbox}
     if [ -d "$DIR/.git" ]; then
         step "updating $DIR"
         git -C "$DIR" pull --ff-only || die "couldn't fast-forward $DIR; sort it out by hand, then re-run"
     elif [ -e "$DIR" ]; then
-        die "$DIR exists and isn't a git clone; move it or set CLAUDE_SANDBOX_DIR, then re-run"
+        die "$DIR exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
     else
-        step "cloning Claude-Sandbox into $DIR"
+        step "cloning Agent-Sandbox into $DIR"
         git clone "$REPO" "$DIR" || die "git clone failed; fix the error above and re-run"
     fi
     DIR=$(cd "$DIR" && pwd)
 fi
 case "$DIR" in *"'"*) die "the clone's path must not contain a single quote: $DIR" ;; esac
-[ -f "$DIR/claude-sandbox.sh" ] || die "$DIR has no claude-sandbox.sh; is it a Claude-Sandbox clone?"
+[ -f "$DIR/agent-sandbox.sh" ] || die "$DIR has no agent-sandbox.sh; is it an Agent-Sandbox clone?"
 
 # --- 4. Sign-ins ----------------------------------------------------------------------
 # Under curl | bash, stdin is the script, so the sign-ins read the terminal itself.
@@ -287,14 +297,14 @@ else
     FILES=("$TARGET")
 fi
 
-# Lines outside our block that already source claude-sandbox.sh, as "<line number><tab><path>"
+# Lines outside our block that already source agent-sandbox.sh (or the old claude-sandbox.sh), as "<line number><tab><path>"
 hand_loads() {
     [ -f "$1" ] || return 0
     awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
         $0 == b { skip = 1; next }
         skip && $0 == e { skip = 0; next }
         skip { next }
-        /^[[:space:]]*(source|\.)[[:space:]]+/ && /claude-sandbox\.sh/ {
+        /^[[:space:]]*(source|\.)[[:space:]]+/ && /(agent|claude)-sandbox\.sh/ {
             p = $0
             sub(/^[[:space:]]*(source|\.)[[:space:]]+/, "", p)
             sub(/[[:space:]]+#.*$/, "", p)
@@ -319,7 +329,7 @@ for f in "${FILES[@]}"; do
     while IFS=$'\t' read -r line path; do
         [ -n "$line" ] || continue
         if ! same_clone "$path"; then
-            die "$f already loads a wrapper from another clone ($path, line $line). Remove that line, or re-run with CLAUDE_SANDBOX_DIR set to that clone."
+            die "$f already loads a wrapper from another clone ($path, line $line). Remove that line, or re-run with AGENT_SANDBOX_DIR set to that clone."
         fi
         if [ "$f" = "$TARGET" ]; then
             LOADED=1
@@ -334,11 +344,11 @@ add() { BLOCK="$BLOCK$1"$'\n'; }
 if [ -n "$LOADED" ]; then
     step "$TARGET already loads the wrapper; leaving that line as it is"
 else
-    add "source '$DIR/claude-sandbox.sh'"
+    add "source '$DIR/agent-sandbox.sh'"
 fi
 [ -z "$NOWHERE" ] || add "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks[cs]='$DIR'"
 if [ -n "$BLOCK" ]; then
-    BLOCK="$BEGIN_MARK"$'\n'"# Written by Claude-Sandbox's install.sh; re-running it rewrites this block."$'\n'"$BLOCK$END_MARK"
+    BLOCK="$BEGIN_MARK"$'\n'"# Written by Agent-Sandbox's install.sh; re-running it rewrites this block."$'\n'"$BLOCK$END_MARK"
 fi
 
 # Replace our block in $1 with $BLOCK (or drop it when $BLOCK is empty). The rest of the file
@@ -370,7 +380,7 @@ write_block "$TARGET"
 
 # --- Done -----------------------------------------------------------------------------
 echo
-step "Claude-Sandbox installed in $DIR"
+step "Agent-Sandbox installed in $DIR"
 if [ ${#LEFT[@]} -gt 0 ]; then
     echo "Still to do, in a terminal:"
     printf '    %s\n' "${LEFT[@]}"

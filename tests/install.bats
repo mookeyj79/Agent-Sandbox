@@ -25,25 +25,25 @@ setup() {
     # The remote: a repo with the wrapper in it
     origin=$BATS_TEST_TMPDIR/origin
     mkdir -p "$origin"
-    echo '# wrapper' >"$origin/claude-sandbox.sh"
+    echo '# wrapper' >"$origin/agent-sandbox.sh"
     git -C "$origin" init -q
-    git -C "$origin" add claude-sandbox.sh
+    git -C "$origin" add agent-sandbox.sh
     git -C "$origin" -c user.name=t -c user.email=t@example.com commit -qm init
 
     export PATH="$FAKE_TOOLS_DIR/bin:$sys"
     export SHELL=/bin/bash
-    export CLAUDE_SANDBOX_REPO=$origin
-    export CLAUDE_SANDBOX_OS_RELEASE=$BATS_TEST_TMPDIR/os-release
-    export CLAUDE_SANDBOX_KVM=$BATS_TEST_TMPDIR/kvm
-    export CLAUDE_SANDBOX_APT_DIR=$BATS_TEST_TMPDIR/apt
-    export CLAUDE_SANDBOX_TTY=$BATS_TEST_TMPDIR/tty
-    unset CLAUDE_SANDBOX_DIR NOWHERE_ROLE NOWHERE_DIR
+    export AGENT_SANDBOX_REPO=$origin
+    export AGENT_SANDBOX_OS_RELEASE=$BATS_TEST_TMPDIR/os-release
+    export AGENT_SANDBOX_KVM=$BATS_TEST_TMPDIR/kvm
+    export AGENT_SANDBOX_APT_DIR=$BATS_TEST_TMPDIR/apt
+    export AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/tty
+    unset AGENT_SANDBOX_DIR NOWHERE_ROLE NOWHERE_DIR
     os debian 13
-    touch "$CLAUDE_SANDBOX_KVM" "$CLAUDE_SANDBOX_TTY"
+    touch "$AGENT_SANDBOX_KVM" "$AGENT_SANDBOX_TTY"
     clone=$HOME/Claude-Sandbox
 }
 
-os() { printf 'ID=%s\nVERSION_ID="%s"\n' "$1" "$2" >"$CLAUDE_SANDBOX_OS_RELEASE"; }
+os() { printf 'ID=%s\nVERSION_ID="%s"\n' "$1" "$2" >"$AGENT_SANDBOX_OS_RELEASE"; }
 
 # The one-liner: the script arrives on stdin, as with curl | bash
 # (its output is printed too, so bats shows it when a test fails)
@@ -61,8 +61,8 @@ ready() {
     for p in git curl ca-certificates gh docker-sbx; do echo "$p" >>"$FAKE_TOOLS_DIR/packages"; done
     ln -s "$FAKE_TOOLS_SRC/gh" "$FAKE_TOOLS_DIR/bin/gh"
     ln -s "$FAKE_TOOLS_SBX" "$FAKE_TOOLS_DIR/bin/sbx"
-    mkdir -p "$CLAUDE_SANDBOX_APT_DIR/sources.list.d"
-    touch "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
+    mkdir -p "$AGENT_SANDBOX_APT_DIR/sources.list.d"
+    touch "$AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
     echo kvm >"$FAKE_TOOLS_DIR/account-groups"; echo kvm >"$FAKE_TOOLS_DIR/session-groups"
     touch "$FAKE_TOOLS_DIR/gh-signed-in" "$FAKE_SBX_DIR/signed-in" "$FAKE_SBX_DIR/policy-set"
 }
@@ -82,14 +82,14 @@ nowhere() {
     for p in git curl ca-certificates gh docker-sbx; do grep -qx "$p" "$FAKE_TOOLS_DIR/packages"; done
     [ -n "$(tool_calls '^usermod -aG kvm tester$')" ]
     [ -n "$(tool_calls 'sbx-releases/releases/latest/download/DockerSandboxes-linux-amd64-ubuntu2404\.deb')" ]
-    grep -q 'https://cli.github.com/packages stable main' "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
-    [ -f "$clone/claude-sandbox.sh" ]
+    grep -q 'https://cli.github.com/packages stable main' "$AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
+    [ -f "$clone/agent-sandbox.sh" ]
     [ -n "$(tool_calls '^gh auth login$')" ]
     [ -n "$(sbx_calls '^login$')" ]
     [ -n "$(sbx_calls '^policy init balanced --no-input$')" ]
     [ -n "$(sbx_calls '^secret set github --command gh auth token -f --no-input$')" ]
     [ "$(cat "$FAKE_SBX_DIR/secret-github")" = "gh auth token" ]
-    grep -qx "source '$clone/claude-sandbox.sh'" "$HOME/.bashrc"
+    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
     ! grep -q NowhereGotoBookmarks "$HOME/.bashrc"
     [[ "$output" == *"Log out and back in"* ]]
@@ -106,7 +106,7 @@ nowhere() {
 }
 
 @test "Linux Mint on Ubuntu 24.04: installs as Ubuntu" {
-    printf 'ID=linuxmint\nVERSION_ID="22.1"\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=noble\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    printf 'ID=linuxmint\nVERSION_ID="22.1"\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=noble\n' >"$AGENT_SANDBOX_OS_RELEASE"
     install
     [ "$status" -eq 0 ]
     [[ "$output" == *"linuxmint 22.1 (ubuntu noble): installing as ubuntu"* ]]
@@ -115,7 +115,7 @@ nowhere() {
 }
 
 @test "LMDE on Debian 13: installs as Debian" {
-    printf 'ID=linuxmint\nVERSION_ID="7"\nID_LIKE=debian\nDEBIAN_CODENAME=trixie\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    printf 'ID=linuxmint\nVERSION_ID="7"\nID_LIKE=debian\nDEBIAN_CODENAME=trixie\n' >"$AGENT_SANDBOX_OS_RELEASE"
     install
     [ "$status" -eq 0 ]
     [ -n "$(tool_calls 'sbx-releases/releases/latest/download/DockerSandboxes-linux-amd64-ubuntu2404\.deb')" ]
@@ -166,13 +166,24 @@ nowhere() {
 
 @test "a clone that moved: the block is rewritten, not added again" {
     ready
-    CLAUDE_SANDBOX_DIR=$BATS_TEST_TMPDIR/a install
+    AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/a install
     [ "$status" -eq 0 ]
-    CLAUDE_SANDBOX_DIR=$BATS_TEST_TMPDIR/b install
+    AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/b install
     [ "$status" -eq 0 ]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
-    grep -qx "source '$BATS_TEST_TMPDIR/b/claude-sandbox.sh'" "$HOME/.bashrc"
+    grep -qx "source '$BATS_TEST_TMPDIR/b/agent-sandbox.sh'" "$HOME/.bashrc"
     ! grep -q "$BATS_TEST_TMPDIR/a/" "$HOME/.bashrc"
+}
+
+@test "an old CLAUDE_SANDBOX_DIR still picks the clone, with a warning naming AGENT_SANDBOX_DIR" {
+    ready
+    CLAUDE_SANDBOX_DIR=$BATS_TEST_TMPDIR/old install
+    [ "$status" -eq 0 ]
+    grep -qx "source '$BATS_TEST_TMPDIR/old/agent-sandbox.sh'" "$HOME/.bashrc"
+    [ "$(grep -c 'CLAUDE_SANDBOX_DIR is now AGENT_SANDBOX_DIR' <<<"$output")" -eq 1 ]
+    AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/new CLAUDE_SANDBOX_DIR=$BATS_TEST_TMPDIR/old install
+    grep -qx "source '$BATS_TEST_TMPDIR/new/agent-sandbox.sh'" "$HOME/.bashrc"
+    [[ "$output" != *CLAUDE_SANDBOX_DIR* ]]
 }
 
 @test "Nowhere: the block goes in its local override, with a goto bookmark" {
@@ -183,7 +194,7 @@ nowhere() {
     [ "$status" -eq 0 ]
     local o=$HOME/.config/nowhere/local.zsh
     [ "$(sed -n 1,3p "$o")" = "$(printf '# my settings\ntypeset -A NowhereGotoBookmarks=(src /src)\nexport GITHUB_TOKEN=x')" ]
-    grep -qx "source '$clone/claude-sandbox.sh'" "$o"
+    grep -qx "source '$clone/agent-sandbox.sh'" "$o"
     grep -qx "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks\[cs\]='$clone'" "$o"
     [ "$(stat -c %a "$o" 2>/dev/null || stat -f %Lp "$o")" = 600 ]
     cmp "$HOME/.zshrc" "$BATS_TEST_TMPDIR/stub"
@@ -222,7 +233,7 @@ nowhere() {
 @test "a wrapper already loaded by hand from the same clone is left alone" {
     ready
     git clone -q "$origin" "$clone"
-    echo "source $clone/claude-sandbox.sh" >"$HOME/.bashrc"
+    echo "source $clone/agent-sandbox.sh" >"$HOME/.bashrc"
     cp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
     install
     [ "$status" -eq 0 ]
@@ -234,26 +245,26 @@ nowhere() {
     ready
     nowhere
     git clone -q "$origin" "$clone"
-    echo "source ~/Claude-Sandbox/claude-sandbox.sh" >>"$HOME/.zshrc"
+    echo "source ~/Claude-Sandbox/agent-sandbox.sh" >>"$HOME/.zshrc"
     install
     [ "$status" -eq 0 ]
     [[ "$output" == *"$HOME/.zshrc also loads the wrapper (line 3)"*"remove that line"* ]]
-    grep -qx "source '$clone/claude-sandbox.sh'" "$HOME/.config/nowhere/local.zsh"
+    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.config/nowhere/local.zsh"
 }
 
 @test "a wrapper loaded from another clone stops the install" {
     ready
     git clone -q "$origin" "$BATS_TEST_TMPDIR/other"
-    echo ". '$BATS_TEST_TMPDIR/other/claude-sandbox.sh'" >"$HOME/.bashrc"
+    echo ". '$BATS_TEST_TMPDIR/other/agent-sandbox.sh'" >"$HOME/.bashrc"
     cp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"claude-sandbox install: $HOME/.bashrc already loads a wrapper from another clone"*"CLAUDE_SANDBOX_DIR"* ]]
+    [[ "$output" == *"agent-sandbox install: $HOME/.bashrc already loads a wrapper from another clone"*"AGENT_SANDBOX_DIR"* ]]
     cmp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
 }
 
 @test "no terminal: skips the sign-ins and lists them at the end" {
-    CLAUDE_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install
+    AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install
     [ "$status" -eq 0 ]
     [ -z "$(tool_calls '^gh auth login')" ]
     [ -z "$(sbx_calls '^(login|policy|secret)')" ]
@@ -266,34 +277,34 @@ nowhere() {
     touch "$FAKE_SBX_DIR/secret-fails"
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"claude-sandbox install: couldn't store the github secret"* ]]
+    [[ "$output" == *"agent-sandbox install: couldn't store the github secret"* ]]
     [[ "$output" == *"Still to do"*"sbx secret set github --command 'gh auth token' -f"* ]]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
 }
 
 @test "GitHub's repository listed by another file (Nowhere's) is kept, not added twice" {
-    mkdir -p "$CLAUDE_SANDBOX_APT_DIR/sources.list.d"
-    printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"
+    mkdir -p "$AGENT_SANDBOX_APT_DIR/sources.list.d"
+    printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"already listed in $CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"* ]]
-    [ ! -e "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list" ]
+    [[ "$output" == *"already listed in $AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"* ]]
+    [ ! -e "$AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list" ]
     [ -z "$(tool_calls 'githubcli-archive-keyring')" ]
     grep -qx gh "$FAKE_TOOLS_DIR/packages"
 }
 
 @test "GitHub's repository listed twice stops with the command that fixes apt" {
     ready
-    printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"
+    printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"claude-sandbox install: $CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list and $CLAUDE_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources both list"* ]]
-    [[ "$output" == *"sudo rm -f $CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list"* ]]
+    [[ "$output" == *"agent-sandbox install: $AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list and $AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources both list"* ]]
+    [[ "$output" == *"sudo rm -f $AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list"* ]]
 }
 
 @test "the distro's gh is replaced by GitHub's" {
     ready
-    rm "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
+    rm "$AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
     install
     [ "$status" -eq 0 ]
     [ -n "$(tool_calls '^apt-get remove -y gh$')" ]
@@ -302,12 +313,12 @@ nowhere() {
 
 @test "a gh installed some other way is kept" {
     ready
-    rm "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
+    rm "$AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list"
     grep -vx gh "$FAKE_TOOLS_DIR/packages" >"$BATS_TEST_TMPDIR/p"; mv "$BATS_TEST_TMPDIR/p" "$FAKE_TOOLS_DIR/packages"
     install
     [ "$status" -eq 0 ]
     [ -z "$(tool_calls '^apt-get')" ]
-    [ ! -e "$CLAUDE_SANDBOX_APT_DIR/sources.list.d/github-cli.list" ]
+    [ ! -e "$AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list" ]
 }
 
 @test "run from a clone, it uses that clone" {
@@ -316,7 +327,7 @@ nowhere() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"using the clone at $REPO_ROOT"* ]]
     [ ! -e "$clone" ]
-    grep -qx "source '$REPO_ROOT/claude-sandbox.sh'" "$HOME/.bashrc"
+    grep -qx "source '$REPO_ROOT/agent-sandbox.sh'" "$HOME/.bashrc"
 }
 
 @test "a folder in the clone's place that isn't a clone stops the install" {
@@ -331,28 +342,28 @@ nowhere() {
     os debian 12
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"claude-sandbox install: Debian 12: the install supports Debian 13+ and Ubuntu 24.04+"* ]]
+    [[ "$output" == *"agent-sandbox install: Debian 12: the install supports Debian 13+ and Ubuntu 24.04+"* ]]
     [ -z "$(tool_calls '^(apt-get|usermod)')" ]
 }
 
 @test "a derivative of an old Ubuntu, or of no known base, stops before installing anything" {
-    printf 'ID=linuxmint\nVERSION_ID="21.3"\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=jammy\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    printf 'ID=linuxmint\nVERSION_ID="21.3"\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=jammy\n' >"$AGENT_SANDBOX_OS_RELEASE"
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"claude-sandbox install: linuxmint 21.3 (ubuntu jammy): the install supports"* ]]
-    printf 'ID=linuxmint\nVERSION_ID="22"\nID_LIKE="ubuntu debian"\n' >"$CLAUDE_SANDBOX_OS_RELEASE"
+    [[ "$output" == *"agent-sandbox install: linuxmint 21.3 (ubuntu jammy): the install supports"* ]]
+    printf 'ID=linuxmint\nVERSION_ID="22"\nID_LIKE="ubuntu debian"\n' >"$AGENT_SANDBOX_OS_RELEASE"
     install
     [ "$status" -eq 1 ]
     [[ "$output" == *"(ubuntu release unknown): the install supports"* ]]
     os arch ""
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"claude-sandbox install: arch: the install supports"* ]]
+    [[ "$output" == *"agent-sandbox install: arch: the install supports"* ]]
     [ -z "$(tool_calls '^(apt-get|usermod)')" ]
 }
 
 @test "no /dev/kvm stops before installing anything" {
-    rm "$CLAUDE_SANDBOX_KVM"
+    rm "$AGENT_SANDBOX_KVM"
     install
     [ "$status" -eq 1 ]
     [[ "$output" == *"is missing, and sbx runs each sandbox as a KVM microVM"* ]]
