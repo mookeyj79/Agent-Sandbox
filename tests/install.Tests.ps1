@@ -457,6 +457,14 @@ Describe 'install.ps1' {
             $Output | Should -Not -Match 'no plain'
         }
 
+        It 'gives the no-plain-command note to exactly the agents.tsv rows that define no <id>' {
+            Set-Ready
+            Invoke-Install -Params @{ Agents = (Get-TsvId) -join ',' }
+            $Failure | Should -BeNullOrEmpty
+            $noted = @($Output -split "`r?`n" | ForEach-Object { if ($_ -match "^==> ([a-z-]+) has no plain ") { $Matches[1] } })
+            $noted | Should -Be @(Get-AgentRow | Where-Object { ($_ -split "`t")[2] -eq 'no' } | ForEach-Object { ($_ -split "`t")[0] })
+        }
+
         It "never says in its last line to run an IDE's own command" {
             Set-Ready
             Invoke-Install -Params @{ Agents = 'cursor,codex,kiro' }

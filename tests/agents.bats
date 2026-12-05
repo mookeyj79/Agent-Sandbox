@@ -24,6 +24,16 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
     [ "$(_agent_sandbox_agent_ids)" = "$(tsv_ids | tr '\n' ' ' | sed 's/ $//')" ]
 }
 
+# The copies of the table's ids that sandbox/ keeps, as it runs before any wrapper table is there.
+@test "sandbox/setup.sh's agent list matches agents.tsv" {
+    [ "$(sed -n 's/^agents="\(.*\)"$/\1/p' "$REPO_ROOT/sandbox/setup.sh")" = "$(tsv_ids | paste -sd' ' -)" ]
+}
+
+@test "sandbox/launch.sh starts every agent in agents.tsv, and no other" {
+    # The labels of launch.sh's case on the agent, one per line, in order.
+    [ "$(sed -n '/^case "\$agent" in/,/^esac/s/^    \([a-z][a-z-]*\)).*/\1/p' "$REPO_ROOT/sandbox/launch.sh")" = "$(tsv_ids)" ]
+}
+
 @test "no --agent: fails, listing the table with the chosen agents marked" {
     AGENT_SANDBOX_AGENTS=claude run agent-sandbox
     [ "$status" -ne 0 ]
