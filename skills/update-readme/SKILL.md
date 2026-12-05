@@ -57,6 +57,19 @@ A table of contents is rarely needed when the page follows this order. Add one b
 
 Done when every check above passes; fix anything that doesn't before reporting.
 
-## 5. Report
+## 5. Recommend images
 
-Don't commit. Tell the user in a few lines: sections added, sections changed, facts you corrected, and anything you couldn't confirm from the repo (such as a missing license or an undocumented env var) for them to fill in.
+A front page with a few purposeful images reads faster than text alone. The page links only images that exist; for the ones it lacks, draw up a **shot list** for the user. Look for these gaps:
+
+- **Header:** a wide banner with the name and tagline, in light and dark variants for the `<picture>` element.
+- **Concept diagram:** the lifecycle, states, tiers or data flow from section 2's concepts, drawn as one image. A Mermaid block can stand in until it exists.
+- **Product in use:** a screenshot or short GIF of the UI, terminal session or output a new user should expect.
+- **Section icons:** one small, matching icon (about 48 px) beside each capability heading.
+- **Agent buttons:** "Add to <agent>" badges beside the agent setup, for a project agents use.
+- **Divider:** a thin rule above the footer, in light and dark.
+
+For each image you recommend, give its path (e.g. `.github/assets/header-dark.png`), size, whether it needs a dark twin, the section it goes in and what it shows in one sentence. Recommend only images the page has a real place for: a small script needs none.
+
+## 6. Report
+
+Don't commit. Tell the user in a few lines: sections added, sections changed, facts you corrected, anything you couldn't confirm from the repo (such as a missing license or an undocumented env var) for them to fill in, and the shot list.
