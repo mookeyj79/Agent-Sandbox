@@ -124,7 +124,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 - **Old chats are searchable:** any agent can read earlier sessions from your other projects and from host Claude, read-only.
 - **Any number of windows,** with the same agent or different ones, in the same folder or different ones. Each gets its own sandbox.
 - **Your Claude defaults:** Opus, medium effort, auto permission mode.
-- **A guard on `rm -r` in Claude:** a hook stops Claude from recursively deleting the project folder, a folder at its top, or a git repo inside it.
+- **A guard on `rm -r`:** a hook in Claude, and a plugin in OpenCode, stops the agent from recursively deleting the project folder, a folder at its top, or a git repo inside it.
 - **Commits as your GitHub noreply address**, so a push is never rejected for publishing a private email. Setup reads the account with `gh api user` and leaves an identity you already set.
 - **Chromium, ShellCheck, Python 3, PowerShell (`pwsh`) and [prek](https://github.com/j178/prek) installed** in every sandbox before the agent starts, with `pre-commit` running prek so hooks set up elsewhere still work (about a minute, alongside the agent's own update). If an install fails, the launch says so and how to retry.
 - **Skills installed for you:** [Matt Pocock's skills](https://github.com/mattpocock/skills) and this repo's own [`/clean-git`](skills/clean-git/SKILL.md), [`/clean-repo`](skills/clean-repo/SKILL.md), [`/clean-docs`](skills/clean-docs/SKILL.md), [`/create-human-guide`](skills/create-human-guide/SKILL.md), [`/land`](skills/land/SKILL.md) and [`/update-readme`](skills/update-readme/SKILL.md), refreshed daily, in every agent.
@@ -265,7 +265,7 @@ Each run of an agent:
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x and adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set and installs the `rm -r` guard plugin. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
@@ -303,7 +303,6 @@ The shims and the old names go away in a later release.
 
 - **Host agent config isn't used:** your host's `~/.claude` (global settings, status line, plugins, MCP servers, memory) and OpenCode config stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) *is* used.
 - **Separate history:** `--resume` doesn't mix host and sandboxed sessions, or sessions from different folders. Agents can still [read them](#earlier-sessions).
-- **OpenCode, for now:** there's no `rm -r` guard.
 - **Pasting images** is off by default. Turn it on with `sbx settings set clipboard.imagePaste true`.
 - **Linux only inside:** Windows tools (`powershell.exe`, host `.exe` files) aren't available. PowerShell 7 for Linux (`pwsh`) is.
 - **Blocked traffic:** local-network UDP (mDNS/SSDP) and ICMP (`ping`).
@@ -317,11 +316,12 @@ The shims and the old names go away in a later release.
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
 | `claude-sandbox.ps1`, `claude-sandbox.sh` | Shims for profiles that still load the old names (see [Moving from Claude-Sandbox](#moving-from-claude-sandbox)) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
-| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md` for OpenCode) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x) and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
+| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md` for OpenCode) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode when one is set, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
 | `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |
+| `sandbox/guard-rm.py`, `sandbox/guard-rm.ts` | The `rm -r` guard: the check itself, and the OpenCode plugin that runs it before each shell call |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |
 | `skills/` | Skills this repo adds to every sandbox, installed by the wrappers on the first run after each one appears |
-| `tests/` | Tests for both wrappers, run against a fake `sbx` (needs Python 3): `tests/check.sh` runs ShellCheck and bats as CI does; `Invoke-Pester tests` (Pester 5) on Windows |
+| `tests/` | Tests for both wrappers, run against a fake `sbx` (needs Python 3): `tests/check.sh` runs ShellCheck, bats and the OpenCode plugin tests (`bun test`, when Bun is installed) as CI does; `Invoke-Pester tests` (Pester 5) on Windows |
 | `tests/agents.tsv` | The agent table both wrappers must match: each agent's id, host binary and the settings passed to setup |
 | `docs/sbx-cli.md` | Real `sbx` output the wrappers depend on, for working on them from inside a sandbox, where `sbx` isn't available |
 | `docs/setup.md`, `docs/troubleshooting.md` | Setup by hand, requirements and uninstall; fixes for common problems and managing sandboxes by hand |
@@ -331,7 +331,7 @@ The shims and the old names go away in a later release.
 
 Keep these files and `skills/` together, as the clone leaves them: the wrappers look for the others next to themselves.
 
-Run `tests/check.sh` before committing: it runs ShellCheck, the text checks and the bats tests, as CI does. PowerShell is tested only in CI. [CODING_STANDARDS.md](CODING_STANDARDS.md) lists what a review checks beyond the linters. Report bugs and requests in [GitHub Issues](https://github.com/mookeyj79/Claude-Sandbox/issues).
+Run `tests/check.sh` before committing: it runs ShellCheck, the text checks, the bats tests and, when Bun is installed, the OpenCode plugin tests, as CI does. PowerShell is tested only in CI. [CODING_STANDARDS.md](CODING_STANDARDS.md) lists what a review checks beyond the linters. Report bugs and requests in [GitHub Issues](https://github.com/mookeyj79/Claude-Sandbox/issues).
 
 ---
 
