@@ -15,5 +15,11 @@ shift 2
 case "$agent" in
     claude) exec claude "$@" ;;
     opencode) exec opencode "$@" ;;
+    # The kits put these agents' no-prompt flags in the image's entrypoint, which `sbx exec`
+    # skips (codex's is in its config instead), so they're given here.
+    codex) exec codex "$@" ;;
+    copilot) exec copilot --yolo "$@" ;;
+    devin) exec devin --permission-mode dangerous --respect-workspace-trust=false "$@" ;;
+    droid) exec droid --auto high "$@" ;;
     *) echo "agent-sandbox: unknown agent '$agent'; launch.sh can't start it" >&2; exit 2 ;;
 esac

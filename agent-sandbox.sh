@@ -71,7 +71,7 @@ _agent_sandbox_renamed_settings() {
 # `<id>` command (no for IDE launchers), how it gets skills (kit: sbx mounts them; copy: prepare
 # copies them in), and the user settings passed to sandbox/setup.sh. tests/agents.tsv holds the
 # same table, which the PowerShell wrapper must match too.
-_agent_sandbox_agent_ids() { printf '%s' "claude opencode"; }   # table order
+_agent_sandbox_agent_ids() { printf '%s' "claude opencode codex copilot devin droid"; }   # table order
 
 # One agent's row after its id, tab-separated; fails for an id not in the table.
 _agent_sandbox_agent() {
@@ -79,6 +79,10 @@ _agent_sandbox_agent() {
         claude) printf '%s\t%s\t%s\t%s' claude yes kit \
                     "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
         opencode) printf '%s\t%s\t%s\t%s' opencode yes kit AGENT_SANDBOX_OLLAMA ;;
+        codex) printf '%s\t%s\t%s\t%s' codex yes kit "" ;;
+        copilot) printf '%s\t%s\t%s\t%s' copilot yes kit "" ;;
+        devin) printf '%s\t%s\t%s\t%s' devin yes kit "" ;;
+        droid) printf '%s\t%s\t%s\t%s' droid yes kit "" ;;
         *) return 1 ;;
     esac
 }

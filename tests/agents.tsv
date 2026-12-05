@@ -2,3 +2,7 @@
 # id	host binary	defines <id>	skills (kit|copy)	settings passed to sandbox/setup.sh
 claude	claude	yes	kit	AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE
 opencode	opencode	yes	kit	AGENT_SANDBOX_OLLAMA
+codex	codex	yes	kit	
+copilot	copilot	yes	kit	
+devin	devin	yes	kit	
+droid	droid	yes	kit	
