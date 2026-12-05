@@ -550,6 +550,11 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     cmp "$REPO_ROOT/sandbox/guard-rm.py" "$oc/guard-rm.py"
 }
 
+@test "OpenCode prepare places the plan-usage plugin as a folder of its own" {
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    diff -r "$REPO_ROOT/sandbox/plan-usage" "$oc/plugins/plan-usage"
+}
+
 @test "Claude prepare places no OpenCode plugin" {
     run_setup = = = 2>/dev/null
     [ ! -e "$oc/plugins" ]
