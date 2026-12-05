@@ -479,7 +479,11 @@ if ($Left.Count) {
     foreach ($c in $Left) { Write-Host "    $c" }
 }
 $login = if (($chosen -split ',') -ccontains 'claude') { ' Inside Claude, run /login once.' } else { '' }
-Write-Host "Open a new PowerShell 7 window (pwsh), cd into a project and run $(($chosen -split ',')[0]).$login"
+# What to run first: the first chosen agent with a plain <id> command; for IDE launchers alone,
+# the entry point, as their plain name opens the IDE.
+$first = @($chosen -split ',' | Where-Object { $NoPlainCommand -notcontains $_ })[0]
+if (-not $first) { $first = "agent-sandbox --agent $(($chosen -split ',')[0])" }
+Write-Host "Open a new PowerShell 7 window (pwsh), cd into a project and run $first.$login"
 if ($subscription) {
     Write-Host "OpenCode will use your Claude subscription. To log in: start opencode in a project, run the"
     Write-Host "'sbx exec -it <sandbox> claude auth login' command it prints in a second terminal, and finish"

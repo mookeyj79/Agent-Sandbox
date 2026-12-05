@@ -457,6 +457,16 @@ Describe 'install.ps1' {
             $Output | Should -Not -Match 'no plain'
         }
 
+        It "never says in its last line to run an IDE's own command" {
+            Set-Ready
+            Invoke-Install -Params @{ Agents = 'cursor,codex,kiro' }
+            $Failure | Should -BeNullOrEmpty
+            $Output | Should -Match ([regex]::Escape('cd into a project and run codex.'))
+            Invoke-Install -Params @{ Agents = 'cursor,kiro' }
+            $Failure | Should -BeNullOrEmpty
+            $Output | Should -Match ([regex]::Escape('cd into a project and run agent-sandbox --agent cursor.'))
+        }
+
         It '-Agents replaces the set and skips the prompt' {
             Set-Ready
             New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null

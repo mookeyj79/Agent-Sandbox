@@ -572,7 +572,14 @@ if [ ${#LEFT[@]} -gt 0 ]; then
     echo "Still to do, in a terminal:"
     printf '    %s\n' "${LEFT[@]}"
 fi
-first=${CHOSEN%%,*}
+# What to run first: the first chosen agent with a plain <id> command; for IDE launchers alone,
+# the entry point, as their plain name opens the IDE.
+first="agent-sandbox --agent ${CHOSEN%%,*}"
+for id in ${CHOSEN//,/ }; do
+    case " $NO_PLAIN_COMMAND " in *" $id "*) continue ;; esac
+    first=$id
+    break
+done
 login=""
 case ",$CHOSEN," in *,claude,*) login=" Inside Claude, run /login once." ;; esac
 if [ -n "$RELOGIN" ]; then
