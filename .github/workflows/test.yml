@@ -1,9 +1,12 @@
 name: Test
 
+# Markdown-only changes (docs, skills) don't touch the wrappers: Lint still runs on them.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**/*.md']
   pull_request:
+    paths-ignore: ['**/*.md']
 
 permissions:
   contents: read

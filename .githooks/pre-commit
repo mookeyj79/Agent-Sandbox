@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Lint before each commit (fast; the tests run in CI). Turn on once per clone:
 #   git config core.hooksPath .githooks
-# Skipped where ShellCheck isn't installed, e.g. a Windows host without it.
-command -v shellcheck >/dev/null 2>&1 || exit 0
-exec "$(git rev-parse --show-toplevel)/tests/check.sh" lint
+# Where ShellCheck isn't installed (a Windows host without it), only the text checks run.
+check="$(git rev-parse --show-toplevel)/tests/check.sh"
+if command -v shellcheck >/dev/null 2>&1; then
+    exec "$check" lint
+fi
+echo "pre-commit: ShellCheck isn't installed, so only the text checks run; CI runs ShellCheck" >&2
+exec "$check" text

@@ -16,8 +16,8 @@ setup() {
     # Stand-in for `claude update`.
     printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/claude"
     chmod +x "$BATS_TEST_TMPDIR/bin/claude"
-    # Chromium, PowerShell and prek already present, so the background install is skipped.
-    for t in chromium pwsh prek; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
+    # Chromium, ShellCheck, PowerShell and prek already present, so the background install is skipped.
+    for t in chromium shellcheck pwsh prek; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
     # Stand-in for `gh api user`: id, login and name, as the --jq in setup prints them.
     printf '#!/bin/sh\nprintf "123\\tocto\\tOcto Cat\\n"\n' > "$BATS_TEST_TMPDIR/bin/gh"
     chmod +x "$BATS_TEST_TMPDIR/bin/gh"
@@ -118,12 +118,12 @@ MD
 }
 
 # Stands in for sudo (logging each command), apt-cache and curl; $1 is the step that fails, if any:
-# chromium (the apt install), powershell or prek (the release download).
+# chromium (the apt install of Chromium and ShellCheck), powershell or prek (the release download).
 stub_installer() {
     # setup.sh runs only inside the (Linux) sandbox.
     [ "$(uname -s)" = Linux ] || skip "Linux only"
-    rm "$BATS_TEST_TMPDIR/bin/chromium" "$BATS_TEST_TMPDIR/bin/pwsh" "$BATS_TEST_TMPDIR/bin/prek"
-    # A PATH holding only what the script needs, so a real chromium, pwsh or prek here is hidden.
+    rm "$BATS_TEST_TMPDIR/bin/chromium" "$BATS_TEST_TMPDIR/bin/shellcheck" "$BATS_TEST_TMPDIR/bin/pwsh" "$BATS_TEST_TMPDIR/bin/prek"
+    # A PATH holding only what the script needs, so a real chromium, shellcheck, pwsh or prek here is hidden.
     local sys="$BATS_TEST_TMPDIR/sys" cmd
     mkdir -p "$sys"
     for cmd in bash sh awk cat chmod cp dirname env grep jq mkdir mv rm sed seq sleep sort tail tee timeout uname; do
@@ -152,13 +152,13 @@ SH
 
 tools_result() { tail -n 1 "$HOME/.cache/claude-sandbox/tools.log"; }
 
-@test "installs Chromium, PowerShell and prek before returning" {
+@test "installs Chromium, ShellCheck, PowerShell and prek before returning" {
     stub_installer
     run run_setup = = =
     [ "$(tools_result)" = "exit status 0" ]
     [[ "$output" != *WARNING* ]]
     grep -q '^apt-get update$' "$BATS_TEST_TMPDIR/sudo.log"
-    grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'releases/download/v7.7.0/powershell-7.7.0-linux-' "$BATS_TEST_TMPDIR/curl.log"
     grep -q '^ln -sf /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'j178/prek/releases/latest/download/prek-[a-z0-9_]*-unknown-linux-gnu.tar.gz$' "$BATS_TEST_TMPDIR/curl.log"
@@ -169,7 +169,7 @@ tools_result() { tail -n 1 "$HOME/.cache/claude-sandbox/tools.log"; }
     stub_installer prek
     run run_setup = = =
     [[ "$output" == *"WARNING: failed to install: prek"* ]]
-    grep -q 'chromium libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -q 'chromium shellcheck libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q '/usr/bin/pwsh$' "$BATS_TEST_TMPDIR/sudo.log"
 }
 
@@ -177,7 +177,7 @@ tools_result() { tail -n 1 "$HOME/.cache/claude-sandbox/tools.log"; }
     stub_installer powershell
     run run_setup = = =
     [[ "$output" == *"WARNING: failed to install: powershell"*"To retry: bash $stage/setup.sh --install-tools"* ]]
-    grep -q 'chromium libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -q 'chromium shellcheck libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
 }
 
 @test "a failed Chromium install still installs PowerShell and warns" {
