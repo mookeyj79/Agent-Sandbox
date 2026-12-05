@@ -396,7 +396,8 @@ save_claude() {
 
 # ---- OpenCode -----------------------------------------------------------------------------
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
-# which hides ~/.claude/CLAUDE.md. Its history isn't saved yet, so it has no save step.
+# which hides ~/.claude/CLAUDE.md, and OpenCode is updated. Its history isn't saved yet, so it
+# has no save step.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
     mkdir -p "$(dirname "$f")" || { echo "agent-sandbox: couldn't make $(dirname "$f")" >&2; return 1; }
@@ -404,6 +405,64 @@ prepare_opencode() {
     disclose_sbx_guidance "$f"
     note_earlier_sessions opencode "$f"
     note_sandbox_rules "$f"
+    update_opencode
+}
+
+# Update OpenCode to the newest 2.x.y of @opencode/cli on the npm registry, so the session gets
+# fixes the kit doesn't have yet. A move to 3.x is never automatic. When opencode.ai (where
+# `opencode upgrade` comes from) is unreachable, the binary comes from the npm registry instead.
+# Any failure only warns, leaving the kit's version in place.
+update_opencode() {
+    local meta v now
+    echo "agent-sandbox: updating OpenCode" >&2
+    now="$(opencode --version 2>/dev/null)"
+    meta="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.npm.install-v1+json' \
+        https://registry.npmjs.org/@opencode/cli 2>/dev/null)" &&
+        v="$(jq -r '[.versions | keys[] | select(test("^2\\.[0-9]+\\.[0-9]+$"))]
+            | sort_by(split(".") | map(tonumber)) | last // empty' <<< "$meta" 2>/dev/null)" || v=""
+    if [ -z "$v" ]; then
+        echo "agent-sandbox: WARNING: couldn't find OpenCode 2.x on the npm registry, continuing with $now. To update by hand: opencode upgrade <version>" >&2
+        return 0
+    fi
+    [ "$v" != "$now" ] || return 0
+    if curl -fsS --max-time 10 -o /dev/null https://opencode.ai/install 2>/dev/null; then
+        # Stock macOS, where the tests also run, has no timeout(1).
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 180 opencode upgrade "$v" >/dev/null 2>&1 && return 0
+        else
+            opencode upgrade "$v" >/dev/null 2>&1 && return 0
+        fi
+    else
+        install_opencode_from_npm "$meta" "$v" && return 0
+    fi
+    echo "agent-sandbox: WARNING: couldn't update OpenCode to $v, continuing with $now. To retry: opencode upgrade $v" >&2
+}
+
+# Put OpenCode version $2 in place of the opencode on PATH, from its Linux binary package on the
+# npm registry ($1 is @opencode/cli's registry metadata, which names that package).
+install_opencode_from_npm() {
+    local arch pkg url dir="$work/opencode-npm" dest
+    case "$(uname -m)" in
+        x86_64|amd64)  arch=x64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) return 1 ;;
+    esac
+    pkg="$(jq -r --arg v "$2" --arg p "linux-$arch" \
+        '.versions[$v].optionalDependencies // {} | keys[] | select(endswith($p))' <<< "$1" 2>/dev/null)"
+    pkg="${pkg%%$'\n'*}"
+    [ -n "$pkg" ] || return 1
+    url="$(curl -fsSL --max-time 30 "https://registry.npmjs.org/$pkg/$2" 2>/dev/null | jq -r '.dist.tarball // empty' 2>/dev/null)"
+    [ -n "$url" ] || return 1
+    dest="$(command -v opencode)" || return 1
+    rm -rf "$dir" && mkdir -p "$dir" || return 1
+    curl -fsSL --max-time 150 -o "$dir/pkg.tgz" "$url" 2>/dev/null &&
+        tar -xzf "$dir/pkg.tgz" -C "$dir" 2>/dev/null &&
+        [ -f "$dir/package/bin/opencode" ] &&
+        { install -m 755 "$dir/package/bin/opencode" "$dest" 2>/dev/null ||
+            sudo install -m 755 "$dir/package/bin/opencode" "$dest"; }
+    local rc=$?
+    rm -rf "$dir"
+    return "$rc"
 }
 
 # ---- Basic agents: Codex, Copilot, Devin, Droid -------------------------------------------
