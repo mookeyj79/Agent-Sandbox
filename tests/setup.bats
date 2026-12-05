@@ -550,6 +550,33 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     cmp "$REPO_ROOT/sandbox/guard-rm.py" "$oc/guard-rm.py"
 }
 
+@test "OpenCode's permission mode auto, or not set, places the approval plugin" {
+    for mode in - =auto; do
+        rm -rf "$oc/plugins"
+        bash "$stage/setup.sh" --agent opencode "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE$mode" 2>/dev/null
+        cmp "$REPO_ROOT/sandbox/approval-judge.ts" "$oc/plugins/approval-judge.ts"
+    done
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    cmp "$REPO_ROOT/sandbox/approval-judge.ts" "$oc/plugins/approval-judge.ts"
+}
+
+@test "OpenCode's permission mode allow, empty or unset leaves the kit's allow-all" {
+    for mode in =allow = =unset; do
+        mkdir -p "$oc/plugins"
+        cp "$REPO_ROOT/sandbox/approval-judge.ts" "$oc/plugins/approval-judge.ts"
+        bash "$stage/setup.sh" --agent opencode "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE$mode" 2>/dev/null
+        [ ! -e "$oc/plugins/approval-judge.ts" ]
+        [ -f "$oc/plugins/guard-rm.ts" ]
+    done
+}
+
+@test "an unknown OpenCode permission mode warns and keeps the approval plugin" {
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OPENCODE_PERMISSION_MODE=ask
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: AGENT_SANDBOX_OPENCODE_PERMISSION_MODE=ask"*"auto"*"allow"* ]]
+    cmp "$REPO_ROOT/sandbox/approval-judge.ts" "$oc/plugins/approval-judge.ts"
+}
+
 @test "OpenCode prepare places the plan-usage plugin as a folder of its own" {
     bash "$stage/setup.sh" --agent opencode 2>/dev/null
     diff -r "$REPO_ROOT/sandbox/plan-usage" "$oc/plugins/plan-usage"
