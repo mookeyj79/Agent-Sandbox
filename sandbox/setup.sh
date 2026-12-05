@@ -481,8 +481,9 @@ add_ollama_copilot() {
 }
 
 # Docker Agent has no user config to add a provider to, so it gets an agent file listing the
-# server's models, its agent on the first one; launch.sh runs that file when it exists. Written
-# as JSON, which is also YAML, so the model names need no YAML quoting.
+# server's models, its agent on the first one. launch.sh still runs the default agent, so the
+# default model never changes; the user runs this file by its path. Written as JSON, which is also
+# YAML, so the model names need no YAML quoting.
 add_ollama_docker_agent() {
     local f="$HOME/.agents/ollama.yaml"
     probe_ollama "Docker Agent" || return 0

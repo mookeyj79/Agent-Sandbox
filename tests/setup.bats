@@ -1096,15 +1096,16 @@ ROWS
     ! grep -rqs -i ollama "$HOME/.codex" "$HOME/.copilot" "$HOME/.agents"
 }
 
-@test "launch.sh runs Docker Agent on the Ollama agent file only when prepare wrote one" {
+@test "launch.sh keeps Docker Agent's default agent even when prepare wrote the Ollama one" {
     fake_basic_agents
-    run bash "$stage/launch.sh" --agent docker-agent -p x
-    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [-p] [x]" ]
     mkdir -p "$(dirname "$ollama_agent_file")" && echo '{}' > "$ollama_agent_file"
-    : > "$FAKE_TOOLS_DIR/calls"
     run bash "$stage/launch.sh" --agent docker-agent -p x
     [ "$status" -eq 0 ]
-    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [$ollama_agent_file] [-p] [x]" ]
+    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [-p] [x]" ]
+    # Asked for by its path, as the README says, it is run.
+    : > "$FAKE_TOOLS_DIR/calls"
+    run bash "$stage/launch.sh" --agent docker-agent "$ollama_agent_file"
+    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [$ollama_agent_file]" ]
 }
 
 # ---- Basic agents: codex, copilot, cursor, devin, docker-agent, droid, kiro ----------------

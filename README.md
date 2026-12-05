@@ -239,7 +239,7 @@ Each new sandbox for one of these agents then asks the server for its models and
 | OpenCode | An `ollama` provider listing the models, beside its other providers | `/models`, or `opencode -m ollama/<model>` |
 | Codex | An `agent-sandbox-ollama` provider in `~/.codex/config.toml` (Codex reserves the name `ollama`), with the models listed in a comment | `codex -c model_provider=agent-sandbox-ollama -m <model>` |
 | Copilot | An `ollama` provider and the models in `~/.copilot/providers.json` | `copilot --model ollama/<model>` |
-| Docker Agent | An agent file, `~/.agents/ollama.yaml`, listing the models, which `docker-agent` then runs instead of its default agent | `docker-agent` starts on the first model the server lists |
+| Docker Agent | An agent file, `~/.agents/ollama.yaml`, listing the models; plain `docker-agent` still runs its default agent | `docker-agent /home/agent/.agents/ollama.yaml` (or `agent-sandbox --agent docker-agent /home/agent/.agents/ollama.yaml`) runs that agent file, on the first model the server lists. Give the full path: a `~` would be read on your machine, not in the sandbox |
 
 Otherwise your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If the server doesn't answer, the agent starts anyway, without Ollama, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
 
