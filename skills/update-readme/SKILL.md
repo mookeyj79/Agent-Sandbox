@@ -70,6 +70,8 @@ A front page with a few purposeful images reads faster than text alone. The page
 
 For each image you recommend, give its path (e.g. `.github/assets/header-dark.png`), size, whether it needs a dark twin, the section it goes in and what it shows in one sentence. Recommend only images the page has a real place for: a small script needs none.
 
+Then write the **prompts** that make the set: one **style line** first (palette, line weight, mood, one recurring motif or mascot), shared by every image so they match, then one prompt per image for an image generator. Each prompt names the subject, composition, aspect ratio and size, background (transparent for icons, solid for banners and dividers), and the exact text to render, if any, in quotes. Write a dark twin's prompt as the light prompt plus the palette swap. A screenshot or GIF of the real product is captured, not generated: give the steps to record it instead (window size, commands to run, what must be on screen).
+
 ## 6. Report
 
-Don't commit. Tell the user in a few lines: sections added, sections changed, facts you corrected, anything you couldn't confirm from the repo (such as a missing license or an undocumented env var) for them to fill in, and the shot list.
+Don't commit. Tell the user in a few lines: sections added, sections changed, facts you corrected, anything you couldn't confirm from the repo (such as a missing license or an undocumented env var) for them to fill in, and the shot list with its prompts.
