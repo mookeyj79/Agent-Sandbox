@@ -968,22 +968,25 @@ http://192.168.1.20:11434/api/tags" ]
     [ "$(jq -r '.provider.ollama // "none"' "$oc/opencode.json" 2>/dev/null || echo none)" = none ]
 }
 
-# ---- Basic agents: codex, copilot, devin, droid -------------------------------------------
+# ---- Basic agents: codex, copilot, cursor, devin, docker-agent, droid, kiro ----------------
 
-# Each basic agent and its global guidance file, under the fake HOME.
+# Each basic agent with a guidance file, and that file under the fake HOME. (cursor has none.)
 basic_agents() {
     printf '%s\t%s\n' \
         codex .codex/AGENTS.md \
         copilot .copilot/copilot-instructions.md \
         devin .config/devin/AGENTS.md \
-        droid .factory/AGENTS.md
+        docker-agent AGENTS.md \
+        droid .factory/AGENTS.md \
+        kiro .kiro/steering/AGENTS.md
 }
-# Fake CLIs for the basic agents, logging to $FAKE_TOOLS_DIR/calls like the fake opencode.
+# Fake CLIs for the basic agents, by the names launch.sh runs, logging to $FAKE_TOOLS_DIR/calls
+# like the fake opencode.
 fake_basic_agents() {
-    local id rest
-    while IFS=$'\t' read -r id rest; do
-        ln -s "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/$id"
-    done < <(basic_agents)
+    local bin
+    for bin in codex copilot cursor-agent devin docker-agent droid kiro-cli; do
+        ln -s "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/$bin"
+    done
 }
 
 @test "launch.sh starts each basic agent with its no-prompt flag, then the user's arguments" {
@@ -999,6 +1002,9 @@ codex	codex
 copilot	copilot [--yolo]
 devin	devin [--permission-mode] [dangerous] [--respect-workspace-trust=false]
 droid	droid [--auto] [high]
+cursor	cursor-agent [--yolo]
+docker-agent	docker-agent [run] [--yolo]
+kiro	kiro-cli [chat] [--trust-all-tools]
 ROWS
 }
 
@@ -1049,7 +1055,8 @@ ROWS
         [[ "$output" == *"first copy"*"first env"* ]]
         [[ "$output" != *"second copy"* ]]
         [[ "$output" != *"net body"* ]]
-        [[ "$output" == *"Moved to \`~/${file%/*}/sbx-reference.md\`."* ]]
+        d=$(dirname "$file"); [ "$d" != . ] || d=""
+        [[ "$output" == *"Moved to \`~/${d:+$d/}sbx-reference.md\`."* ]]
         [[ "$output" == *"<!-- sbx:guidance end -->"*"kit note"*"# Working in this sandbox"* ]]
     done < <(basic_agents)
 }
@@ -1086,4 +1093,60 @@ ROWS
         [ -d "$stage/out" ]
         [ -z "$(ls -A "$stage/out")" ]
     done < <(basic_agents)
+}
+
+@test "--save for cursor writes nothing and succeeds" {
+    fake_sudo
+    run bash "$stage/setup.sh" --agent cursor --save
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$stage/out")" ]
+}
+
+@test "cursor's prepare runs the shared steps and writes no guidance anywhere" {
+    run bash "$stage/setup.sh" --agent cursor
+    [ "$status" -eq 0 ]
+    [ "$(git config --global user.email)" = "123+octo@users.noreply.github.com" ]
+    [ -z "$(grep -rl 'Working in this sandbox' "$HOME" 2>/dev/null)" ]
+}
+
+# Skills the wrapper copied into the staging skills/, as for a `copy` row.
+staged_skills() {
+    chmod u+w "$stage"
+    mkdir -p "$stage/skills/land" "$stage/skills/tdd"
+    echo land > "$stage/skills/land/SKILL.md"
+    echo tdd > "$stage/skills/tdd/SKILL.md"
+    chmod a-w "$stage"
+}
+
+@test "docker-agent and kiro get the staged skills in their own skills folder" {
+    staged_skills
+    local id dir
+    while IFS=$'\t' read -r id dir; do
+        run bash "$stage/setup.sh" --agent "$id"
+        [ "$status" -eq 0 ]
+        [ "$(cat "$HOME/$dir/land/SKILL.md")" = land ]
+        [ "$(cat "$HOME/$dir/tdd/SKILL.md")" = tdd ]
+    done <<'ROWS'
+docker-agent	.agents/skills
+kiro	.kiro/skills
+ROWS
+}
+
+@test "docker-agent and kiro start without a skills folder when none were staged" {
+    local id
+    for id in docker-agent kiro; do
+        run bash "$stage/setup.sh" --agent "$id"
+        [ "$status" -eq 0 ]
+    done
+    [ ! -e "$HOME/.agents/skills" ]
+    [ ! -e "$HOME/.kiro/skills" ]
+}
+
+@test "a skills copy that fails stops the prepare" {
+    staged_skills
+    mkdir -p "$HOME/.kiro"
+    touch "$HOME/.kiro/skills"   # a file where the folder goes
+    run bash "$stage/setup.sh" --agent kiro
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"couldn't copy the skills to $HOME/.kiro/skills"* ]]
 }

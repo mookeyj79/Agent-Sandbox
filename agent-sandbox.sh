@@ -69,11 +69,12 @@ _agent_sandbox_renamed_settings() {
 }
 
 # ---- Agent table --------------------------------------------------------------------------
-# Every agent the wrapper can run, by sbx agent id: its host binary, whether it defines a plain
-# `<id>` command (no for IDE launchers), how it gets skills (kit: sbx mounts them; copy: prepare
-# copies them in), and the user settings passed to sandbox/setup.sh. tests/agents.tsv holds the
-# same table, which the PowerShell wrapper must match too.
-_agent_sandbox_agent_ids() { printf '%s' "claude opencode codex copilot devin droid"; }   # table order
+# Every agent the wrapper can run, by sbx agent id: its host binary (alternatives split by "|",
+# the first installed one wins; one may carry arguments, as "docker agent"), whether it defines a
+# plain `<id>` command (no for IDE launchers), how it gets skills (kit: sbx mounts them; copy:
+# prepare copies them in), and the user settings passed to sandbox/setup.sh. tests/agents.tsv
+# holds the same table, which the PowerShell wrapper must match too.
+_agent_sandbox_agent_ids() { printf '%s' "claude opencode codex copilot cursor devin docker-agent droid kiro"; }   # table order
 
 # One agent's row after its id, tab-separated; fails for an id not in the table.
 _agent_sandbox_agent() {
@@ -83,10 +84,32 @@ _agent_sandbox_agent() {
         opencode) printf '%s\t%s\t%s\t%s' opencode yes kit "AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
         codex) printf '%s\t%s\t%s\t%s' codex yes kit "" ;;
         copilot) printf '%s\t%s\t%s\t%s' copilot yes kit "" ;;
+        cursor) printf '%s\t%s\t%s\t%s' "cursor-agent|agent" no kit "" ;;
         devin) printf '%s\t%s\t%s\t%s' devin yes kit "" ;;
+        docker-agent) printf '%s\t%s\t%s\t%s' "docker-agent|docker agent" yes copy "" ;;
         droid) printf '%s\t%s\t%s\t%s' droid yes kit "" ;;
+        kiro) printf '%s\t%s\t%s\t%s' kiro-cli no copy "" ;;
         *) return 1 ;;
     esac
+}
+
+# The host command for an agent: the first of its row's host binaries that is installed, with any
+# arguments that go with it (as "docker agent"); fails if none is. The subshell drops the
+# wrapper's own functions, so `command -v` finds only a real binary.
+_agent_sandbox_host_command() {
+    local row alts alt
+    row="$(_agent_sandbox_agent "$1")" || return 1
+    alts=${row%%$'\t'*}
+    while [ -n "$alts" ]; do
+        alt=${alts%%|*}
+        if (unset -f "$1" "${alt%% *}"; command -v "${alt%% *}") >/dev/null 2>&1; then
+            printf '%s' "$alt"
+            return 0
+        fi
+        [ "$alt" = "$alts" ] && break
+        alts=${alts#*|}
+    done
+    return 1
 }
 
 _agent_sandbox_is_windows() {
@@ -259,6 +282,10 @@ _agent_sandbox_prepare() {
         return 1
     fi
     row="$(_agent_sandbox_agent "$id")"
+    if [ "$(printf '%s' "$row" | cut -f3)" = copy ] && ! _agent_sandbox_copy_skills "$name"; then
+        echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't copy the host's skills into $name, so $id wasn't started. Run it again to retry; to see why, run: sbx skills ls" >&2
+        return 1
+    fi
     local settings=()
     # Split by $(...), not a bare ${...}, which zsh doesn't split.
     # shellcheck disable=SC2046
@@ -273,6 +300,21 @@ _agent_sandbox_prepare() {
         echo "$_AGENT_SANDBOX_TAG: ERROR: setting up $name failed (see above), so $id wasn't started. Run it again to retry." >&2
         return 1
     fi
+}
+
+# For an agent whose kit doesn't mount sbx's skills store: copy the store into the staging
+# skills/, from where sandbox/setup.sh puts it in the agent's own skills folder. The store is the
+# STORE column of `sbx skills ls` (docs/sbx-cli.md): each row is a skill name, which has no spaces,
+# then the store path, which can. No skills installed means nothing to copy. Fails if sbx
+# couldn't list the skills or the copy failed.
+_agent_sandbox_copy_skills() {
+    local list store
+    list="$(sbx skills ls </dev/null 2>/dev/null)" || return 1
+    store="$(printf '%s\n' "$list" | tr -d '\r' | awk '
+        $1 == "SKILL" && $2 == "STORE" { on = 1; next }
+        on && NF >= 2 { sub(/^[ \t]*[^ \t]+[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }')"
+    [ -n "$store" ] || return 0
+    sbx cp "$store" "$1:$_AGENT_SANDBOX_STAGE/skills" >/dev/null 2>&1
 }
 
 # What sandbox/setup.sh printed on stdout while preparing sandbox $1: claude-login-needed asks for
@@ -634,26 +676,28 @@ agent-sandbox() {
 # An agent that isn't chosen keeps its plain command as the host binary. eval, as the names come
 # from the table.
 _agent_sandbox_define_commands() {
-    local id row host defines
+    local id row defines host
     for id in $(_agent_sandbox_agent_ids); do
         row="$(_agent_sandbox_agent "$id")"
-        host=${row%%$'\t'*} defines=${row#*$'\t'} defines=${defines%%$'\t'*}
+        defines=${row#*$'\t'} defines=${defines%%$'\t'*}
         unset -f "$id-local" 2>/dev/null
         if ! _agent_sandbox_chosen "$id"; then
             unset -f "$id" 2>/dev/null
             continue
         fi
         if [ "$defines" = yes ]; then
-            # CLAUDE_NO_SANDBOX=1: the host binary instead.
+            # CLAUDE_NO_SANDBOX=1: the host binary instead. Split by $(...), as the host command
+            # may carry arguments.
             eval "$id() {
-                if [ \"\${CLAUDE_NO_SANDBOX:-}\" = 1 ]; then command $host \"\$@\"; return; fi
+                if [ \"\${CLAUDE_NO_SANDBOX:-}\" = 1 ]; then
+                    command \$(_agent_sandbox_host_command $id || echo $id) \"\$@\"
+                    return
+                fi
                 agent-sandbox --agent $id \"\$@\"
             }"
         fi
-        # The subshell drops the `<id>` function, so `command -v` finds only a real binary.
-        if (unset -f "$id" "$host"; command -v "$host") >/dev/null 2>&1; then
+        host="$(_agent_sandbox_host_command "$id")" &&
             eval "$id-local() { command $host \"\$@\"; }"
-        fi
     done
 }
 _agent_sandbox_define_commands

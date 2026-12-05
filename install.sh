@@ -61,9 +61,12 @@ OLD_URL=https://github.com/mookeyj79/Claude-Sandbox.git   # a clone's origin mov
 NEW_URL=https://github.com/mookeyj79/Agent-Sandbox.git
 SBX_MIN=0.51.0
 
-# The agents, in table order, as "<id> <host binary>". The wrappers hold the full table;
-# tests/agents.tsv keeps all three in step.
-AGENT_TABLE=("claude claude" "opencode opencode" "codex codex" "copilot copilot" "devin devin" "droid droid")
+# The agents, in table order, as "<id> <host binary>" (the first of the row's host binaries). The
+# wrappers hold the full table; tests/agents.tsv keeps all three in step.
+AGENT_TABLE=("claude claude" "opencode opencode" "codex codex" "copilot copilot" "cursor cursor-agent"
+    "devin devin" "docker-agent docker-agent" "droid droid" "kiro kiro-cli")
+# Agents whose row defines no plain <id> command: on the host that name is their IDE's launcher.
+NO_PLAIN_COMMAND="cursor kiro"
 
 step() { echo "==> $*"; }
 warn() { echo "$TAG: $*" >&2; }
@@ -244,6 +247,16 @@ else
     CHOSEN=${RECORDED:-claude}
     step "agents: keeping $CHOSEN (no terminal to ask in; choose them with --agents id,id...)"
 fi
+
+# Say which chosen agents get no plain <id> command, and how to run them instead.
+note_no_plain_command() {
+    local id
+    for id in $NO_PLAIN_COMMAND; do
+        case ",$CHOSEN," in *",$id,"*) ;; *) continue ;; esac
+        step "$id has no plain '$id' command, which stays your IDE's; run it with: agent-sandbox --agent $id (or $id-local on this machine)"
+    done
+}
+note_no_plain_command
 
 # Claude subscription in OpenCode: asked once when both claude and opencode are chosen (the
 # flags answer it instead); the current value is the default. Without a terminal or a flag, or

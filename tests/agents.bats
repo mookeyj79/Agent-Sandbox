@@ -54,16 +54,21 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
     [ -z "$(sbx_calls)" ]
 }
 
-# A host binary for each agent in the table that says what it was given, on PATH.
+# A host binary that says what it was given, on PATH: host_binary <name>
+host_binary() {
+    mkdir -p "$BATS_TEST_TMPDIR/hostbin"
+    printf '#!/bin/sh\necho "host %s $*"\n' "$1" > "$BATS_TEST_TMPDIR/hostbin/$1"
+    chmod +x "$BATS_TEST_TMPDIR/hostbin/$1"
+    case ":$PATH:" in *":$BATS_TEST_TMPDIR/hostbin:"*) ;; *) PATH="$BATS_TEST_TMPDIR/hostbin:$PATH" ;; esac
+}
+
+# The first host binary of each agent in the table, on PATH.
 host_binaries() {
     local id host rest
-    mkdir -p "$BATS_TEST_TMPDIR/hostbin"
     while IFS=$'\t' read -r id host rest; do
         case "$id" in '#'*|'') continue ;; esac
-        printf '#!/bin/sh\necho "host %s $*"\n' "$host" > "$BATS_TEST_TMPDIR/hostbin/$host"
-        chmod +x "$BATS_TEST_TMPDIR/hostbin/$host"
+        host_binary "${host%%|*}"
     done < "$REPO_ROOT/tests/agents.tsv"
-    PATH="$BATS_TEST_TMPDIR/hostbin:$PATH"
 }
 
 @test "chosen agents get <id> (when their row defines it) and <id>-local; unset means claude" {
@@ -82,7 +87,7 @@ host_binaries() {
             [ "$(type -t "$id")" != function ]
         fi
         run "$id-local" -p hi
-        [ "$output" = "host $host -p hi" ]
+        [ "$output" = "host ${host%%|*} -p hi" ]
     done < "$REPO_ROOT/tests/agents.tsv"
     unset AGENT_SANDBOX_AGENTS
     source "$REPO_ROOT/agent-sandbox.sh"
@@ -102,5 +107,34 @@ host_binaries() {
     done < "$REPO_ROOT/tests/agents.tsv"
     run claude -p hi
     [ "$output" = "host claude -p hi" ]
+    [ -z "$(sbx_calls)" ]
+}
+
+@test "<id>-local falls back to the row's next host binary, which may carry arguments" {
+    local id host defines rest alt
+    while IFS=$'\t' read -r id host defines rest; do
+        case "$id" in '#'*|'') continue ;; esac
+        [[ "$host" == *'|'* ]] || continue
+        alt=${host#*|}
+        rm -rf "$BATS_TEST_TMPDIR/hostbin"
+        host_binary "${alt%% *}"
+        AGENT_SANDBOX_AGENTS="$id"
+        source "$REPO_ROOT/agent-sandbox.sh"
+        run "$id-local" -p hi
+        [ "$output" = "host $alt -p hi" ]
+    done < "$REPO_ROOT/tests/agents.tsv"
+    # None installed: no <id>-local.
+    rm -rf "$BATS_TEST_TMPDIR/hostbin"
+    AGENT_SANDBOX_AGENTS=cursor
+    source "$REPO_ROOT/agent-sandbox.sh"
+    [ "$(type -t cursor-local)" != function ]
+}
+
+@test "CLAUDE_NO_SANDBOX runs the first host binary found" {
+    host_binary docker
+    AGENT_SANDBOX_AGENTS=docker-agent
+    source "$REPO_ROOT/agent-sandbox.sh"
+    CLAUDE_NO_SANDBOX=1 run docker-agent run x
+    [ "$output" = "host docker agent run x" ]
     [ -z "$(sbx_calls)" ]
 }
