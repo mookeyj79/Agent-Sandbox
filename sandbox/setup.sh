@@ -130,7 +130,7 @@ note_sandbox_rules() {
 - The scratchpad, `/tmp`, Docker volumes and installed tools are gone when the sandbox is recreated. Keep signing keys and other state you can't rebuild in the mounted project folder from the first build, and put venvs under `$HOME`. Paths written to `/etc/sandbox-persistent.sh` or into repo files point at a lasting location, never the scratchpad.
 - On a Windows drive mount, symlinks fail (so venvs do too), and git can fail to update refs. When it does, commit in a clone outside the mount and bring the result back as patches.
 - A non-HTTP connection the proxy blocks still opens, then returns nothing. On an empty reply from a host or port, run `curl -si http://<host>:<port>/` and read the 403 body. If it says `Blocked by local rule` for `host.docker.internal`, an old deny rule is beating the allow: point the user at https://github.com/mookeyj79/Claude-Sandbox/blob/main/NETWORK-POLICY.md.
-- `prek` is installed: use it for a repo's `.pre-commit-config.yaml` (`prek run --all-files`, `prek install`) instead of installing `pre-commit`.
+- `prek` is installed, and `pre-commit` runs it: use `prek` for a repo's `.pre-commit-config.yaml` (`prek run --all-files`, `prek install`) instead of installing `pre-commit`.
 - `pkill -f` and `pgrep -f` patterns also match the shell running them, which kills your own command. Stop background tasks with TaskStop, or kill by PID (`ss -ltnp` finds a port's).
 - `GH_TOKEN` comes from the host, so `gh auth refresh` can't add scopes in here. When a call needs a scope the token lacks (`delete_repo`, admin), hand that one step to the user: the web UI, or `gh` on the host.
 - A hook blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.
@@ -173,7 +173,7 @@ ignore_sbx_files() {
 }
 
 # ---- Tooling ------------------------------------------------------------------------------
-# Installs Chromium, ShellCheck, PowerShell and prek, which the image lacks. Prints "exit status 0" last on success.
+# Installs Chromium, ShellCheck, PowerShell and prek, which the image lacks, and Python 3 if it is missing. Prints "exit status 0" last on success.
 install_tools() {
     local failed="" i
     # The image ships with empty package lists, so nothing installs until an update succeeds.
@@ -187,8 +187,8 @@ install_tools() {
     # libicu for PowerShell, which needs ICU and gets none from a tarball.
     local icu
     icu="$(apt-cache pkgnames libicu | grep -E '^libicu[0-9]+$' | sort -V | tail -n 1)"
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck ${icu:+"$icu"} ||
-        failed="$failed chromium shellcheck"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck python3 ${icu:+"$icu"} ||
+        failed="$failed chromium shellcheck python3"
     # PowerShell from its GitHub release (github.com is always reachable: git needs it), not
     # Microsoft's apt repo, which sandbox network policies may block.
     local arch tag tgz
@@ -214,6 +214,9 @@ install_tools() {
        curl -fsSL --max-time 300 -o "$ptgz" "https://github.com/j178/prek/releases/latest/download/prek-$ptriple.tar.gz" &&
        sudo tar -xzf "$ptgz" -C /usr/local/bin --strip-components=1 --no-same-owner "prek-$ptriple/prek"; then
         rm -f "$ptgz"
+        # Hooks that `pre-commit install` wrote (in another sandbox, or on the host) fall back to
+        # `pre-commit` on PATH: let prek, a drop-in for it, answer to that name.
+        command -v pre-commit >/dev/null 2>&1 || sudo ln -sf /usr/local/bin/prek /usr/local/bin/pre-commit
     else
         failed="$failed prek"
     fi
@@ -224,8 +227,11 @@ install_tools() {
 # $(...) subshell: only this shell can wait for its own background jobs.)
 tools_pid=""
 start_tools() {
-    command -v chromium >/dev/null 2>&1 && command -v shellcheck >/dev/null 2>&1 &&
-        command -v pwsh >/dev/null 2>&1 && command -v prek >/dev/null 2>&1 && return 0
+    local t
+    for t in chromium shellcheck python3 pwsh prek pre-commit; do
+        command -v "$t" >/dev/null 2>&1 || break
+        [ "$t" = pre-commit ] && return 0
+    done
     echo "claude-sandbox: install tooling" >&2
     install_tools > "$tools_log" 2>&1 &
     tools_pid=$!
