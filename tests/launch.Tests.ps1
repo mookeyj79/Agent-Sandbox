@@ -183,6 +183,19 @@ Describe 'launch' {
         Get-SbxCall | Where-Object { $_ -like 'exec *' } | Should -BeNullOrEmpty
     }
 
+    It 'sends a leftover sandbox to the longest id its name starts with' {
+        # A test-only row, docker, ahead of docker-agent: no real id starts another one yet.
+        $script:AgentSandboxAgents.Insert(1, 'docker', @{ Host = 'docker'; Defines = $true; Skills = 'kit'; Settings = @() })
+        New-FakeSandbox "docker-agent-$key-old1" stopped
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save/from-old1') 'saved'
+        claude 6>$null
+        Get-SbxCall | Where-Object { $_ -ceq "exec docker-agent-$key-old1 bash /tmp/agent-sandbox/setup.sh --agent docker-agent --save" } |
+            Should -Not -BeNullOrEmpty
+        $history = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history'
+        Get-Content -Raw (Join-Path $history 'docker-agent' | Join-Path -ChildPath $key | Join-Path -ChildPath 'from-old1') | Should -Be 'saved'
+        Join-Path $history 'docker' | Should -Not -Exist
+    }
+
     It "cleans up <Id>'s leftover sandbox from an earlier window before starting" -ForEach $rows {
         New-FakeSandbox "$Id-$key-old1" stopped
         Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save/from-old1') $Id

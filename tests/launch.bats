@@ -218,6 +218,19 @@ host_claude() {
     [ "$(cat "$FAKE_SBX_DIR/sandboxes/$name/status")" = stopped ]
 }
 
+@test "a leftover sandbox goes to the longest id its name starts with" {
+    # A test-only row, docker, ahead of docker-agent: no real id starts another one yet.
+    eval "_real$(declare -f _agent_sandbox_agent)"
+    _agent_sandbox_agent_ids() { printf '%s' "claude docker docker-agent"; }
+    _agent_sandbox_agent() { if [ "$1" = docker ]; then printf '%s\t%s\t%s\t%s' docker yes kit ""; else _real_agent_sandbox_agent "$@"; fi; }
+    make_sandbox "docker-agent-$key-old1" stopped
+    mkdir -p "$FAKE_SBX_DIR/save"; echo saved > "$FAKE_SBX_DIR/save/from-old1"
+    run claude
+    [ -n "$(calls_matching "^exec docker-agent-$key-old1 bash /tmp/agent-sandbox/setup.sh --agent docker-agent --save\$")" ]
+    [ "$(cat "$XDG_DATA_HOME/agent-sandbox/history/docker-agent/$key/from-old1")" = saved ]
+    [ ! -e "$XDG_DATA_HOME/agent-sandbox/history/docker" ]
+}
+
 @test "cleans up each agent's leftover sandbox from an earlier window before starting" {
     local id rest
     while IFS=$'\t' read -r id rest; do
