@@ -9,6 +9,9 @@ BeforeDiscovery {
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
+    # Runs $Block with errors written, not thrown, whatever the caller's $ErrorActionPreference
+    # (GitHub's pwsh shell sets Stop), so 2>&1 can collect them.
+    function Invoke-NonStop([scriptblock]$Block) { $ErrorActionPreference = 'Continue'; & $Block }
     $tsvIds = @(Get-AgentRow | ForEach-Object { ($_ -split "`t")[0] })
 }
 
@@ -46,27 +49,27 @@ Describe 'agent-sandbox' {
 
     It 'fails without --agent, listing the table with the chosen agents marked' {
         $env:AGENT_SANDBOX_AGENTS = 'claude'
-        $out = (agent-sandbox 2>&1 6>&1) -join "`n"
+        $out = (Invoke-NonStop { agent-sandbox 2>&1 6>&1 }) -join "`n"
         $out | Should -Match 'ERROR: missing --agent.*agent-sandbox --agent <id>'
         foreach ($id in $tsvIds) { $out | Should -Match ([regex]::Escape($id)) }
         $out | Should -Match '\* claude'
         $env:AGENT_SANDBOX_AGENTS = 'other'
-        $out = (agent-sandbox 2>&1 6>&1) -join "`n"
+        $out = (Invoke-NonStop { agent-sandbox 2>&1 6>&1 }) -join "`n"
         $out | Should -Not -Match '\* claude'
         $out | Should -Match '  claude'
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
     It 'fails on an unknown agent id with the valid ids' {
-        $out = (agent-sandbox --agent claud --resume 2>&1 6>&1) -join "`n"
+        $out = (Invoke-NonStop { agent-sandbox --agent claud --resume 2>&1 6>&1 }) -join "`n"
         $out | Should -Match "ERROR: unknown agent 'claud'"
         $out | Should -Match ([regex]::Escape($tsvIds -join ', '))
         Get-SbxCall | Should -BeNullOrEmpty
-        (agent-sandbox --agent 2>&1 6>&1) -join "`n" | Should -Match "ERROR: unknown agent ''"
+        (Invoke-NonStop { agent-sandbox --agent 2>&1 6>&1 }) -join "`n" | Should -Match "ERROR: unknown agent ''"
     }
 
     It 'refuses anything before --agent as reserved' {
-        $out = (agent-sandbox --name x --agent claude 2>&1 6>&1) -join "`n"
+        $out = (Invoke-NonStop { agent-sandbox --name x --agent claude 2>&1 6>&1 }) -join "`n"
         $out | Should -Match "ERROR: '--name' before --agent is reserved"
         Get-SbxCall | Should -BeNullOrEmpty
     }
@@ -74,7 +77,7 @@ Describe 'agent-sandbox' {
     It 'reports a usage error so scripts can tell: an error record and LASTEXITCODE 2' {
         foreach ($call in @(@(), @('--agent', 'claud'), @('--agent'), @('--name', 'x', '--agent', 'claude'))) {
             $global:LASTEXITCODE = 0
-            $out = @(agent-sandbox @call 2>&1 6>$null)
+            $out = @(Invoke-NonStop { agent-sandbox @call 2>&1 6>$null })
             $global:LASTEXITCODE | Should -Be 2 -Because "agent-sandbox $call"
             $err = @($out | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
             $err | Should -HaveCount 1 -Because "agent-sandbox $call"
@@ -83,10 +86,16 @@ Describe 'agent-sandbox' {
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
+    It "throws a usage error under ErrorActionPreference Stop, with LASTEXITCODE 2 already set" {
+        $global:LASTEXITCODE = 0
+        { & { $ErrorActionPreference = 'Stop'; agent-sandbox --agent claud 6>$null } } | Should -Throw "agent-sandbox: ERROR: unknown agent 'claud'*"
+        $global:LASTEXITCODE | Should -Be 2
+    }
+
     It 'fails with the tag, an error record and LASTEXITCODE 127 when sbx is missing' {
         $env:PATH = Join-Path $root 'empty'
         $global:LASTEXITCODE = 0
-        $out = @(agent-sandbox --agent claude 2>&1 6>$null)
+        $out = @(Invoke-NonStop { agent-sandbox --agent claude 2>&1 6>$null })
         $env:PATH = $savedPath
         $global:LASTEXITCODE | Should -Be 127
         "$($out | Where-Object { $_ -is [Management.Automation.ErrorRecord] })" | Should -Match "^agent-sandbox: ERROR: 'sbx' not found.*claude-local"
