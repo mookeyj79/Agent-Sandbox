@@ -297,14 +297,52 @@ The wrappers run `sbx create --no-input --name <name> claude <workspace> [<host>
 
 **A missing mount folder:** sbx asks before creating it, as above. The wrappers hide `create`'s output, so without `--no-input` that question was invisible and the first `claude` on a new machine waited forever. The wrappers now create the history folder first, and pass `--no-input` so any other question fails at once. What `--no-input` prints for this question isn't captured; the fake sbx uses the generic message from [`sbx skills add`](#sbx-skills-add).
 
+## `sbx exec` on a stopped sandbox
+
+`sbx exec` starts a stopped sandbox first, then runs the command. The sandbox stays running afterwards. There is no `sbx start`. `sbx rm --force` removes the sandbox whether it is running or stopped. Captured in PowerShell, where `$?` is `True` when the exit code is 0:
+
+```
+❯ sbx stop exec-test
+
+  Stopped sandbox exec-test
+    try: sbx run --name exec-test
+
+❯ sbx exec exec-test true; echo "exit $?"
+
+    ✓ sandbox exec-test — started
+
+exit True
+
+❯ sbx ls
+
+  SANDBOX     AGENT    STATUS      PORTS   WORKSPACE                              CREATED
+  exec-test   claude   ● running           D:\Dev\AI-Environment\Claude-Sandbox   13s
+
+❯ sbx start exec-test; echo "exit $?"
+
+  error: sbx: unknown command: sbx start
+    try: sbx --help
+
+exit False
+
+❯ sbx exec exec-test true; echo "exit $?"
+exit True
+
+❯ sbx rm --force exec-test
+
+  Removed sandbox exec-test
+```
+
+The start took about 3 s. The `started` line shows only when the sandbox had to be started, but this capture doesn't show whether it goes to stdout or stderr. `sbx start` printed the full `sbx --help` before the error. The full command list (0.55) has no `start`: `attach` starts only a stopped *cloud* sandbox.
+
 ## Not captured yet
 
 The wrappers also call these. Their behaviour is known only from the wrappers working in practice, not from captured `--help` or error output:
 
 - `sbx create` with mounts on `sbx` older than 0.51.0: the mounts fail, and the wrappers retry without them.
 - `sbx cp <src> <dest>`: one side is `<sandbox>:<path>`. Files copied in arrive owned by root.
-- `sbx exec [-it] <sandbox> <command...>`: used instead of `sbx run`, which always adds `--dangerously-skip-permissions`.
-- `sbx stop <sandbox>` and `sbx rm --force <sandbox>`.
+- `sbx exec [-it] <sandbox> <command...>`: used instead of `sbx run`, which always adds `--dangerously-skip-permissions`. On a stopped sandbox, see [above](#sbx-exec-on-a-stopped-sandbox).
+- `sbx stop <sandbox>`.
 - `sbx policy allow`, `deny` and the rest: see [`NETWORK-POLICY.md`](../NETWORK-POLICY.md).
 - `sbx login` (interactive), as the install runs it when `sbx diagnose` doesn't say authenticated.
 
