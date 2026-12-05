@@ -91,6 +91,7 @@ Outside a sandbox that prints nothing. More ways to tell:
 | `claude` | Fresh sandbox for this folder, history restored, Claude starts. Deleted on exit. |
 | `claude --resume` / `claude -c` | Resume an earlier session from this folder. |
 | `claude "do X"` | Start with a prompt. |
+| `agent-sandbox --agent claude ...` | The same as `claude ...`, for scripts: every argument after the agent id goes to the agent unchanged. |
 | `claude-local ...` | Run the real Claude Code on the host, with the same arguments. Only there if Claude Code is installed on the host when the terminal opens. |
 | `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, even when `claude-local` isn't there. |
 | `$env:CLAUDE_NO_SANDBOX='1'` / `export CLAUDE_NO_SANDBOX=1` | Use the host for the rest of this shell session. |
@@ -165,7 +166,7 @@ Each `claude` run:
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of the Claude image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
 3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history, then runs `sandbox/setup.sh`. Setup restores the history, adds the sandbox's working rules to Claude's instructions, sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs the `rm -r` guard hook, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code and applies your defaults. If any of this fails, Claude isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts Claude** in the sandbox, with your arguments and the permission mode from your defaults.
-5. **On exit**, including Ctrl+C, copies the history back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
+5. **On exit**, including Ctrl+C, has setup save the history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
 **History store:** `%LOCALAPPDATA%\agent-sandbox\history\` on Windows (shared by PowerShell and Git Bash), or `~/.local/share/agent-sandbox/history/` on Linux/macOS (under `$XDG_DATA_HOME` instead, if you set it). There's one folder per agent, then one per project (`claude/<folder>-<hash>/`), holding session files (`projects/`) and prompt history (`history.jsonl`). Delete a project's folder to forget its history. History saved by Claude-Sandbox under `claude-sandbox/history/` is moved here at the next start, and again whenever a window still running the old wrapper saves there; if a move fails, the warning gives the command to finish it by hand.
 
@@ -201,7 +202,8 @@ Each `claude` run:
 | `agent-sandbox.ps1` | PowerShell wrapper (Windows) |
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
-| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to `~/.claude/CLAUDE.md` and moves the image's rarely needed guidance (network, git auth, workspace mode) to `~/.claude/sbx-reference.md` behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code and applies defaults. The defaults are set here. |
+| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to `~/.claude/CLAUDE.md` and moves the image's rarely needed guidance (network, git auth, workspace mode) to `~/.claude/sbx-reference.md` behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
+| `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |
 | `skills/` | Skills this repo adds to every sandbox, installed by the wrappers on the first run after each one appears |
 | `tests/` | Tests for both wrappers, run against a fake `sbx` (needs Python 3): `tests/check.sh` runs ShellCheck and bats as CI does; `Invoke-Pester tests` (Pester 5) on Windows |

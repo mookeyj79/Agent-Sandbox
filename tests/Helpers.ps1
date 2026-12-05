@@ -45,3 +45,9 @@ function Set-FakeFile {
     New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
     Set-Content -NoNewline -Path $Path -Value $Content
 }
+
+function Get-AgentRow {
+    # The rows of tests/agents.tsv, comments dropped: id, host binary, defines <id>, skills,
+    # settings, tab-separated. Agent-neutral tests run once per row.
+    @(Get-Content (Join-Path $script:RepoRoot 'tests/agents.tsv') | Where-Object { $_ -and -not $_.StartsWith('#') })
+}

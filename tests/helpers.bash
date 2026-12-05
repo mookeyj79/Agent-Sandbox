@@ -32,3 +32,7 @@ sandbox_file() {
     mkdir -p "$(dirname "$f")"
     printf '%s' "$3" > "$f"
 }
+
+# The rows of tests/agents.tsv, comments dropped: id, host binary, defines <id>, skills, settings,
+# tab-separated. Agent-neutral tests run once per row.
+agent_rows() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv"; }

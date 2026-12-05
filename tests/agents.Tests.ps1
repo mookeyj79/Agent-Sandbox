@@ -1,0 +1,132 @@
+# The agent table and the entry point: `agent-sandbox --agent <id> [args...]`, and the `<id>` /
+# `<id>-local` commands for the chosen agents. tests/agents.bats checks the bash wrapper against
+# the same agents.tsv.
+
+BeforeDiscovery {
+    $rows = @(Get-Content (Join-Path $PSScriptRoot 'agents.tsv') | Where-Object { $_ -and -not $_.StartsWith('#') } |
+        ForEach-Object { $f = $_ -split "`t"; @{ Id = $f[0]; HostBinary = $f[1]; Defines = $f[2]; Line = $_ } })
+}
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'Helpers.ps1')
+    $tsvIds = @(Get-AgentRow | ForEach-Object { ($_ -split "`t")[0] })
+}
+
+Describe 'Agent table' {
+    BeforeEach {
+        $root = Initialize-FakeSbx
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+    }
+    AfterEach { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'holds the ids of agents.tsv, in table order' {
+        @($script:AgentSandboxAgents.Keys) | Should -Be $tsvIds
+    }
+
+    It 'matches agents.tsv for <Id>' -ForEach $rows {
+        $r = $script:AgentSandboxAgents[$Id]
+        $got = @($Id, $r.Host, $(if ($r.Defines) { 'yes' } else { 'no' }), $r.Skills, ($r.Settings -join ' ')) -join "`t"
+        $got | Should -BeExactly $Line
+    }
+}
+
+Describe 'agent-sandbox' {
+    BeforeEach {
+        $savedPath = $env:PATH
+        $savedAgents = $env:AGENT_SANDBOX_AGENTS
+        $root = Initialize-FakeSbx
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        $script:AgentSandboxStateDir = Join-Path $root 'home'
+    }
+    AfterEach {
+        $env:PATH = $savedPath
+        $env:AGENT_SANDBOX_AGENTS = $savedAgents
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'fails without --agent, listing the table with the chosen agents marked' {
+        $env:AGENT_SANDBOX_AGENTS = 'claude'
+        $out = (agent-sandbox 6>&1) -join "`n"
+        $out | Should -Match 'ERROR: missing --agent.*agent-sandbox --agent <id>'
+        foreach ($id in $tsvIds) { $out | Should -Match ([regex]::Escape($id)) }
+        $out | Should -Match '\* claude'
+        $env:AGENT_SANDBOX_AGENTS = 'other'
+        $out = (agent-sandbox 6>&1) -join "`n"
+        $out | Should -Not -Match '\* claude'
+        $out | Should -Match '  claude'
+        Get-SbxCall | Should -BeNullOrEmpty
+    }
+
+    It 'fails on an unknown agent id with the valid ids' {
+        $out = (agent-sandbox --agent claud --resume 6>&1) -join "`n"
+        $out | Should -Match "ERROR: unknown agent 'claud'"
+        $out | Should -Match ([regex]::Escape($tsvIds -join ', '))
+        Get-SbxCall | Should -BeNullOrEmpty
+        (agent-sandbox --agent 6>&1) -join "`n" | Should -Match "ERROR: unknown agent ''"
+    }
+
+    It 'refuses anything before --agent as reserved' {
+        $out = (agent-sandbox --name x --agent claude 6>&1) -join "`n"
+        $out | Should -Match "ERROR: '--name' before --agent is reserved"
+        Get-SbxCall | Should -BeNullOrEmpty
+    }
+}
+
+Describe '<id> and <id>-local' {
+    BeforeEach {
+        $savedPath = $env:PATH
+        $savedAgents = $env:AGENT_SANDBOX_AGENTS
+        $root = Initialize-FakeSbx
+        $script:AgentSandboxStateDir = Join-Path $root 'home'
+        # A host binary for each agent in the table that says what it was given, on PATH.
+        $bin = Join-Path $root 'hostbin'
+        New-Item -ItemType Directory -Force $bin | Out-Null
+        foreach ($line in Get-AgentRow) {
+            $hostBinary = ($line -split "`t")[1]
+            if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+                Set-Content (Join-Path $bin "$hostBinary.cmd") "@echo host $hostBinary %*"
+            } else {
+                Set-Content (Join-Path $bin $hostBinary) "#!/bin/sh`necho host $hostBinary `"`$*`""
+                chmod +x (Join-Path $bin $hostBinary)
+            }
+        }
+        $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
+        $project = Join-Path $root 'proj'
+        New-Item -ItemType Directory -Force $project | Out-Null
+        Push-Location $project
+    }
+    AfterEach {
+        Pop-Location
+        $env:PATH = $savedPath
+        $env:AGENT_SANDBOX_AGENTS = $savedAgents
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'defines <Id> (when its row says so) and <Id>-local for a chosen agent' -ForEach $rows {
+        $env:AGENT_SANDBOX_AGENTS = "other,$Id"
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        if ($Defines -eq 'yes') {
+            & $Id --version 6>$null
+            (Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -BeLike "create --no-input --name $Id-* $Id *"
+        } else {
+            Get-Command $Id -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        }
+        & "$Id-local" -p hi | Should -Be "host $HostBinary -p hi"
+    }
+
+    It 'defines claude and claude-local when AGENT_SANDBOX_AGENTS is unset' {
+        Remove-Item env:AGENT_SANDBOX_AGENTS -ErrorAction SilentlyContinue
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        Get-Command claude -CommandType Function | Should -Not -BeNullOrEmpty
+        Get-Command claude-local -CommandType Function | Should -Not -BeNullOrEmpty
+    }
+
+    It "leaves an agent that isn't chosen to its host binary, with no <Id>-local" -ForEach $rows {
+        $env:AGENT_SANDBOX_AGENTS = 'other'
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        Get-Command $Id -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Get-Command "$Id-local" -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        & $Id -p hi | Should -Be "host $HostBinary -p hi"
+        Get-SbxCall | Should -BeNullOrEmpty
+    }
+}

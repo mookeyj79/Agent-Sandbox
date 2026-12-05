@@ -20,7 +20,10 @@ All state lives under $FAKE_SBX_DIR:
                                holds sbx's own state (the home folder or above)
                              `sbx create` also fails, as the real one does with no one to answer, when
                              a folder to mount doesn't exist: real sbx asks before creating it
-  setup-fails                if present, running sandbox/setup.sh fails (and creates nothing)
+  setup-fails                if present, preparing with sandbox/setup.sh fails (and creates nothing)
+  save-fails                 if present, `setup.sh --agent <id> --save` fails in every sandbox
+  sandboxes/<name>/fail-save the same, in this sandbox only
+  save/...                   what `setup.sh --save` writes to the staging out/ (default: nothing)
   ls-plain                   if present, `sbx ls` prints statuses without the leading dot
   images                     the Images table rows for `sbx df --verbose`, one per line:
                                <repository> <tag> <image id> <containers>
@@ -240,7 +243,7 @@ def main(argv):
 
     if cmd == "create":
         name = args[args.index("--name") + 1]
-        extra = args[args.index("--name") + 4:]   # after: --name <name> claude <workspace>
+        extra = args[args.index("--name") + 4:]   # after: --name <name> <agent> <workspace>
         if os.path.exists(os.path.join(STATE, "workspace-sensitive")):   # the real message
             workspace = json.dumps(args[args.index("--name") + 3])
             print(f"error: mount {workspace} overlaps Sandboxes configuration, data, state or credentials; "
@@ -269,13 +272,25 @@ def main(argv):
         rest = [a for a in args if a not in ("-i", "-it")]
         name = rest[0]
         write(os.path.join(SANDBOXES, name, "status"), "running")   # real sbx starts a stopped sandbox first
-        # The real setup script always creates ~/.claude/projects; the fake does the same.
-        # (sandbox/setup.sh itself is tested in tests/setup.bats.)
+        # sandbox/setup.sh itself is tested in tests/setup.bats; the fake only does what the
+        # wrappers see of it, the same for every agent.
         if rest[1:3] == ["bash", "/tmp/agent-sandbox/setup.sh"]:
+            if "--save" in rest:   # writes the agent's history to the staging out/
+                if (os.path.exists(os.path.join(STATE, "save-fails"))
+                        or os.path.exists(os.path.join(SANDBOXES, name, "fail-save"))):
+                    print("agent-sandbox: couldn't save history", file=sys.stderr)
+                    return 1
+                out = os.path.join(SANDBOXES, name, "fs", "tmp/agent-sandbox/out")
+                shutil.rmtree(out, ignore_errors=True)
+                save = os.path.join(STATE, "save")
+                if os.path.isdir(save):
+                    shutil.copytree(save, out)
+                else:
+                    os.makedirs(out)
+                return 0
             if os.path.exists(os.path.join(STATE, "setup-fails")):
                 print("agent-sandbox: couldn't restore session history", file=sys.stderr)
                 return 1
-            os.makedirs(os.path.join(SANDBOXES, name, "fs", "home/agent/.claude/projects"), exist_ok=True)
         return int(read(os.path.join(SANDBOXES, name, "exec-exit"), "0"))
     if cmd == "stop":
         write(os.path.join(SANDBOXES, args[0], "status"), "stopped")

@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
-# Prepares a fresh sandbox before Claude starts. Everything in this folder (sandbox/) runs inside
-# the sandbox; the wrappers copy the folder in, copy the project's history to history/ beside
-# it, and run this script once. It finds those files next to itself, so only the wrappers' one
-# staging path (/tmp/agent-sandbox) is shared between host and sandbox.
+# Prepares a fresh sandbox before its agent starts, and saves the agent's history before the
+# sandbox is deleted. Everything in this folder (sandbox/) runs inside the sandbox; the wrappers
+# copy the folder in, copy the project's history to history/ beside it, and run this script. It
+# finds those files next to itself, so only the wrappers' one staging path (/tmp/agent-sandbox)
+# is shared between host and sandbox.
 #
-# Usage: bash setup.sh <model> <effort> <permission-mode>
-#   Each setting is one of:  -        not set by the user: use the default below
-#                            =        set but empty: leave the sandbox's own setting
-#                            =unset   the same (an empty variable can't exist in older PowerShell)
-#                            =value   use value
-#   bash setup.sh --install-tools     install the tooling again by hand
+# Usage: bash setup.sh --agent <id> [NAME-|NAME=value ...]     prepare (once, after create)
+#   Shared steps first, then the agent's own. Each user setting in the agent's row of the
+#   wrappers' table comes by name:
+#                            NAME-        not set by the user: use the default below
+#                            NAME=        set but empty: leave the sandbox's own setting
+#                            NAME=unset   the same (an empty variable can't exist in older PowerShell)
+#                            NAME=value   use value
+#   A setting not passed counts as not set.
+#        bash setup.sh --agent <id> --save     write the agent's history to out/ beside this
+#                                              script, for the wrapper to copy to the history
+#                                              store (nothing, for an agent without one)
+#        bash setup.sh --install-tools          install the tooling again by hand
 #
-# Exits non-zero if the sandbox isn't fit to start Claude in (history not restored, settings not
-# written); the wrappers then stop. A failed tooling install only warns.
+# Exits non-zero if the sandbox isn't fit to start the agent in (history not restored, settings
+# not written), or the history couldn't be saved; the wrappers then stop, or keep the sandbox.
+# A failed tooling install only warns.
 #
 # Paths tests can point elsewhere: HOME, and AGENT_SANDBOX_MOUNT_ROOT (default /), under which
 # the wrappers' read-only earlier-session mounts appear.
@@ -254,14 +262,32 @@ update_claude() {
 }
 
 # ---- Settings -----------------------------------------------------------------------------
-# One setting as the wrapper passed it (see Usage) -> the value to write, or empty to leave it.
+# The settings the wrapper passed (see Usage), one per element.
+settings=()
+
+# Check each setting's form, so a wrapper bug fails setup instead of being guessed at.
+check_settings() {
+    local s
+    for s in ${settings[@]+"${settings[@]}"}; do
+        case "$s" in
+            [A-Z_]*-|[A-Z_]*=*) ;;
+            *) echo "agent-sandbox: bad setting '$s' from the wrapper; expected NAME-, NAME= or NAME=value" >&2; return 1 ;;
+        esac
+    done
+}
+
+# One setting by name -> the value to write, or empty to leave the sandbox's own: $2 if the user
+# didn't set it.
 resolve_setting() {
-    case "$1" in
-        -)        printf '%s' "$2" ;;
-        =|=unset) ;;
-        =*)       printf '%s' "${1#=}" ;;
-        *)        echo "agent-sandbox: bad setting '$1' from the wrapper; expected -, = or =value" >&2; return 1 ;;
-    esac
+    local s
+    for s in ${settings[@]+"${settings[@]}"}; do
+        case "$s" in
+            "$1-")                  break ;;
+            "$1="|"$1=unset")       return 0 ;;
+            "$1="*)                 printf '%s' "${s#"$1="}"; return 0 ;;
+        esac
+    done
+    printf '%s' "$2"
 }
 
 # A PreToolUse hook that stops a recursive rm from deleting the project folder, a folder at its
@@ -283,9 +309,9 @@ install_rm_guard() {
 # override these.
 write_settings() {
     local f="$c/settings.json" model effort mode sl=""
-    model="$(resolve_setting "${1:--}" "$DEFAULT_MODEL")" &&
-        effort="$(resolve_setting "${2:--}" "$DEFAULT_EFFORT")" &&
-        mode="$(resolve_setting "${3:--}" "$DEFAULT_PERMISSION_MODE")" || return 1
+    model="$(resolve_setting AGENT_SANDBOX_CLAUDE_MODEL "$DEFAULT_MODEL")"
+    effort="$(resolve_setting AGENT_SANDBOX_CLAUDE_EFFORT "$DEFAULT_EFFORT")"
+    mode="$(resolve_setting AGENT_SANDBOX_CLAUDE_PERMISSION_MODE "$DEFAULT_PERMISSION_MODE")"
     [ -s "$f" ] || echo '{}' > "$f"
     if [ -f "$stage/statusline.sh" ]; then
         cp "$stage/statusline.sh" "$c/statusline.sh" && sl="bash $c/statusline.sh"
@@ -299,22 +325,70 @@ write_settings() {
     ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
+# ---- Claude -------------------------------------------------------------------------------
+# Claude's own prepare steps, run alongside the tooling install. Fails if Claude mustn't start.
+prepare_claude() {
+    restore_history || { echo "agent-sandbox: couldn't restore session history from $stage/history" >&2; return 1; }
+    dedupe_claude_md
+    disclose_sbx_guidance
+    note_earlier_sessions
+    note_sandbox_rules
+    update_claude
+    write_settings || { echo "agent-sandbox: couldn't write $c/settings.json" >&2; return 1; }
+    install_rm_guard || echo "agent-sandbox: WARNING: couldn't install the rm guard hook in $c/settings.json" >&2
+}
+
+# Claude's history for the store: projects/ (every session) and history.jsonl (prompt history,
+# which doesn't exist until the first prompt). A missing projects/ fails the save: restore_history
+# always creates it. lost+found, from the volume behind projects/, is root's and left out.
+save_claude() {
+    local f
+    [ -d "$c/projects" ] || { echo "agent-sandbox: $c/projects is missing" >&2; return 1; }
+    mkdir -p "$out/projects" || return 1
+    for f in "$c/projects"/* "$c/projects"/.[!.]*; do
+        { [ -e "$f" ] && [ "${f##*/}" != lost+found ]; } || continue
+        cp -R "$f" "$out/projects/" || return 1
+    done
+    [ ! -f "$c/history.jsonl" ] || cp "$c/history.jsonl" "$out/history.jsonl"
+}
+
 # ---- Main ---------------------------------------------------------------------------------
+# Agents with steps of their own; any other id the wrappers know gets the shared steps only.
+agents="claude"
+
 if [ "${1:-}" = --install-tools ]; then
     install_tools 2>&1 | tee "$tools_log"
     exit 0
 fi
+if [ "${1:-}" != --agent ]; then
+    echo "agent-sandbox: usage: bash setup.sh --agent <id> [--save | NAME-|NAME=value ...]" >&2
+    exit 2
+fi
+agent="${2:-}"
+case " $agents " in
+    *" $agent "*) ;;
+    *) echo "agent-sandbox: unknown agent '$agent'; this setup.sh knows: $agents" >&2; exit 2 ;;
+esac
+shift 2
 
-restore_history || { echo "agent-sandbox: couldn't restore session history from $stage/history" >&2; exit 1; }
-dedupe_claude_md
-disclose_sbx_guidance
-note_earlier_sessions
-note_sandbox_rules
+if [ "${1:-}" = --save ]; then
+    # The staging folder is root's (sbx cp), so out/ is made with sudo, for this user.
+    out="$stage/out"
+    rm -rf "$out" 2>/dev/null
+    if [ -e "$out" ] || ! { mkdir "$out" 2>/dev/null || sudo install -d -o "$(id -u)" -g "$(id -g)" "$out"; }; then
+        echo "agent-sandbox: couldn't make $out to save history to" >&2
+        exit 1
+    fi
+    if ! command -v "save_$agent" >/dev/null 2>&1; then exit 0; fi
+    "save_$agent" || { echo "agent-sandbox: couldn't save $agent's history to $out" >&2; exit 1; }
+    exit 0
+fi
+
+settings=("$@")
+check_settings || exit 1
 set_git_identity
 ignore_sbx_files
-# The tooling install runs alongside the Claude Code update, and is waited for after it.
+# The tooling install runs alongside the agent's own steps, and is waited for after them.
 start_tools
-update_claude
+if command -v "prepare_$agent" >/dev/null 2>&1; then "prepare_$agent" || exit 1; fi
 finish_tools
-write_settings "$@" || { echo "agent-sandbox: couldn't write $c/settings.json" >&2; exit 1; }
-install_rm_guard || echo "agent-sandbox: WARNING: couldn't install the rm guard hook in $c/settings.json" >&2
