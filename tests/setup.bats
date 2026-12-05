@@ -544,6 +544,18 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     ! grep -q 'Earlier sessions' "$oc/AGENTS.md"
 }
 
+@test "OpenCode prepare places the rm guard plugin, with guard-rm.py beside its folder" {
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    cmp "$REPO_ROOT/sandbox/guard-rm.ts" "$oc/plugins/guard-rm.ts"
+    cmp "$REPO_ROOT/sandbox/guard-rm.py" "$oc/guard-rm.py"
+}
+
+@test "Claude prepare places no OpenCode plugin" {
+    run_setup = = = 2>/dev/null
+    [ ! -e "$oc/plugins" ]
+    [ ! -e "$oc/guard-rm.py" ]
+}
+
 # A stored OpenCode session $1 (an exported session file in the staged history), last updated at $2.
 stored_session() {
     chmod u+w "$stage/history"
