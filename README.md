@@ -153,11 +153,10 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_CLAUDE_MODEL` | `opus` | Claude's model: any model alias or ID. |
 | `AGENT_SANDBOX_CLAUDE_EFFORT` | `medium` | Claude's effort: `low`, `medium`, `high`, ... |
 | `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE` | `auto` | Claude's permission mode: `auto`, `bypassPermissions`, `default`, `acceptEdits` or `plan`. |
+| `AGENT_SANDBOX_OLLAMA` | unset | OpenCode only: an [Ollama](#ollama-opencode) server's `host:port`, such as `localhost:11434`, whose models OpenCode can use. |
 | `CLAUDE_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Claude-Sandbox.git` | Install only: the repo to clone. |
-
-OpenCode has no settings of its own: it keeps the sbx kit's configuration and any you add in the sandbox.
 
 ### Claude's defaults
 
@@ -187,6 +186,25 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 - **Privacy:** transcripts hold everything from those sessions, including file contents, command output and anything you pasted, so any sandboxed agent can read all of it. To keep them out, set `AGENT_SANDBOX_SHARE_HISTORY` to `0`. Sessions from the current folder are still restored, because `--resume` needs them.
 
 **Why auto and not bypass?** The sandbox protects your machine, but your project folder is mounted read-write and GitHub is reachable. Auto mode runs routine work without prompts and still blocks risky actions like deleting the project or force-pushing. Choose `bypassPermissions` only if your work is always committed and pushed.
+
+### Ollama (OpenCode)
+
+OpenCode can use models from an [Ollama](https://ollama.com) server. Point it at the server in your profile:
+
+```powershell
+$env:AGENT_SANDBOX_OLLAMA = 'localhost:11434'   # bash: export AGENT_SANDBOX_OLLAMA=localhost:11434
+```
+
+Each new OpenCode sandbox then asks the server for its models and adds an `ollama` provider listing them, beside OpenCode's other providers. Pick one with `/models` or `opencode -m ollama/<model>`. Your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If the server doesn't answer, OpenCode starts anyway, without the provider, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
+
+**Context:** Ollama's default context (4096 tokens) is too small for a coding agent. Give the server 64k or more, for example by starting it with `OLLAMA_CONTEXT_LENGTH=65536`.
+
+**A server on another machine** is blocked by the private-range denies in [`NETWORK-POLICY.md`](NETWORK-POLICY.md). There are two ways to reach it:
+
+1. **Forward a port on your machine (keeps the denies).** Forward `localhost:11434` to the server, and leave the setting at `localhost:11434`:
+   - Windows (admin PowerShell): `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=11434 connectaddress=192.168.1.20 connectport=11434`
+   - Linux/macOS: `socat TCP-LISTEN:11434,bind=127.0.0.1,fork,reuseaddr TCP:192.168.1.20:11434`, or `ssh -N -L 11434:localhost:11434 you@192.168.1.20`
+2. **Remove the deny for its range**, such as `sbx policy rm network --resource 192.168.0.0/16`, and set `AGENT_SANDBOX_OLLAMA=192.168.1.20:11434`. This opens the whole range to every sandbox.
 
 ## Skills
 
@@ -227,7 +245,7 @@ Each run of an agent:
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions and updates OpenCode to the newest 2.x. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x and adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 

@@ -356,6 +356,66 @@ write_settings() {
     ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
+# ---- Ollama -------------------------------------------------------------------------------
+# AGENT_SANDBOX_OLLAMA=<host>:<port> connects an agent to an Ollama server: each agent with
+# Ollama support passes the setting in its row, and its prepare calls probe_ollama, then writes
+# a provider from the result into its own config. Agent Sandbox never manages the server or the
+# network policy, and never changes the agent's default model or sign-in.
+
+# Set by probe_ollama: the server's base URL (http://<host>:<port>) and its models, one per line.
+ollama_url="" ollama_models="" ollama_probed=""
+
+# Read the setting and ask the server for its models (/api/tags). Returns 0 with ollama_url and
+# ollama_models set when the server answered HTTP 200; else 1: the setting is off, or (after one
+# warning, naming agent $1) the server didn't answer, and the agent starts without the provider.
+# localhost and 127.0.0.1 become host.docker.internal, where the sbx proxy reaches the host's
+# localhost. Probes once per run. Call it directly, not in $(...), so the results stay set.
+probe_ollama() {
+    local agent="$1" value addr host body code reason
+    [ -n "$ollama_probed" ] && { [ -n "$ollama_url" ]; return; }
+    ollama_probed=1
+    value="$(resolve_setting AGENT_SANDBOX_OLLAMA "")"
+    [ -n "$value" ] || return 1
+    addr="${value#http://}"
+    addr="${addr%/}"
+    host="${addr%%:*}"
+    case "$host" in localhost|127.0.0.1) addr="host.docker.internal${addr#"$host"}" ;; esac
+    body="$work/ollama-tags.json"
+    # The sbx proxy answers for a dead server itself (HTTP 502), so only the status says it's up.
+    code="$(curl -sS --max-time 10 -o "$body" -w '%{http_code}' "http://$addr/api/tags" 2>/dev/null)"
+    if [ "$code" = 200 ] && ollama_models="$(jq -r '.models[].name' "$body" 2>/dev/null)"; then
+        ollama_url="http://$addr"
+        rm -f "$body"
+        return 0
+    fi
+    case "$code" in
+        200) reason="its model list (/api/tags) couldn't be read" ;;
+        ""|000) reason="no answer from the Ollama server at http://$addr" ;;
+        *) reason="the Ollama server at http://$addr answered HTTP $code: $(head -c 300 "$body" 2>/dev/null | tr -s '\r\n' ' ')" ;;
+    esac
+    rm -f "$body"
+    ollama_models=""
+    echo "agent-sandbox: WARNING: $reason, so $agent starts without its ollama provider. Check that Ollama is running and AGENT_SANDBOX_OLLAMA=$value is right, then start a new sandbox." >&2
+    return 1
+}
+
+# OpenCode's ollama provider, OpenAI-compatible at <server>/v1, beside the kit's providers in
+# its global config. Only warns if it can't be written: OpenCode works without it.
+add_ollama_opencode() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+    probe_ollama OpenCode || return 0
+    { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
+        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" '
+            .provider.ollama = {
+                npm: "@ai-sdk/openai-compatible",
+                name: "Ollama",
+                options: {baseURL: $url},
+                models: ([$models | split("\n")[] | select(. != "") | {key: ., value: {name: .}}] | from_entries)
+            }
+        ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } ||
+        { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so OpenCode starts without it" >&2; }
+}
+
 # ---- Claude -------------------------------------------------------------------------------
 # Claude's own prepare steps, run alongside the tooling install. Fails if Claude mustn't start.
 prepare_claude() {
@@ -448,7 +508,7 @@ save_opencode() {
 
 # ---- OpenCode -----------------------------------------------------------------------------
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
-# which hides ~/.claude/CLAUDE.md, and OpenCode is updated.
+# which hides ~/.claude/CLAUDE.md, OpenCode is updated, and Ollama is added when it is set.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
     restore_opencode_history || { echo "agent-sandbox: couldn't restore OpenCode's sessions from $stage/history" >&2; return 1; }
@@ -458,6 +518,7 @@ prepare_opencode() {
     note_earlier_sessions opencode "$f"
     note_sandbox_rules "$f"
     update_opencode
+    add_ollama_opencode
 }
 
 # Update OpenCode to the newest 2.x.y of @opencode/cli on the npm registry, so the session gets
