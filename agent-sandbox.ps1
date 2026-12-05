@@ -59,11 +59,11 @@ $script:AgentSandboxAgents = [ordered]@{
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
     opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'
                   Settings = @('AGENT_SANDBOX_OPENCODE_PERMISSION_MODE', 'AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') }
-    codex    = @{ Host = 'codex';    Defines = $true; Skills = 'kit'; Settings = @() }
-    copilot  = @{ Host = 'copilot';  Defines = $true; Skills = 'kit'; Settings = @() }
+    codex    = @{ Host = 'codex';    Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA') }
+    copilot  = @{ Host = 'copilot';  Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     cursor   = @{ Host = 'cursor-agent|agent'; Defines = $false; Skills = 'kit'; Settings = @() }
     devin    = @{ Host = 'devin';    Defines = $true; Skills = 'kit'; Settings = @() }
-    'docker-agent' = @{ Host = 'docker-agent|docker agent'; Defines = $true; Skills = 'copy'; Settings = @() }
+    'docker-agent' = @{ Host = 'docker-agent|docker agent'; Defines = $true; Skills = 'copy'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     droid    = @{ Host = 'droid';    Defines = $true; Skills = 'kit'; Settings = @() }
     kiro     = @{ Host = 'kiro-cli'; Defines = $false; Skills = 'copy'; Settings = @() }
 }

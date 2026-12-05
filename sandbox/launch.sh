@@ -21,7 +21,13 @@ case "$agent" in
     copilot) exec copilot --yolo "$@" ;;
     cursor) exec cursor-agent --yolo "$@" ;;
     devin) exec devin --permission-mode dangerous --respect-workspace-trust=false "$@" ;;
-    docker-agent) exec docker-agent run --yolo "$@" ;;
+    # With Ollama set, prepare wrote an agent file on the server's models (setup.sh,
+    # add_ollama_docker_agent), as Docker Agent has no user config for a provider.
+    docker-agent)
+        if [ -f "$HOME/.agents/ollama.yaml" ]; then
+            exec docker-agent run --yolo "$HOME/.agents/ollama.yaml" "$@"
+        fi
+        exec docker-agent run --yolo "$@" ;;
     droid) exec droid --auto high "$@" ;;
     kiro) exec kiro-cli chat --trust-all-tools "$@" ;;
     *) echo "agent-sandbox: unknown agent '$agent'; launch.sh can't start it" >&2; exit 2 ;;

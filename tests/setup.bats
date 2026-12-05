@@ -995,6 +995,111 @@ http://192.168.1.20:11434/api/tags" ]
     [ "$(jq -r '.provider.ollama // "none"' "$oc/opencode.json" 2>/dev/null || echo none)" = none ]
 }
 
+# The other agents with Ollama support: each one's config, as its prepare writes it.
+kit_codex_toml() {
+    mkdir -p "$HOME/.codex"
+    printf '%s\n' 'approval_policy = "never"' 'model_provider = "sandboxd"' '' '[model_providers.sandboxd]' \
+        'name = "Sandbox Proxy"' 'base_url = "https://chatgpt.com/backend-api/codex"' > "$HOME/.codex/config.toml"
+}
+# The value of key $2 in TOML table [$1] of Codex's config.
+codex_value() {
+    awk -v t="[$1]" -v k="$2" '/^\[/ { in_t = ($0 == t) } in_t && $1 == k { sub(/^[^=]*= */, ""); print }' "$HOME/.codex/config.toml"
+}
+ollama_agent_file="$BATS_TEST_TMPDIR/home/.agents/ollama.yaml"
+
+@test "Ollama for Codex: on 200 its config gets an agent-sandbox-ollama provider (ollama is reserved), and its own provider stays the default" {
+    fake_ollama 200 "$tags"
+    kit_codex_toml
+    run bash "$stage/setup.sh" --agent codex AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [[ "$output" != *WARNING* ]]
+    [ "$(cat "$FAKE_TOOLS_DIR/curl-urls")" = http://host.docker.internal:11434/api/tags ]
+    [ "$(codex_value model_providers.agent-sandbox-ollama base_url)" = '"http://host.docker.internal:11434/v1"' ]
+    [ "$(codex_value model_providers.agent-sandbox-ollama wire_api)" = '"responses"' ]
+    [ -z "$(codex_value model_providers.ollama base_url)" ]
+    grep -qF 'qwen3:8b, gpt-oss:20b' "$HOME/.codex/config.toml"
+    [ "$(sed -n 2p "$HOME/.codex/config.toml")" = 'model_provider = "sandboxd"' ]
+    [ "$(codex_value model_providers.sandboxd name)" = '"Sandbox Proxy"' ]
+    # A second prepare in the same home replaces the provider rather than adding another.
+    bash "$stage/setup.sh" --agent codex AGENT_SANDBOX_OLLAMA=192.168.1.20:11434 2>/dev/null
+    [ "$(grep -c '^\[model_providers.agent-sandbox-ollama\]$' "$HOME/.codex/config.toml")" = 1 ]
+    [ "$(codex_value model_providers.agent-sandbox-ollama base_url)" = '"http://192.168.1.20:11434/v1"' ]
+    [ "$(codex_value model_providers.sandboxd name)" = '"Sandbox Proxy"' ]
+}
+
+@test "Ollama for Copilot: on 200 providers.json gets an ollama provider on completions, listing its models, beside the user's own" {
+    fake_ollama 200 "$tags"
+    mkdir -p "$HOME/.copilot"
+    echo '{"providers":[{"name":"mine","type":"openai","baseUrl":"https://example.test/v1"}],"models":[{"id":"m1","provider":"mine"}]}' > "$HOME/.copilot/providers.json"
+    run bash "$stage/setup.sh" --agent copilot AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [[ "$output" != *WARNING* ]]
+    local p="$HOME/.copilot/providers.json"
+    [ "$(jq -c '.providers[] | select(.name == "ollama")' "$p")" = '{"name":"ollama","type":"openai","baseUrl":"http://host.docker.internal:11434/v1","wireApi":"completions"}' ]
+    [ "$(jq -r '[.models[] | select(.provider == "ollama") | .id] | join(" ")' "$p")" = "qwen3:8b gpt-oss:20b" ]
+    [ "$(jq -r '.providers[0].name, .models[0].id' "$p")" = "mine
+m1" ]
+    # A second prepare replaces the ollama entries rather than adding more.
+    bash "$stage/setup.sh" --agent copilot AGENT_SANDBOX_OLLAMA=localhost:11434 2>/dev/null
+    [ "$(jq '[.providers[] | select(.name == "ollama")] | length' "$p")" = 1 ]
+    [ "$(jq '[.models[] | select(.provider == "ollama")] | length' "$p")" = 2 ]
+}
+
+@test "Ollama for Docker Agent: on 200 an agent file lists the models, its agent on the first one" {
+    fake_ollama 200 "$tags"
+    run bash "$stage/setup.sh" --agent docker-agent AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [[ "$output" != *WARNING* ]]
+    # Written as JSON, which is YAML too.
+    local f="$ollama_agent_file"
+    [ "$(jq -r '[.models[] | .provider] | unique | join(" ")' "$f")" = ollama ]
+    [ "$(jq -r '[.models[] | .model] | join(" ")' "$f")" = "qwen3:8b gpt-oss:20b" ]
+    [ "$(jq -r '[.models[] | .base_url] | unique | join(" ")' "$f")" = http://host.docker.internal:11434/v1 ]
+    [ "$(jq -r '.models[.agents.root.model].model' "$f")" = qwen3:8b ]
+    [ "$(jq -r '[.agents.root.toolsets[].type] | index("shell") != null' "$f")" = true ]
+}
+
+@test "Ollama for Codex, Copilot and Docker Agent: a dead server warns once, naming the agent, and writes nothing" {
+    fake_ollama 502 'sbx proxy: upstream request to localhost:11434 failed: connection refused'
+    local id name file
+    while IFS=$'\t' read -r id name file; do
+        run bash "$stage/setup.sh" --agent "$id" AGENT_SANDBOX_OLLAMA=localhost:11434
+        [ "$status" -eq 0 ]
+        [ "$(grep -c WARNING <<< "$output")" = 1 ]
+        [[ "$output" == *"agent-sandbox: WARNING: "*"HTTP 502"*"$name starts without"* ]]
+        ! grep -qs -i ollama "$HOME/$file"
+    done <<'ROWS'
+codex	Codex	.codex/config.toml
+copilot	Copilot	.copilot/providers.json
+docker-agent	Docker Agent	.agents/ollama.yaml
+ROWS
+}
+
+@test "Ollama for Codex, Copilot and Docker Agent: unset, empty or 'unset' asks no server and writes nothing" {
+    fake_ollama 200 "$tags"
+    local id s
+    for id in codex copilot docker-agent; do
+        for s in AGENT_SANDBOX_OLLAMA- AGENT_SANDBOX_OLLAMA= AGENT_SANDBOX_OLLAMA=unset; do
+            run bash "$stage/setup.sh" --agent "$id" "$s"
+            [ "$status" -eq 0 ]
+            [[ "$output" != *Ollama* ]]
+        done
+    done
+    [ ! -e "$FAKE_TOOLS_DIR/curl-urls" ]
+    ! grep -rqs -i ollama "$HOME/.codex" "$HOME/.copilot" "$HOME/.agents"
+}
+
+@test "launch.sh runs Docker Agent on the Ollama agent file only when prepare wrote one" {
+    fake_basic_agents
+    run bash "$stage/launch.sh" --agent docker-agent -p x
+    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [-p] [x]" ]
+    mkdir -p "$(dirname "$ollama_agent_file")" && echo '{}' > "$ollama_agent_file"
+    : > "$FAKE_TOOLS_DIR/calls"
+    run bash "$stage/launch.sh" --agent docker-agent -p x
+    [ "$status" -eq 0 ]
+    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [$ollama_agent_file] [-p] [x]" ]
+}
+
 # ---- Basic agents: codex, copilot, cursor, devin, docker-agent, droid, kiro ----------------
 
 # Each basic agent with a guidance file, and that file under the fake HOME. (cursor has none.)
