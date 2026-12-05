@@ -483,7 +483,7 @@ _AGENT_SANDBOX_SKILL_REPOS=(mattpocock/skills)
 
 # Skill sync: make sure every skill in this repo's skills/, and every repo in
 # _AGENT_SANDBOX_SKILL_REPOS, is installed in sbx, and refresh installed skills at most once a
-# day. Never stops Claude from starting: a failed or stuck install prints how to retry, and the
+# day. Never stops the agent from starting: a failed or stuck install prints how to retry, and the
 # next run tries again.
 #   $1  folder holding skills/ (this repo)
 # State in $HOME: .agent-sandbox-skills-added (installed skills and skill repos, one per line)
@@ -608,7 +608,7 @@ _agent_sandbox_main() {
     if _agent_sandbox_is_windows; then here="$(pwd -W)"; else here="$PWD"; fi
     name="$(_agent_sandbox_new_name "$id" "$(_agent_sandbox_project_key "$here")")"
 
-    # Read-only views of earlier sessions. sandbox/setup.sh tells Claude where they are.
+    # Read-only views of earlier sessions. sandbox/setup.sh tells the agent where they are.
     local mounts=()
     if [ "${AGENT_SANDBOX_SHARE_HISTORY:-1}" != "0" ]; then
         # sbx asks before creating a missing mount folder, and with --no-input fails instead.
@@ -625,7 +625,7 @@ _agent_sandbox_main() {
             echo "$_AGENT_SANDBOX_TAG: ERROR: $here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $id from a project folder, or $id-local to run it on the host." >&2
             return 1
         fi
-        # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
+        # Earlier sessions are a convenience: a bad mount shouldn't stop the agent from starting.
         [ "${#mounts[@]}" -gt 0 ] || { echo "$out" >&2; return 1; }
         echo "$_AGENT_SANDBOX_TAG: couldn't mount earlier sessions, starting without them: $out" >&2
         echo "$_AGENT_SANDBOX_TAG: WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version" >&2

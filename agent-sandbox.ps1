@@ -105,7 +105,7 @@ function Write-AgentSandboxRenamedWarning {
 function Sync-AgentSandboxSkill {
     # Skill sync: make sure every skill in this repo's skills/, and every repo in
     # $script:AgentSandboxSkillRepos, is installed in sbx, and refresh installed skills at most
-    # once a day. Never stops Claude from starting: a failed or stuck install prints how to
+    # once a day. Never stops the agent from starting: a failed or stuck install prints how to
     # retry, and the next run tries again.
     # State in $script:AgentSandboxStateDir: .agent-sandbox-skills-added (installed skills and
     # skill repos, one per line) and .agent-sandbox-skills-updated (time of the last refresh).
@@ -196,7 +196,7 @@ function Get-AgentSandboxUnusedImage {
 function Add-AgentSandboxSkill {
     # One `sbx skills add`, recorded in the added file if it worked. $What is the name recorded
     # and reported; $SbxArgs go after `sbx skills add`.
-    # Empty stdin and a time limit, so a stuck install can't keep Claude from starting.
+    # Empty stdin and a time limit, so a stuck install can't keep the agent from starting.
     # Runs with --no-input. If the skill is already installed (say, by an earlier manual
     # `sbx skills add`), sbx would ask before overwriting it; --no-input makes it fail with
     # "prompts are disabled by --no-input" instead. That's the only question it asks, so the
