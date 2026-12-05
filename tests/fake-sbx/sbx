@@ -24,6 +24,9 @@ All state lives under $FAKE_SBX_DIR:
   save-fails                 if present, `setup.sh --agent <id> --save` fails in every sandbox
   sandboxes/<name>/fail-save the same, in this sandbox only
   save/...                   what `setup.sh --save` writes to the staging out/ (default: nothing)
+  save-subscription/...      what `setup.sh --agent opencode --save` writes to the staging
+                               claude-subscription-out/ (default: nothing; other agents: no folder)
+  prepare-says               what preparing with sandbox/setup.sh prints on stdout (default: nothing)
   ls-plain                   if present, `sbx ls` prints statuses without the leading dot
   images                     the Images table rows for `sbx df --verbose`, one per line:
                                <repository> <tag> <image id> <containers>
@@ -288,10 +291,21 @@ def main(argv):
                     shutil.copytree(save, out)
                 else:
                     os.makedirs(out)
+                if read(os.path.join(SANDBOXES, name, "agent")) == "opencode":
+                    keep = os.path.join(SANDBOXES, name, "fs", "tmp/agent-sandbox/claude-subscription-out")
+                    shutil.rmtree(keep, ignore_errors=True)
+                    sub = os.path.join(STATE, "save-subscription")
+                    if os.path.isdir(sub):
+                        shutil.copytree(sub, keep)
+                    else:
+                        os.makedirs(keep)
                 return 0
             if os.path.exists(os.path.join(STATE, "setup-fails")):
                 print("agent-sandbox: couldn't restore session history", file=sys.stderr)
                 return 1
+            says = read(os.path.join(STATE, "prepare-says"))
+            if says:
+                print(says)
         return int(read(os.path.join(SANDBOXES, name, "exec-exit"), "0"))
     if cmd == "stop":
         write(os.path.join(SANDBOXES, args[0], "status"), "stopped")

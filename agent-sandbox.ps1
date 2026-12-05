@@ -16,6 +16,8 @@
 # Defaults: $env:AGENT_SANDBOX_CLAUDE_MODEL, $env:AGENT_SANDBOX_CLAUDE_EFFORT and
 # $env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to
 # 'unset' to keep the sandbox's own setting. Their old CLAUDE_SANDBOX_* names still work for now.
+#   $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'   OpenCode uses your Claude subscription
+#                                    through claude-agent (README: "Claude subscription in OpenCode")
 #
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   $env:AGENT_SANDBOX_SHARE_HISTORY    = '0'        # keep them out (this folder's own sessions are still restored)
@@ -47,7 +49,7 @@ $script:AgentSandboxSkillRepos = @('mattpocock/skills')
 $script:AgentSandboxAgents = [ordered]@{
     claude = @{ Host = 'claude'; Defines = $true; Skills = 'kit'
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
-    opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'; Settings = @() }
+    opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') }
 }
 
 # Settings renamed from Claude-Sandbox, new name = old name. The old name is read when the new
@@ -389,12 +391,96 @@ function Initialize-AgentSandbox {
         return $false
     }
     $settings = @(foreach ($v in $script:AgentSandboxAgents[$id].Settings) { ConvertTo-AgentSandboxSetting $v })
-    & sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings | Out-Host
-    if ($LASTEXITCODE -ne 0) {
+    Copy-AgentSandboxSubscriptionIn $Sandbox $id
+    # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
+    $said = @(& sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings)
+    $rc = $LASTEXITCODE
+    Write-AgentSandboxSetupSaid $Sandbox $said
+    if ($rc -ne 0) {
         Write-Host "$($script:AgentSandboxTag): ERROR: setting up $Sandbox failed (see above), so $id wasn't started. Run it again to retry." -ForegroundColor Red
         return $false
     }
     return $true
+}
+
+function Write-AgentSandboxSetupSaid {
+    # What sandbox/setup.sh printed on stdout while preparing $Sandbox: claude-login-needed asks
+    # for the login warning, which only the wrapper can give (it knows the sandbox's name).
+    # Anything else is passed on.
+    param([string]$Sandbox, [object[]]$Lines)
+    foreach ($line in $Lines) {
+        if ($line -ceq 'claude-login-needed') {
+            Write-Host "$($script:AgentSandboxTag): WARNING: Claude isn't logged in in $Sandbox, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $Sandbox claude auth login" -ForegroundColor Yellow
+        } else {
+            Write-Output $line | Out-Host
+        }
+    }
+}
+
+# Claude subscription (OpenCode). With $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1',
+# OpenCode runs on the user's Claude subscription through its claude-agent provider, which runs
+# claude inside the sandbox. Its login and a cached claude binary for the sandbox live in a
+# per-user folder beside the history store, never in it: prepare copies them in, close keeps what
+# the sandbox's save step wrote. The host's own Claude login is never copied in.
+function Get-AgentSandboxSubscriptionDir {
+    Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'claude-subscription'
+}
+
+function Test-AgentSandboxSubscriptionOn {
+    param([string]$Agent)
+    $Agent -eq 'opencode' -and $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION -eq '1'
+}
+
+function Copy-AgentSandboxSubscriptionIn {
+    # Copy the saved login and claude into new sandbox $Sandbox running $Agent, if there are any.
+    # A failed copy only warns: setup then installs claude and asks for a login.
+    param([string]$Sandbox, [string]$Agent)
+    if (-not (Test-AgentSandboxSubscriptionOn $Agent)) { return }
+    $dir = Get-AgentSandboxSubscriptionDir
+    if (-not (Test-Path $dir -PathType Container) -or -not (Get-ChildItem -Force $dir)) { return }
+    & sbx cp $dir "${Sandbox}:$($script:AgentSandboxStage)/claude-subscription" *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "$($script:AgentSandboxTag): WARNING: couldn't copy the saved Claude login into $Sandbox; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)." -ForegroundColor Yellow
+    }
+}
+
+function Get-AgentSandboxExpiresAt {
+    # The access token's expiresAt in Claude credentials file $Path (0 if none), read the way the
+    # bash wrapper reads it.
+    param([string]$Path)
+    if (-not (Test-Path $Path)) { return [long]0 }
+    $m = [regex]::Match((Get-Content -Raw $Path), '"expiresAt"\s*:\s*(\d+)')
+    if ($m.Success) { [long]$m.Groups[1].Value } else { [long]0 }
+}
+
+function Save-AgentSandboxSubscription {
+    # Keep what $Sandbox's save step wrote to claude-subscription-out/: its claude, and its login
+    # unless the one kept already expires later (another window may have saved a newer one).
+    param([string]$Sandbox)
+    if (-not (Test-AgentSandboxSubscriptionOn (Get-AgentSandboxAgent $Sandbox))) { return }
+    $dir = Get-AgentSandboxSubscriptionDir
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "agent-sandbox-sub-$Sandbox"
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $keep = Join-Path $tmp 'keep'
+    & sbx cp "${Sandbox}:$($script:AgentSandboxStage)/claude-subscription-out" $keep *> $null
+    $ok = $LASTEXITCODE -eq 0 -and (Test-Path $keep -PathType Container)
+    if ($ok) {
+        try {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $claude = Join-Path $keep 'claude'
+            if (Test-Path $claude) { Copy-Item -Force $claude (Join-Path $dir 'claude') -ErrorAction Stop }
+            $new = Join-Path $keep '.credentials.json'
+            $kept = Join-Path $dir '.credentials.json'
+            if ((Test-Path $new) -and (-not (Test-Path $kept) -or (Get-AgentSandboxExpiresAt $new) -gt (Get-AgentSandboxExpiresAt $kept))) {
+                Copy-Item -Force $new $kept -ErrorAction Stop
+            }
+        } catch { $ok = $false }
+    }
+    if (-not $ok) {
+        Write-Host "$($script:AgentSandboxTag): WARNING: couldn't keep the Claude login from $Sandbox, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)." -ForegroundColor Yellow
+    }
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 function Save-AgentSandboxHistory {
@@ -428,6 +514,7 @@ function Close-AgentSandbox {
     # stopped, so the next run's sweep retries it; nothing is lost. Returns $true if deleted.
     param([string]$Sandbox)
     if (Save-AgentSandboxHistory $Sandbox) {
+        Save-AgentSandboxSubscription $Sandbox
         & sbx rm --force $Sandbox *> $null
         return $true
     }

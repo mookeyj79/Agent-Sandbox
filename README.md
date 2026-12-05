@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/insta
 
 The install does every step in [Setup](docs/setup.md) for you:
 
-- First it asks which agents you want, from a numbered list; agents it finds on your machine are ticked. Enter keeps the ticked ones. To choose without being asked, pass `--agents claude` (`-Agents claude` in PowerShell). Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile.
+- First it asks which agents you want, from a numbered list; agents it finds on your machine are ticked. Enter keeps the ticked ones. To choose without being asked, pass `--agents claude` (`-Agents claude` in PowerShell). Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile. When you choose both `claude` and `opencode`, it also asks whether OpenCode should use your Claude subscription (see [Claude subscription in OpenCode](#claude-subscription-in-opencode); `--opencode-claude-subscription` or `--no-opencode-claude-subscription` answer it without asking, `-OpenCodeClaudeSubscription` or `-NoOpenCodeClaudeSubscription` in PowerShell).
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
 - It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes.
 - It clones this repo to `~/Agent-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere; a clone already at `~/Claude-Sandbox` is reused), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
@@ -125,6 +125,25 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 - **Privacy:** transcripts hold everything from those sessions, including file contents, command output and anything you pasted, so any sandboxed agent can read all of it. To keep them out, set `AGENT_SANDBOX_SHARE_HISTORY` to `0`. Sessions from the current folder are still restored, because `--resume` needs them.
 
 **Why auto and not bypass?** The sandbox protects your machine, but your project folder is mounted read-write and GitHub is reachable. Auto mode runs routine work without prompts and still blocks risky actions like deleting the project or force-pushing. Choose `bypassPermissions` only if your work is always committed and pushed.
+
+### Claude subscription in OpenCode
+
+OpenCode can run on your Claude subscription instead of an API key, through its `claude-agent` models. The install turns this on when you answer yes; to turn it on by hand, set this in your profile and open a new terminal:
+
+```powershell
+$env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'    # bash: export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+```
+
+Each OpenCode sandbox then gets Claude Code (installed once, about a minute, then reused), connects `claude-agent`, and makes `claude-agent/sonnet` the default model. A project's own `opencode.json` still picks its model. The Claude Code that OpenCode runs never sees the sandbox's Anthropic API key, so a turn uses the subscription or fails; it's never billed to the key.
+
+To log in, the first time:
+
+1. Run `opencode` in a project. It prints a warning with a command like `sbx exec -it opencode-myproject-1a2b3c4d-x9k2 claude auth login`.
+2. Run that command in a second terminal, while OpenCode is open, and finish in your browser.
+
+When OpenCode exits, the login is saved on your machine (beside the history store, in `agent-sandbox/claude-subscription`, under `%LOCALAPPDATA%` or `~/.local/share`), and later OpenCode sandboxes reuse it. Your host's own Claude login is never copied into a sandbox.
+
+**Known limit:** two OpenCode sandboxes open at once start from the same saved login, and when one refreshes it the other can be logged out. The next start then asks you to log in again.
 
 ## Skills
 
