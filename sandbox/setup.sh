@@ -429,18 +429,47 @@ probe_ollama() {
     return 1
 }
 
+# The context each of the server's models runs with, as "<model><TAB><tokens>" lines, for the
+# models where the server tells it: the num_ctx the model's Modelfile sets (/api/show parameters),
+# else the context it is loaded with now (/api/ps). Capped at the model's maximum (/api/show
+# model_info), which is never used alone: Ollama runs a model with far less unless told to, and
+# its server-wide OLLAMA_CONTEXT_LENGTH isn't in the API. A model with neither is left out.
+ollama_contexts() {
+    local ps="$work/ollama-ps.json" show="$work/ollama-show.json" m ctx max
+    curl -fsS --max-time 5 -o "$ps" "$ollama_url/api/ps" 2>/dev/null || : > "$ps"
+    while IFS= read -r m; do
+        [ -n "$m" ] || continue
+        ctx="" max=""
+        if curl -fsS --max-time 5 -o "$show" -d "$(jq -cn --arg m "$m" '{model: $m}')" "$ollama_url/api/show" 2>/dev/null; then
+            ctx="$(jq -r '.parameters // ""' "$show" 2>/dev/null | awk '$1 == "num_ctx" { print $2; exit }')"
+            max="$(jq -r '[.model_info // {} | to_entries[] | select(.key | endswith(".context_length")) | .value][0] // ""' "$show" 2>/dev/null)"
+        fi
+        [ -n "$ctx" ] || ctx="$(jq -r --arg m "$m" '[.models[]? | select(.name == $m) | .context_length][0] // ""' "$ps" 2>/dev/null)"
+        case "$ctx" in ""|*[!0-9]*) continue ;; esac
+        case "$max" in ""|*[!0-9]*) ;; *) [ "$max" -lt "$ctx" ] && ctx=$max ;; esac
+        printf '%s\t%s\n' "$m" "$ctx"
+    done <<< "$ollama_models"
+    rm -f "$ps" "$show"
+}
+
 # OpenCode's ollama provider, OpenAI-compatible at <server>/v1, beside the kit's providers in
-# its global config. Only warns if it can't be written: OpenCode works without it.
+# its global config. Each model whose context is known gets it as its limit, so OpenCode compacts
+# before Ollama silently cuts the start of the conversation off; output gets a quarter of it, at
+# most 32k. Only warns if it can't be written: OpenCode works without it.
 add_ollama_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
     probe_ollama OpenCode || return 0
     { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
-        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" '
-            .provider.ollama = {
+        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$(ollama_contexts)" '
+            ([$contexts | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
+                | from_entries) as $ctx
+          | .provider.ollama = {
                 npm: "@ai-sdk/openai-compatible",
                 name: "Ollama",
                 options: {baseURL: $url},
-                models: ([$models | split("\n")[] | select(. != "") | {key: ., value: {name: .}}] | from_entries)
+                models: ([$models | split("\n")[] | select(. != "") | {key: ., value: ({name: .}
+                    + (if $ctx[.] then {limit: {context: $ctx[.], output: ([($ctx[.] / 4 | floor), 32768] | min)}} else {} end))}]
+                    | from_entries)
             }
         ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } ||
         { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so OpenCode starts without it" >&2; }

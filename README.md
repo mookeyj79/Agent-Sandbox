@@ -245,6 +245,16 @@ Otherwise your default model and sign-in don't change. `localhost` and `127.0.0.
 
 **Context:** Ollama's default context (4096 tokens) is too small for a coding agent. Give the server 64k or more, for example by starting it with `OLLAMA_CONTEXT_LENGTH=65536`.
 
+OpenCode is told each model's context, so it compacts the conversation before Ollama silently drops the start of it. It uses the `num_ctx` the model's Modelfile sets, else the context the model is loaded with when the sandbox starts, and otherwise sets no limit. `OLLAMA_CONTEXT_LENGTH` isn't visible to it, so the reliable way is a model with its context built in:
+
+```
+# Modelfile
+FROM qwen3:8b
+PARAMETER num_ctx 65536
+```
+
+Create it with `ollama create qwen3-64k -f Modelfile`, then use `qwen3-64k`.
+
 **A server on another machine** is blocked by the private-range denies in [`NETWORK-POLICY.md`](NETWORK-POLICY.md). There are two ways to reach it:
 
 1. **Forward a port on your machine (keeps the denies).** Forward `localhost:11434` to the server, and leave the setting at `localhost:11434`:
