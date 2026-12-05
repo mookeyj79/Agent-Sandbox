@@ -18,12 +18,17 @@
 #                                              store (nothing, for an agent without one)
 #        bash setup.sh --install-tools          install the tooling again by hand
 #
+# Progress and warnings go to stderr. stdout carries requests to the wrapper, one per line:
+#   claude-login-needed   OpenCode's Claude subscription is on but claude isn't logged in; the
+#                         wrapper says how to log in, naming the sandbox
+#
 # Exits non-zero if the sandbox isn't fit to start the agent in (history not restored, settings
 # not written), or the history couldn't be saved; the wrappers then stop, or keep the sandbox.
 # A failed tooling install only warns.
 #
-# Paths tests can point elsewhere: HOME, and AGENT_SANDBOX_MOUNT_ROOT (default /), under which
-# the wrappers' read-only earlier-session mounts appear.
+# Paths tests can point elsewhere: HOME, AGENT_SANDBOX_MOUNT_ROOT (default /), under which
+# the wrappers' read-only earlier-session mounts appear, and AGENT_SANDBOX_BIN_DIR (default
+# /usr/local/bin), where claude goes on PATH for OpenCode's Claude subscription.
 set -u
 
 DEFAULT_MODEL=opus
@@ -551,6 +556,7 @@ prepare_opencode() {
     add_ollama_opencode
     install_rm_guard_plugin || echo "agent-sandbox: WARNING: couldn't install the rm guard plugin in $(dirname "$f")/plugins" >&2
     install_plan_usage_plugin || echo "agent-sandbox: WARNING: couldn't install the plan-usage plugin in $(dirname "$f")/plugins" >&2
+    prepare_claude_subscription
     set_opencode_permission_mode
 }
 
@@ -627,6 +633,102 @@ install_opencode_from_npm() {
     return "$rc"
 }
 
+# ---- Claude subscription (OpenCode) -------------------------------------------------------
+# With AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1, OpenCode uses the user's Claude subscription
+# through its claude-agent provider, which runs `claude` (docs/sbx-cli.md, "Claude in an opencode
+# sandbox"). The kit has no claude, and sbx's own Claude sign-in doesn't reach it, so the
+# wrapper copies in claude-subscription/ beside this script: a cached claude binary and the
+# login saved by an earlier sandbox's close (never the host's own). Close's save step writes
+# them back to claude-subscription-out/ for the wrapper to keep.
+
+# Whether the Claude login in credentials file $1 can still be used: its refresh token (or, in a
+# file without one, its access token) hasn't expired. An expired one counts as missing.
+claude_login_live() {
+    jq -e --argjson now "$(date +%s)000" '
+        .claudeAiOauth | ((.refreshTokenExpiresAt // .expiresAt) // 0)
+        | (if . < 100000000000 then . * 1000 else . end) > $now' "$1" >/dev/null 2>&1
+}
+
+# Put file $1 at $2, with sudo if the folder isn't ours.
+install_as_root_if_needed() {
+    { mkdir -p "$(dirname "$2")" && install -m 755 "$1" "$2"; } 2>/dev/null ||
+        { sudo mkdir -p "$(dirname "$2")" && sudo install -m 755 "$1" "$2"; }
+}
+
+# claude in ~/.local/bin (where its own installer puts it, so `claude update` can replace it),
+# from the cache, else from the installer (about 50 s), and on PATH through the bin folder.
+install_subscription_claude() {
+    local own="$HOME/.local/bin/claude" bin="${AGENT_SANDBOX_BIN_DIR:-/usr/local/bin}"
+    if [ -f "$stage/claude-subscription/claude" ]; then
+        mkdir -p "$(dirname "$own")" && rm -f "$own" && cp "$stage/claude-subscription/claude" "$own" && chmod 755 "$own" || return 1
+    else
+        echo "agent-sandbox: installing Claude Code for OpenCode's claude-agent (once; later sandboxes reuse it)" >&2
+        curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1
+        [ -x "$own" ] || return 1
+    fi
+    { mkdir -p "$bin" && ln -sf "$own" "$bin/claude"; } 2>/dev/null ||
+        { sudo mkdir -p "$bin" && sudo ln -sf "$own" "$bin/claude"; }
+}
+
+# Run on the subscription: the kit's ANTHROPIC_API_KEY would otherwise reach claude and win.
+write_subscription_wrapper() {
+    local bin="${AGENT_SANDBOX_BIN_DIR:-/usr/local/bin}" tmp="$work/claude-subscription"
+    printf '#!/bin/sh\n# OpenCode'"'"'s claude-agent runs this: claude on the Claude login, without the kit'"'"'s API key.\nexec env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN "%s" "$@"\n' "$HOME/.local/bin/claude" > "$tmp" &&
+        install_as_root_if_needed "$tmp" "$bin/claude-subscription"
+}
+
+# Every step only warns: OpenCode starts anyway, and its claude-agent models fail until fixed.
+# Prints claude-login-needed on stdout, for the wrapper to say how to log in (it knows the
+# sandbox's name), when claude isn't on the subscription.
+prepare_claude_subscription() {
+    local bin="${AGENT_SANDBOX_BIN_DIR:-/usr/local/bin}" cfg="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+    local saved="$stage/claude-subscription/.credentials.json" update_pid method
+    [ "$(resolve_setting AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION "")" = 1 ] || return 0
+    touch "$work/claude-subscription-on"
+    if ! install_subscription_claude || ! write_subscription_wrapper; then
+        echo "agent-sandbox: WARNING: couldn't install Claude Code, so OpenCode's claude-agent models won't work in this sandbox. To retry: start opencode again" >&2
+        return 0
+    fi
+    # Updated alongside the steps below, and saved by close for the next sandbox when it changed.
+    timeout 180 "$HOME/.local/bin/claude" update >/dev/null 2>&1 &
+    update_pid=$!
+    mkdir -p "$(dirname "$cfg")"
+    [ -s "$cfg" ] || echo '{}' > "$cfg"
+    jq '.model = "claude-agent/sonnet"' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg" ||
+        echo "agent-sandbox: WARNING: couldn't make claude-agent/sonnet OpenCode's default model in $cfg" >&2
+    { opencode service set env OPENCODE_CLAUDE_PATH "$bin/claude-subscription" &&
+        opencode service restart &&
+        opencode auth login claude-agent </dev/null; } >/dev/null 2>&1 ||
+        echo "agent-sandbox: WARNING: couldn't connect OpenCode's claude-agent. To connect it by hand: opencode service set env OPENCODE_CLAUDE_PATH $bin/claude-subscription; opencode service restart; opencode auth login claude-agent" >&2
+    if [ -f "$saved" ] && claude_login_live "$saved"; then
+        mkdir -p "$c" && cp "$saved" "$c/.credentials.json" && chmod 600 "$c/.credentials.json" ||
+            echo "agent-sandbox: WARNING: couldn't restore the saved Claude login to $c/.credentials.json" >&2
+    fi
+    wait "$update_pid"
+    method="$("$bin/claude-subscription" auth status 2>/dev/null | jq -r '.authMethod // empty' 2>/dev/null)"
+    [ "$method" = claude.ai ] || echo claude-login-needed
+}
+
+# For close: the live Claude login and a claude that changed since the cache, in
+# claude-subscription-out/ (made even when empty, so the wrapper can tell a failed copy from
+# nothing to keep). Nothing when prepare didn't turn the subscription on.
+save_claude_subscription() {
+    local keep="$stage/claude-subscription-out" own="$HOME/.local/bin/claude" real
+    rm -rf "$keep" 2>/dev/null
+    if [ -e "$keep" ] || ! { mkdir "$keep" 2>/dev/null || sudo install -d -o "$(id -u)" -g "$(id -g)" "$keep"; }; then
+        echo "agent-sandbox: couldn't make $keep to save the Claude login to" >&2
+        return 1
+    fi
+    [ -f "$work/claude-subscription-on" ] || return 0
+    if [ -f "$c/.credentials.json" ] && claude_login_live "$c/.credentials.json"; then
+        cp "$c/.credentials.json" "$keep/.credentials.json" || return 1
+    fi
+    real="$(readlink -f "$own" 2>/dev/null)" || real=""
+    if [ -f "$real" ] && ! cmp -s "$real" "$stage/claude-subscription/claude"; then
+        cp "$real" "$keep/claude" || return 1
+    fi
+}
+
 # ---- Basic agents: Codex, Copilot, Devin, Droid -------------------------------------------
 # Agents with no history store, update at start or rm guard: their prepare step only adds the
 # guidance to the agent's global guidance file $2 (agent $1), after cutting down any sbx guidance
@@ -671,6 +773,8 @@ if [ "${1:-}" = --save ]; then
         echo "agent-sandbox: couldn't make $out to save history to" >&2
         exit 1
     fi
+    # Kept outside out/, which goes to the history store.
+    if [ "$agent" = opencode ]; then save_claude_subscription || exit 1; fi
     if ! command -v "save_$agent" >/dev/null 2>&1; then exit 0; fi
     "save_$agent" || { echo "agent-sandbox: couldn't save $agent's history to $out" >&2; exit 1; }
     exit 0

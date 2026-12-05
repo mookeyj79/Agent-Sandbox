@@ -634,6 +634,141 @@ opencode [session] [import] [$stage/history/ses_b.json] [--directory] [$p]" ]
     [ -z "$(ls -A "$stage/out")" ]
 }
 
+# --- Claude subscription in OpenCode --------------------------------------------------------
+
+sub_bin="$BATS_TEST_TMPDIR/usr-local-bin"
+# A fake claude, as the cached binary: `auth status` says claude.ai only with a saved login and no
+# API key in its environment (the kit sets one, which wins, as docs/sbx-cli.md shows); `update`
+# logs itself. $1 is what --version prints.
+cached_claude() {
+    chmod u+w "$stage"
+    mkdir -p "$stage/claude-subscription"
+    cat > "$stage/claude-subscription/claude" <<SH
+#!/bin/sh
+case "\$1 \${2:-}" in
+    "auth status")
+        if [ -n "\${ANTHROPIC_API_KEY:-}" ]; then m=api_key
+        elif [ -f "\$HOME/.claude/.credentials.json" ]; then m=claude.ai
+        else m=none; fi
+        printf '{\n  "loggedIn": true,\n  "authMethod": "%s"\n}\n' "\$m" ;;
+    "update "*) echo "claude update" >> "\$FAKE_TOOLS_DIR/calls" ;;
+    "--version "*) echo "${1:-2.1.337} (Claude Code)" ;;
+esac
+SH
+    chmod 755 "$stage/claude-subscription/claude"
+    chmod a-w "$stage"
+}
+# A credentials file whose tokens expire $1 seconds from now (negative: already expired), with
+# $2 as the access token.
+credentials() {
+    local t=$(( ($(date +%s) + $1) * 1000 ))
+    printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"r","expiresAt":%s,"refreshTokenExpiresAt":%s,"scopes":[]}}\n' "$2" "$t" "$t"
+}
+saved_login() {
+    chmod u+w "$stage"
+    mkdir -p "$stage/claude-subscription"
+    credentials "$1" "$2" > "$stage/claude-subscription/.credentials.json"
+    chmod a-w "$stage"
+}
+# setup.sh --agent opencode with the subscription setting as given (- for not set).
+run_opencode() {
+    AGENT_SANDBOX_BIN_DIR="$sub_bin" ANTHROPIC_API_KEY=kit-key \
+        bash "$stage/setup.sh" --agent opencode "AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION$1"
+}
+
+@test "Claude subscription off: OpenCode is left as the kit ships it" {
+    cached_claude
+    run run_opencode -
+    [ "$status" -eq 0 ]
+    [ ! -e "$sub_bin/claude" ]
+    ! grep -q 'service\|auth' "$FAKE_TOOLS_DIR/calls"
+    [ ! -e "$oc/opencode.json" ] || [ "$(jq -r '.model // empty' "$oc/opencode.json")" = "" ]
+    run run_opencode =0
+    [ ! -e "$sub_bin/claude" ]
+}
+
+@test "Claude subscription on: claude is copied in, the key-stripping wrapper is OpenCode's claude, claude-agent is connected and the default" {
+    mkdir -p "$oc"
+    echo '{"theme":"keep-me"}' > "$oc/opencode.json"
+    cached_claude
+    run_opencode =1 > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
+    cmp "$stage/claude-subscription/claude" "$HOME/.local/bin/claude"
+    [ "$("$sub_bin/claude" --version)" = "2.1.337 (Claude Code)" ]
+    # The wrapper drops the kit's key, so claude runs on the login, not the key.
+    grep -q 'env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN' "$sub_bin/claude-subscription"
+    grep -qF "opencode [service] [set] [env] [OPENCODE_CLAUDE_PATH] [$sub_bin/claude-subscription]" "$FAKE_TOOLS_DIR/calls"
+    grep -qx 'opencode \[auth\] \[login\] \[claude-agent\]' "$FAKE_TOOLS_DIR/calls"
+    # The service is restarted after its environment changes, and before connecting.
+    [ "$(grep -n 'opencode \[service\] \[set\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" -lt "$(grep -n 'opencode \[service\] \[restart\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" ]
+    [ "$(grep -n 'opencode \[service\] \[restart\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" -lt "$(grep -n 'opencode \[auth\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" ]
+    [ "$(jq -r .model "$oc/opencode.json")" = claude-agent/sonnet ]
+    [ "$(jq -r .theme "$oc/opencode.json")" = keep-me ]
+    grep -qx 'claude update' "$FAKE_TOOLS_DIR/calls"
+}
+
+@test "Claude subscription: the saved login is restored, so nothing asks for one" {
+    cached_claude
+    saved_login 3600 tok1
+    run_opencode =1 > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
+    [ "$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")" = tok1 ]
+    [ "$(stat -c %a "$HOME/.claude/.credentials.json" 2>/dev/null || stat -f %Lp "$HOME/.claude/.credentials.json")" = 600 ]
+    ! grep -q claude-login-needed "$BATS_TEST_TMPDIR/stdout"
+}
+
+@test "Claude subscription: with no login (or only an expired one) it tells the wrapper, and OpenCode starts anyway" {
+    cached_claude
+    run_opencode =1 > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
+    grep -qx claude-login-needed "$BATS_TEST_TMPDIR/stdout"
+    saved_login -60 old
+    rm -f "$HOME/.claude/.credentials.json"
+    run_opencode =1 > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
+    [ ! -e "$HOME/.claude/.credentials.json" ]
+    grep -qx claude-login-needed "$BATS_TEST_TMPDIR/stdout"
+}
+
+@test "Claude subscription: with nothing cached, claude comes from its installer" {
+    # The installer as `curl -fsSL https://claude.ai/install.sh | bash` gets it: a script that
+    # installs claude to ~/.local/bin.
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
+#!/bin/sh
+echo "curl $*" >> "$FAKE_TOOLS_DIR/calls"
+printf 'mkdir -p "$HOME/.local/bin"; printf "#!/bin/sh\\necho installed\\n" > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"\n'
+SH
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+    run_opencode =1 >/dev/null 2>&1
+    grep -q 'curl .*https://claude.ai/install.sh' "$FAKE_TOOLS_DIR/calls"
+    [ "$("$sub_bin/claude")" = installed ]
+}
+
+@test "--save keeps a live Claude login and a changed claude for the wrapper, outside out/" {
+    fake_sudo
+    cached_claude
+    run_opencode =1 >/dev/null 2>&1
+    credentials 3600 fresh > "$HOME/.claude/.credentials.json"
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -eq 0 ]
+    [ "$(jq -r .claudeAiOauth.accessToken "$stage/claude-subscription-out/.credentials.json")" = fresh ]
+    [ ! -e "$stage/out/.credentials.json" ]
+    # The same claude as the cache isn't copied out again; an updated one is.
+    [ ! -e "$stage/claude-subscription-out/claude" ]
+    printf '#!/bin/sh\necho updated\n' > "$HOME/.local/bin/claude"
+    bash "$stage/setup.sh" --agent opencode --save
+    [ "$("$stage/claude-subscription-out/claude")" = updated ]
+}
+
+@test "--save leaves an expired Claude login behind, and saves nothing with the subscription off" {
+    fake_sudo
+    cached_claude
+    run_opencode =1 >/dev/null 2>&1
+    credentials -60 stale > "$HOME/.claude/.credentials.json"
+    bash "$stage/setup.sh" --agent opencode --save
+    [ ! -e "$stage/claude-subscription-out/.credentials.json" ]
+    rm -rf "$HOME/.cache/agent-sandbox"
+    credentials 3600 fresh > "$HOME/.claude/.credentials.json"
+    bash "$stage/setup.sh" --agent opencode --save
+    [ -z "$(ls -A "$stage/claude-subscription-out")" ]
+}
+
 # ---- OpenCode update: the newest 2.x from the npm registry -----------------------------------
 
 reg="registry.npmjs.org"
