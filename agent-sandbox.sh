@@ -34,7 +34,7 @@
 # Escape hatches:
 #   <id>-local ...            run the agent on the host (defined only if it is installed there)
 #   command claude ...        the same, even when claude-local isn't defined
-#   CLAUDE_NO_SANDBOX=1       make `<id>` use the host
+#   AGENT_SANDBOX_NO_SANDBOX=1   make `<id>` use the host (its old name CLAUDE_NO_SANDBOX still works for now)
 #
 # Git Bash note: run it inside Windows Terminal (the old mintty window has no real console).
 
@@ -50,6 +50,7 @@ _AGENT_SANDBOX_RENAMED=(
     CLAUDE_SANDBOX_EFFORT=AGENT_SANDBOX_CLAUDE_EFFORT
     CLAUDE_SANDBOX_PERMISSION_MODE=AGENT_SANDBOX_CLAUDE_PERMISSION_MODE
     CLAUDE_SANDBOX_SHARE_HISTORY=AGENT_SANDBOX_SHARE_HISTORY
+    CLAUDE_NO_SANDBOX=AGENT_SANDBOX_NO_SANDBOX
 )
 
 # For each old setting that is set while its new name isn't: with "warn", say so once per shell
@@ -97,16 +98,30 @@ _agent_sandbox_agent() {
     esac
 }
 
+# Whether Docker's CLI has plugin docker-$1, by a look in the folders it loads plugins from (not
+# by running docker, which is slow and may start Docker Desktop).
+_agent_sandbox_docker_plugin() {
+    local d
+    for d in "${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins" /usr/local/lib/docker/cli-plugins \
+             /usr/local/libexec/docker/cli-plugins /usr/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins \
+             /Applications/Docker.app/Contents/Resources/cli-plugins \
+             "${PROGRAMFILES:-/nonexistent}/Docker/cli-plugins" "${PROGRAMDATA:-/nonexistent}/Docker/cli-plugins"; do
+        [ -f "$d/docker-$1" ] || [ -f "$d/docker-$1.exe" ] && return 0
+    done
+    return 1
+}
+
 # The host command for an agent: the first of its row's host binaries that is installed, with any
-# arguments that go with it (as "docker agent"); fails if none is. The subshell drops the
-# wrapper's own functions, so `command -v` finds only a real binary.
+# arguments that go with it (as "docker agent", which also needs that Docker CLI plugin); fails if
+# none is. The subshell drops the wrapper's own functions, so `command -v` finds only a real binary.
 _agent_sandbox_host_command() {
     local row alts alt
     row="$(_agent_sandbox_agent "$1")" || return 1
     alts=${row%%$'\t'*}
     while [ -n "$alts" ]; do
         alt=${alts%%|*}
-        if (unset -f "$1" "${alt%% *}"; command -v "${alt%% *}") >/dev/null 2>&1; then
+        if (unset -f "$1" "${alt%% *}"; command -v "${alt%% *}") >/dev/null 2>&1 &&
+           { [[ "$alt" != "docker "* ]] || _agent_sandbox_docker_plugin "${alt#docker }"; }; then
             printf '%s' "$alt"
             return 0
         fi
@@ -359,11 +374,15 @@ _agent_sandbox_subscription_in() {
         echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't copy the saved Claude login into $1; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)." >&2
 }
 
-# The access token's expiresAt in Claude credentials file $1 (0 if none). grep, not jq, which
+# When the login in Claude credentials file $1 expires (0 if unknown): its refreshTokenExpiresAt,
+# else its expiresAt, the field sandbox/setup.sh judges a restored login by. grep, not jq, which
 # isn't on stock macOS or Git Bash.
 _agent_sandbox_expires_at() {
-    local t
-    t="$(grep -o '"expiresAt"[[:space:]]*:[[:space:]]*[0-9]*' "$1" 2>/dev/null | head -n 1 | grep -o '[0-9]*$')"
+    local t field
+    for field in refreshTokenExpiresAt expiresAt; do
+        t="$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[0-9]*" "$1" 2>/dev/null | head -n 1 | grep -o '[0-9]*$')"
+        [ -n "$t" ] && break
+    done
     printf '%s' "${t:-0}"
 }
 
@@ -464,7 +483,7 @@ _AGENT_SANDBOX_SKILL_REPOS=(mattpocock/skills)
 
 # Skill sync: make sure every skill in this repo's skills/, and every repo in
 # _AGENT_SANDBOX_SKILL_REPOS, is installed in sbx, and refresh installed skills at most once a
-# day. Never stops Claude from starting: a failed or stuck install prints how to retry, and the
+# day. Never stops the agent from starting: a failed or stuck install prints how to retry, and the
 # next run tries again.
 #   $1  folder holding skills/ (this repo)
 # State in $HOME: .agent-sandbox-skills-added (installed skills and skill repos, one per line)
@@ -589,7 +608,7 @@ _agent_sandbox_main() {
     if _agent_sandbox_is_windows; then here="$(pwd -W)"; else here="$PWD"; fi
     name="$(_agent_sandbox_new_name "$id" "$(_agent_sandbox_project_key "$here")")"
 
-    # Read-only views of earlier sessions. sandbox/setup.sh tells Claude where they are.
+    # Read-only views of earlier sessions. sandbox/setup.sh tells the agent where they are.
     local mounts=()
     if [ "${AGENT_SANDBOX_SHARE_HISTORY:-1}" != "0" ]; then
         # sbx asks before creating a missing mount folder, and with --no-input fails instead.
@@ -606,10 +625,10 @@ _agent_sandbox_main() {
             echo "$_AGENT_SANDBOX_TAG: ERROR: $here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $id from a project folder, or $id-local to run it on the host." >&2
             return 1
         fi
-        # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
+        # Earlier sessions are a convenience: a bad mount shouldn't stop the agent from starting.
         [ "${#mounts[@]}" -gt 0 ] || { echo "$out" >&2; return 1; }
         echo "$_AGENT_SANDBOX_TAG: couldn't mount earlier sessions, starting without them: $out" >&2
-        echo "agent-sandbox: these mounts need sbx 0.51.0 or newer. Check with: sbx version" >&2
+        echo "$_AGENT_SANDBOX_TAG: WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version" >&2
         sbx rm --force "$name" >/dev/null 2>&1
         if ! out="$(sbx create --no-input --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" 2>&1)"; then
             echo "$out" >&2
@@ -666,12 +685,19 @@ agent-sandbox() {
     fi
     shift 2
     if ! command -v sbx >/dev/null 2>&1; then
-        echo "agent-sandbox: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/ (or use: $id-local)" >&2
+        echo "$_AGENT_SANDBOX_TAG: ERROR: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/ (or use: $id-local)" >&2
         return 127
     fi
     _agent_sandbox_renamed_settings warn
     # Subshell so the cleanup trap fires on exit / Ctrl+C without touching your shell.
     ( _agent_sandbox_renamed_settings adopt; _agent_sandbox_main "$id" "$@" )
+}
+
+# Whether AGENT_SANDBOX_NO_SANDBOX=1 (or its old name CLAUDE_NO_SANDBOX=1) sends `<id>` to the
+# host. Runs in the user's shell, so an old name is warned about once per shell.
+_agent_sandbox_no_sandbox() {
+    _agent_sandbox_renamed_settings warn
+    [ "${AGENT_SANDBOX_NO_SANDBOX-${CLAUDE_NO_SANDBOX-}}" = 1 ]
 }
 
 # `<id>` for each chosen agent whose row defines it: the same as agent-sandbox --agent <id>.
@@ -690,10 +716,10 @@ _agent_sandbox_define_commands() {
             continue
         fi
         if [ "$defines" = yes ]; then
-            # CLAUDE_NO_SANDBOX=1: the host binary instead. Split by $(...), as the host command
-            # may carry arguments.
+            # AGENT_SANDBOX_NO_SANDBOX=1: the host binary instead. Split by $(...), as the host
+            # command may carry arguments.
             eval "$id() {
-                if [ \"\${CLAUDE_NO_SANDBOX:-}\" = 1 ]; then
+                if _agent_sandbox_no_sandbox; then
                     command \$(_agent_sandbox_host_command $id || echo $id) \"\$@\"
                     return
                 fi

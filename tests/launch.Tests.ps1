@@ -167,6 +167,8 @@ Describe 'launch' {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'create-fails-with-mounts') | Out-Null
         $out = (claude 6>&1) -join "`n"
         $out | Should -Match "couldn't mount earlier sessions, starting without them"
+        # Both lines carry the tag with the wrapper's commit.
+        $out | Should -Match 'agent-sandbox \(\w+\): WARNING: these mounts need sbx 0\.51\.0 or newer'
         @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 2
         Get-SbxCall | Where-Object { $_ -like 'exec *launch.sh --agent claude' } | Should -Not -BeNullOrEmpty
     }
@@ -179,6 +181,19 @@ Describe 'launch' {
         $out | Should -Not -Match 'sbx version'
         @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 1
         Get-SbxCall | Where-Object { $_ -like 'exec *' } | Should -BeNullOrEmpty
+    }
+
+    It 'sends a leftover sandbox to the longest id its name starts with' {
+        # A test-only row, docker, ahead of docker-agent: no real id starts another one yet.
+        $script:AgentSandboxAgents.Insert(1, 'docker', @{ Host = 'docker'; Defines = $true; Skills = 'kit'; Settings = @() })
+        New-FakeSandbox "docker-agent-$key-old1" stopped
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save/from-old1') 'saved'
+        claude 6>$null
+        Get-SbxCall | Where-Object { $_ -ceq "exec docker-agent-$key-old1 bash /tmp/agent-sandbox/setup.sh --agent docker-agent --save" } |
+            Should -Not -BeNullOrEmpty
+        $history = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history'
+        Get-Content -Raw (Join-Path $history 'docker-agent' | Join-Path -ChildPath $key | Join-Path -ChildPath 'from-old1') | Should -Be 'saved'
+        Join-Path $history 'docker' | Should -Not -Exist
     }
 
     It "cleans up <Id>'s leftover sandbox from an earlier window before starting" -ForEach $rows {
@@ -207,6 +222,34 @@ Describe 'launch' {
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
         claude-local -p hi | Should -Be 'host claude -p hi'
         Get-SbxCall | Should -BeNullOrEmpty
+    }
+
+    It 'AGENT_SANDBOX_NO_SANDBOX runs the host claude; its old name still works, with one warning per shell' {
+        $bin = Join-Path $root 'hostbin'
+        New-Item -ItemType Directory -Force $bin | Out-Null
+        if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+            Set-Content (Join-Path $bin 'claude.cmd') '@echo host claude %*'
+        } else {
+            Set-Content (Join-Path $bin 'claude') "#!/bin/sh`necho host claude `"`$*`""
+            chmod +x (Join-Path $bin 'claude')
+        }
+        $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        $env:AGENT_SANDBOX_NO_SANDBOX = '1'
+        try { claude -p hi 6>&1 | Should -Be 'host claude -p hi' } finally { Remove-Item env:AGENT_SANDBOX_NO_SANDBOX }
+        $env:CLAUDE_NO_SANDBOX = '1'
+        try { $out = @((claude -p hi 6>&1) + (claude -p again 6>&1)) } finally { Remove-Item env:CLAUDE_NO_SANDBOX }
+        @($out | Where-Object { "$_" -like 'host claude*' }) | Should -Be @('host claude -p hi', 'host claude -p again')
+        @($out | Where-Object { "$_" -match 'CLAUDE_NO_SANDBOX is now AGENT_SANDBOX_NO_SANDBOX' }) | Should -HaveCount 1
+        Get-SbxCall | Should -BeNullOrEmpty
+    }
+
+    It 'lets AGENT_SANDBOX_NO_SANDBOX win over its old name, silently' {
+        $env:CLAUDE_NO_SANDBOX = '1'
+        $env:AGENT_SANDBOX_NO_SANDBOX = '0'
+        try { $out = (claude 6>&1) -join "`n" } finally { Remove-Item env:CLAUDE_NO_SANDBOX, env:AGENT_SANDBOX_NO_SANDBOX }
+        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeNullOrEmpty
+        $out | Should -Not -Match 'CLAUDE_NO_SANDBOX'
     }
 
     It "doesn't define claude-local when there's no host claude" {
@@ -378,8 +421,9 @@ Describe 'launch' {
     Context 'Claude subscription in OpenCode' {
         BeforeEach {
             $sub = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'claude-subscription'
-            function Get-LoginFile([string]$Token, [long]$ExpiresAt) {
-                '{"claudeAiOauth":{"accessToken":"' + $Token + '","refreshToken":"r","expiresAt":' + $ExpiresAt + '}}'
+            function Get-LoginFile([string]$Token, [long]$ExpiresAt, [long]$RefreshExpiresAt = 0) {
+                $refresh = if ($RefreshExpiresAt) { ',"refreshTokenExpiresAt":' + $RefreshExpiresAt } else { '' }
+                '{"claudeAiOauth":{"accessToken":"' + $Token + '","refreshToken":"r","expiresAt":' + $ExpiresAt + $refresh + '}}'
             }
             function Get-Token([string]$Path) { ((Get-Content -Raw $Path) | ConvertFrom-Json).claudeAiOauth.accessToken }
         }
@@ -415,6 +459,19 @@ Describe 'launch' {
             Remove-Item -Force (Join-Path $sub '.credentials.json')
             agent-sandbox --agent opencode 6>$null
             Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'older'
+        }
+
+        It "judges newest by the refresh token's expiry, as restore judges it" {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            # The kept login's access token outlives the sandbox's, but its refresh token doesn't.
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 500 100)
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save-subscription/.credentials.json') (Get-LoginFile 'sandbox' 200 900)
+            agent-sandbox --agent opencode 6>$null
+            Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'sandbox'
+            # Against one with no refresh expiry, that file's access token expiry counts.
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 1000)
+            agent-sandbox --agent opencode 6>$null
+            Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'kept'
         }
 
         It 'warns once, with the login command for the real sandbox, when it is not logged in, and starts OpenCode' {

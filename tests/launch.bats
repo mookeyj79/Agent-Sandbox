@@ -178,6 +178,8 @@ host_claude() {
     run claude
     [ "$status" -eq 0 ]
     [[ "$output" == *"couldn't mount earlier sessions, starting without them"* ]]
+    # Both lines carry the tag with the wrapper's commit.
+    [[ "$output" == *"agent-sandbox ("*"): WARNING: these mounts need sbx 0.51.0 or newer"* ]]
     [ "$(calls_matching '^create ' | wc -l)" -eq 2 ]
     [ -n "$(calls_matching 'launch\.sh --agent claude$')" ]
 }
@@ -216,6 +218,19 @@ host_claude() {
     [ "$(cat "$FAKE_SBX_DIR/sandboxes/$name/status")" = stopped ]
 }
 
+@test "a leftover sandbox goes to the longest id its name starts with" {
+    # A test-only row, docker, ahead of docker-agent: no real id starts another one yet.
+    eval "_real$(declare -f _agent_sandbox_agent)"
+    _agent_sandbox_agent_ids() { printf '%s' "claude docker docker-agent"; }
+    _agent_sandbox_agent() { if [ "$1" = docker ]; then printf '%s\t%s\t%s\t%s' docker yes kit ""; else _real_agent_sandbox_agent "$@"; fi; }
+    make_sandbox "docker-agent-$key-old1" stopped
+    mkdir -p "$FAKE_SBX_DIR/save"; echo saved > "$FAKE_SBX_DIR/save/from-old1"
+    run claude
+    [ -n "$(calls_matching "^exec docker-agent-$key-old1 bash /tmp/agent-sandbox/setup.sh --agent docker-agent --save\$")" ]
+    [ "$(cat "$XDG_DATA_HOME/agent-sandbox/history/docker-agent/$key/from-old1")" = saved ]
+    [ ! -e "$XDG_DATA_HOME/agent-sandbox/history/docker" ]
+}
+
 @test "cleans up each agent's leftover sandbox from an earlier window before starting" {
     local id rest
     while IFS=$'\t' read -r id rest; do
@@ -229,11 +244,27 @@ host_claude() {
     done < <(agent_rows)
 }
 
-@test "CLAUDE_NO_SANDBOX runs the host claude" {
+@test "AGENT_SANDBOX_NO_SANDBOX runs the host claude" {
     host_claude
-    CLAUDE_NO_SANDBOX=1 run claude -p hi
+    AGENT_SANDBOX_NO_SANDBOX=1 run claude -p hi
     [ "$output" = "host claude -p hi" ]
     [ -z "$(sbx_calls)" ]
+}
+
+@test "an old CLAUDE_NO_SANDBOX still runs the host, with one warning per shell naming the new one" {
+    host_claude
+    CLAUDE_NO_SANDBOX=1
+    { claude -p hi; claude -p again; } >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+    [ "$(cat "$BATS_TEST_TMPDIR/out")" = "host claude -p hi
+host claude -p again" ]
+    [ "$(grep -c 'CLAUDE_NO_SANDBOX is now AGENT_SANDBOX_NO_SANDBOX' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
+    [ -z "$(sbx_calls)" ]
+}
+
+@test "AGENT_SANDBOX_NO_SANDBOX wins over its old name, silently" {
+    CLAUDE_NO_SANDBOX=1 AGENT_SANDBOX_NO_SANDBOX=0 run claude
+    [ -n "$(calls_matching '^create ')" ]
+    [[ "$output" != *"CLAUDE_NO_SANDBOX"* ]]
 }
 
 @test "claude-local runs the host claude, if there is one" {
@@ -409,8 +440,11 @@ old_root() { printf '%s' "$XDG_DATA_HOME/claude-sandbox/history"; }
 
 # --- Claude subscription in OpenCode --------------------------------------------------------
 
-# A Claude login file whose access token expires at $2 (ms), with access token $1.
-login_file() { printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"r","expiresAt":%s}}\n' "$1" "$2"; }
+# A Claude login file whose access token expires at $2 (ms), with access token $1, and its
+# refresh token at $3 if given.
+login_file() {
+    printf '{"claudeAiOauth":{"accessToken":"%s","refreshToken":"r","expiresAt":%s%s}}\n' "$1" "$2" "${3:+,\"refreshTokenExpiresAt\":$3}"
+}
 token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
 
 @test "OpenCode on the Claude subscription: the saved login and claude go in, and close keeps them outside the history store" {
@@ -449,6 +483,21 @@ token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
     rm "$sub/.credentials.json"
     run agent-sandbox --agent opencode
     [ "$(token_in "$sub/.credentials.json")" = older ]
+}
+
+@test "Claude subscription: newest is judged by the refresh token's expiry, as restore judges it" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    local sub="$XDG_DATA_HOME/agent-sandbox/claude-subscription"
+    mkdir -p "$sub" "$FAKE_SBX_DIR/save-subscription"
+    # The kept login's access token outlives the sandbox's, but its refresh token doesn't.
+    login_file kept 500 100 > "$sub/.credentials.json"
+    login_file sandbox 200 900 > "$FAKE_SBX_DIR/save-subscription/.credentials.json"
+    run agent-sandbox --agent opencode
+    [ "$(token_in "$sub/.credentials.json")" = sandbox ]
+    # Against one with no refresh expiry, that file's access token expiry counts.
+    login_file kept 1000 > "$sub/.credentials.json"
+    run agent-sandbox --agent opencode
+    [ "$(token_in "$sub/.credentials.json")" = kept ]
 }
 
 @test "Claude subscription: a sandbox not logged in gets one warning with the login command for that sandbox, and OpenCode starts" {

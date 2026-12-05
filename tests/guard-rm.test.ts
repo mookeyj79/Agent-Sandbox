@@ -2,7 +2,7 @@
 // plugins/guard-rm.ts with guard-rm.py one folder up. Each test calls its execute.before hook
 // as OpenCode would. guard-rm.py's own rules are tested in guard-rm.bats, not here.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -39,6 +39,16 @@ async function withoutPython(fn: () => Promise<unknown>) {
   try { return await fn() } finally { process.env.PATH = path }
 }
 
+// Runs fn with a python3 on PATH that runs the given shell body instead of guard-rm.py.
+async function withPython(body: string, fn: () => Promise<unknown>) {
+  const bin = mkdtempSync(join(root, "bin-"))
+  writeFileSync(join(bin, "python3"), `#!/bin/sh\ncat >/dev/null\n${body}\n`)
+  chmodSync(join(bin, "python3"), 0o755)
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  try { return await fn() } finally { process.env.PATH = path }
+}
+
 describe("guard-rm plugin", () => {
   test("a recursive rm of a repo in the project throws with the script's message", async () => {
     await expect(shell(`rm -rf ${project}/sub`)).rejects.toThrow(
@@ -69,6 +79,23 @@ describe("guard-rm plugin", () => {
     await withoutPython(() => expect(shell("echo x && rm -R -v sub/build")).rejects.toThrow("python3"))
     await withoutPython(() => expect(shell("sudo rm --recursive sub/build")).rejects.toThrow("python3"))
   })
+
+  // A timeout kills the script the same way (spawn's timeout sends SIGTERM).
+  for (const [what, body] of [
+    ["is killed", "kill -TERM $$"],
+    ["is killed with SIGKILL", "kill -KILL $$"],
+    ["exits with an unknown code", "exit 1"],
+  ]) {
+    test(`the script ${what}: a recursive rm is refused, and the user is told to run it`, async () => {
+      await withPython(body, () =>
+        expect(shell("rm -rf sub/build")).rejects.toThrow("! rm -rf sub/build"),
+      )
+    })
+
+    test(`the script ${what}: other commands still run`, async () => {
+      await withPython(body, () => expect(shell("ls -r")).resolves.toBeUndefined())
+    })
+  }
 
   test("no Python: other commands still run", async () => {
     await withoutPython(() => expect(shell("rm -f notes.txt && ls -r")).resolves.toBeUndefined())

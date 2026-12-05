@@ -101,7 +101,7 @@ Outside a sandbox that prints nothing. OpenCode works the same way: run `opencod
 
 Every agent gets the same sandbox: the same [skills](#skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions). Cursor has no guidance file to put the rules in. sbx doesn't give Docker Agent and Kiro the skills, so the wrapper copies them in at each start.
 
-`cursor` and `kiro` are the Cursor and Kiro IDE launchers on your machine, so they're left alone: run those agents with `agent-sandbox --agent cursor` or `--agent kiro`, or `cursor-local` / `kiro-local` on the host. `cursor-local` runs `cursor-agent`, or `agent` if that's what you have, and `docker-agent-local` falls back to `docker agent` (the Docker Desktop plugin).
+`cursor` and `kiro` are the Cursor and Kiro IDE launchers on your machine, so they're left alone: run those agents with `agent-sandbox --agent cursor` or `--agent kiro`, or `cursor-local` / `kiro-local` on the host. `cursor-local` runs `cursor-agent`, or `agent` if that's what you have, and `docker-agent-local` falls back to `docker agent` when Docker's Docker Agent plugin is installed.
 
 ### Signing in
 
@@ -160,7 +160,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 | `agent-sandbox --agent <id> ...` | The same as `<id> ...`, for scripts, and for any agent, chosen or not: every argument after the agent id goes to the agent unchanged. Without `--agent` it lists the agents, with the chosen ones marked. |
 | `<id>-local ...` | Run the agent installed on the host, with the same arguments. Only there if that agent is on your `PATH` when the terminal opens. |
 | `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, even when `claude-local` isn't there. |
-| `$env:CLAUDE_NO_SANDBOX='1'` / `export CLAUDE_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |
+| `$env:AGENT_SANDBOX_NO_SANDBOX='1'` / `export AGENT_SANDBOX_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |
 
 ## Settings
 
@@ -176,7 +176,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OPENCODE_PERMISSION_MODE` | `auto` | OpenCode's [approval mode](#opencodes-approval-mode): `auto` or `allow`. |
 | `AGENT_SANDBOX_OLLAMA` | unset | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](#ollama) server's `host:port`, such as `localhost:11434`, whose models the agent can use. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
-| `CLAUDE_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
+| `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Claude-Sandbox.git` | Install only: the repo to clone. |
 
@@ -239,11 +239,21 @@ Each new sandbox for one of these agents then asks the server for its models and
 | OpenCode | An `ollama` provider listing the models, beside its other providers | `/models`, or `opencode -m ollama/<model>` |
 | Codex | An `agent-sandbox-ollama` provider in `~/.codex/config.toml` (Codex reserves the name `ollama`), with the models listed in a comment | `codex -c model_provider=agent-sandbox-ollama -m <model>` |
 | Copilot | An `ollama` provider and the models in `~/.copilot/providers.json` | `copilot --model ollama/<model>` |
-| Docker Agent | An agent file, `~/.agents/ollama.yaml`, listing the models, which `docker-agent` then runs instead of its default agent | `docker-agent` starts on the first model the server lists |
+| Docker Agent | An agent file, `~/.agents/ollama.yaml`, listing the models; plain `docker-agent` still runs its default agent | `docker-agent /home/agent/.agents/ollama.yaml` (or `agent-sandbox --agent docker-agent /home/agent/.agents/ollama.yaml`) runs that agent file, on the first model the server lists. Give the full path: a `~` would be read on your machine, not in the sandbox |
 
 Otherwise your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If the server doesn't answer, the agent starts anyway, without Ollama, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
 
 **Context:** Ollama's default context (4096 tokens) is too small for a coding agent. Give the server 64k or more, for example by starting it with `OLLAMA_CONTEXT_LENGTH=65536`.
+
+OpenCode is told each model's context, so it compacts the conversation before Ollama silently drops the start of it. It uses the `num_ctx` the model's Modelfile sets, else the context the model is loaded with when the sandbox starts, and otherwise sets no limit. `OLLAMA_CONTEXT_LENGTH` isn't visible to it, so the reliable way is a model with its context built in:
+
+```
+# Modelfile
+FROM qwen3:8b
+PARAMETER num_ctx 65536
+```
+
+Create it with `ollama create qwen3-64k -f Modelfile`, then use `qwen3-64k`.
 
 **A server on another machine** is blocked by the private-range denies in [`NETWORK-POLICY.md`](NETWORK-POLICY.md). There are two ways to reach it:
 
@@ -338,7 +348,7 @@ Each run of an agent:
 An install from before the rename keeps working, and moves itself over:
 
 - **Your shell profile:** a line that loads `claude-sandbox.sh` or `claude-sandbox.ps1` still works, through a shim that prints a one-line notice per terminal with the line to use instead. Re-running the install replaces its old `# >>> claude-sandbox >>>` block with the new one, and warns about a line you wrote yourself rather than editing it.
-- **Settings:** the old `CLAUDE_SANDBOX_*` names still work when the new `AGENT_SANDBOX_*` name isn't set, with one warning per terminal naming the new one. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`.
+- **Settings:** the old `CLAUDE_SANDBOX_*` names still work when the new `AGENT_SANDBOX_*` name isn't set, with one warning per terminal naming the new one. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`, and `CLAUDE_NO_SANDBOX` is now `AGENT_SANDBOX_NO_SANDBOX`.
 - **History:** saved history under `claude-sandbox/history/` is moved to `agent-sandbox/history/claude/` at the next start, and again whenever a window still running the old wrapper saves there. If a move fails, the warning gives the command to finish it by hand, and the agent starts anyway. Stopped sandboxes from the old wrapper are saved and cleaned up as usual.
 - **The clone:** the install reuses an existing `~/Claude-Sandbox` when there's no `~/Agent-Sandbox`, and leaves it where it is. Its `origin` moves to the new repo URL only when it's exactly the old one, so a fork keeps its remote. The Nowhere bookmark `goto cs` becomes `goto as`.
 

@@ -31,7 +31,8 @@
 # Escape hatches:
 #   <id>-local ...                  run the agent on the host (defined only if it is installed there)
 #   claude.exe ...                  the same, even when claude-local isn't defined
-#   $env:CLAUDE_NO_SANDBOX = '1'    make `<id>` use the host for this shell session
+#   $env:AGENT_SANDBOX_NO_SANDBOX = '1'   make `<id>` use the host for this shell session (its old
+#                                         name CLAUDE_NO_SANDBOX still works for now)
 
 $script:AgentSandboxDir   = $PSScriptRoot
 # Prefix for the lines users paste back when something goes wrong. Each launch adds the
@@ -75,6 +76,7 @@ $script:AgentSandboxRenamed = [ordered]@{
     AGENT_SANDBOX_CLAUDE_EFFORT          = 'CLAUDE_SANDBOX_EFFORT'
     AGENT_SANDBOX_CLAUDE_PERMISSION_MODE = 'CLAUDE_SANDBOX_PERMISSION_MODE'
     AGENT_SANDBOX_SHARE_HISTORY          = 'CLAUDE_SANDBOX_SHARE_HISTORY'
+    AGENT_SANDBOX_NO_SANDBOX             = 'CLAUDE_NO_SANDBOX'
 }
 # Old names already warned about in this shell. Kept when this file is loaded again.
 if (-not $script:AgentSandboxWarned) { $script:AgentSandboxWarned = @{} }
@@ -103,7 +105,7 @@ function Write-AgentSandboxRenamedWarning {
 function Sync-AgentSandboxSkill {
     # Skill sync: make sure every skill in this repo's skills/, and every repo in
     # $script:AgentSandboxSkillRepos, is installed in sbx, and refresh installed skills at most
-    # once a day. Never stops Claude from starting: a failed or stuck install prints how to
+    # once a day. Never stops the agent from starting: a failed or stuck install prints how to
     # retry, and the next run tries again.
     # State in $script:AgentSandboxStateDir: .agent-sandbox-skills-added (installed skills and
     # skill repos, one per line) and .agent-sandbox-skills-updated (time of the last refresh).
@@ -194,7 +196,7 @@ function Get-AgentSandboxUnusedImage {
 function Add-AgentSandboxSkill {
     # One `sbx skills add`, recorded in the added file if it worked. $What is the name recorded
     # and reported; $SbxArgs go after `sbx skills add`.
-    # Empty stdin and a time limit, so a stuck install can't keep Claude from starting.
+    # Empty stdin and a time limit, so a stuck install can't keep the agent from starting.
     # Runs with --no-input. If the skill is already installed (say, by an earlier manual
     # `sbx skills add`), sbx would ask before overwriting it; --no-input makes it fail with
     # "prompts are disabled by --no-input" instead. That's the only question it asks, so the
@@ -486,12 +488,17 @@ function Copy-AgentSandboxSubscriptionIn {
 }
 
 function Get-AgentSandboxExpiresAt {
-    # The access token's expiresAt in Claude credentials file $Path (0 if none), read the way the
-    # bash wrapper reads it.
+    # When the login in Claude credentials file $Path expires (0 if unknown): its
+    # refreshTokenExpiresAt, else its expiresAt, the field sandbox/setup.sh judges a restored login
+    # by. Read the way the bash wrapper reads it.
     param([string]$Path)
     if (-not (Test-Path $Path)) { return [long]0 }
-    $m = [regex]::Match((Get-Content -Raw $Path), '"expiresAt"\s*:\s*(\d+)')
-    if ($m.Success) { [long]$m.Groups[1].Value } else { [long]0 }
+    $text = Get-Content -Raw $Path
+    foreach ($field in 'refreshTokenExpiresAt', 'expiresAt') {
+        $m = [regex]::Match($text, '"' + $field + '"\s*:\s*(\d+)')
+        if ($m.Success) { return [long]$m.Groups[1].Value }
+    }
+    [long]0
 }
 
 function Save-AgentSandboxSubscription {
@@ -583,18 +590,27 @@ function Test-AgentSandboxChosen {
     @($chosen -split '[,\s]+') -contains $Id
 }
 
+function Write-AgentSandboxUsageError {
+    # One of agent-sandbox's usage errors: an error record with the tag, and $LASTEXITCODE 2.
+    param([string]$Message)
+    $global:LASTEXITCODE = 2
+    Write-Error -Message "$($script:AgentSandboxTag): ERROR: $Message" -Category InvalidArgument
+}
+
 function agent-sandbox {
     # The entry point: agent-sandbox --agent <id> [args...]. Every argument after the id goes to
     # the agent unchanged. Nothing may come before --agent yet: that place is kept for wrapper flags.
+    # A usage error is an error record plus $LASTEXITCODE 2, as close to bash's exit 2 as a function
+    # gets without closing the user's shell, so a script can tell.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
     param()
     $ids = @($script:AgentSandboxAgents.Keys)
     if ($args.Count -eq 0 -or $args[0] -cne '--agent') {
         if ($args -ccontains '--agent') {
-            Write-Host "$($script:AgentSandboxTag): ERROR: '$($args[0])' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]" -ForegroundColor Red
+            Write-AgentSandboxUsageError "'$($args[0])' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]"
             return
         }
-        Write-Host "$($script:AgentSandboxTag): ERROR: missing --agent. Run: agent-sandbox --agent <id> [args...]" -ForegroundColor Red
+        Write-AgentSandboxUsageError 'missing --agent. Run: agent-sandbox --agent <id> [args...]'
         Write-Host 'Agents (* = chosen, with their own <id> command):'
         foreach ($id in $ids) {
             if (Test-AgentSandboxChosen $id) { Write-Host "  * $id" } else { Write-Host "    $id" }
@@ -603,7 +619,7 @@ function agent-sandbox {
     }
     $id = if ($args.Count -gt 1) { "$($args[1])" } else { '' }
     if (-not $id -or -not $script:AgentSandboxAgents.Contains($id)) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: unknown agent '$id'. Valid ids: $($ids -join ', ')" -ForegroundColor Red
+        Write-AgentSandboxUsageError "unknown agent '$id'. Valid ids: $($ids -join ', ')"
         return
     }
     $rest = @(if ($args.Count -gt 2) { $args[2..($args.Count - 1)] })
@@ -614,7 +630,8 @@ function Invoke-AgentSandbox {
     # One launch: agent $Agent in a fresh sandbox for the current folder, with $AgentArgs.
     param([string]$Agent, [object[]]$AgentArgs)
     if (-not (Get-Command sbx -CommandType Application -ErrorAction SilentlyContinue)) {
-        Write-Error "agent-sandbox: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
+        $global:LASTEXITCODE = 127
+        Write-Error "$($script:AgentSandboxTag): ERROR: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
         return
     }
     Write-AgentSandboxRenamedWarning
@@ -654,7 +671,7 @@ function Invoke-AgentSandbox {
     if ($LASTEXITCODE -ne 0 -and $mounts.Count -gt 0) {
         # Earlier sessions are a convenience: a bad mount shouldn't stop the agent from starting.
         Write-Host "$($script:AgentSandboxTag): couldn't mount earlier sessions, starting without them: $out" -ForegroundColor Yellow
-        Write-Host "agent-sandbox: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
+        Write-Host "$($script:AgentSandboxTag): WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
         & sbx rm --force $name *> $null
         $out = & sbx create --no-input --name $name $Agent $path 2>&1
     }
@@ -675,13 +692,31 @@ function Invoke-AgentSandbox {
     }
 }
 
+function Test-AgentSandboxDockerPlugin {
+    # Whether Docker's CLI has plugin docker-$Name, by a look in the folders it loads plugins from
+    # (not by running docker, which is slow and may start Docker Desktop).
+    param([string]$Name)
+    $config = if ($env:DOCKER_CONFIG) { $env:DOCKER_CONFIG } else { Join-Path $HOME '.docker' }
+    $dirs = @((Join-Path $config 'cli-plugins'))
+    foreach ($base in @($env:ProgramData, $env:ProgramFiles) | Where-Object { $_ }) { $dirs += Join-Path $base 'Docker' | Join-Path -ChildPath 'cli-plugins' }
+    $dirs += '/usr/local/lib/docker/cli-plugins', '/usr/local/libexec/docker/cli-plugins', '/usr/lib/docker/cli-plugins',
+             '/usr/libexec/docker/cli-plugins', '/Applications/Docker.app/Contents/Resources/cli-plugins'
+    foreach ($d in $dirs) {
+        foreach ($f in "docker-$Name.exe", "docker-$Name") {
+            if (Test-Path -PathType Leaf (Join-Path $d $f)) { return $true }
+        }
+    }
+    $false
+}
+
 function Get-AgentSandboxHostCommand {
     # The host command for an agent: the first of its row's host binaries that is installed, as
-    # the binary's path followed by any arguments that go with it (as 'docker agent'); $null if
-    # none is.
+    # the binary's path followed by any arguments that go with it (as 'docker agent', which also
+    # needs that Docker CLI plugin); $null if none is.
     param([string]$Agent)
     foreach ($alt in ($script:AgentSandboxAgents[$Agent].Host -split '\|')) {
         $words = @($alt -split ' ')
+        if ($words[0] -eq 'docker' -and $words.Count -gt 1 -and -not (Test-AgentSandboxDockerPlugin $words[1])) { continue }
         $real = Get-Command $words[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($real) { return , (@($real.Source) + @($words | Select-Object -Skip 1)) }
     }
@@ -702,10 +737,11 @@ function Invoke-AgentSandboxHost {
 }
 
 function Invoke-AgentSandboxCommand {
-    # What `<id>` runs: the same as agent-sandbox --agent <id>, or with $env:CLAUDE_NO_SANDBOX = '1' the host
-    # binary.
+    # What `<id>` runs: the same as agent-sandbox --agent <id>, or with
+    # $env:AGENT_SANDBOX_NO_SANDBOX = '1' (or its old name CLAUDE_NO_SANDBOX) the host binary.
     param([string]$Agent, [object[]]$AgentArgs)
-    if ($env:CLAUDE_NO_SANDBOX -eq '1') {
+    Write-AgentSandboxRenamedWarning
+    if ((Get-AgentSandboxSetting AGENT_SANDBOX_NO_SANDBOX).Value -eq '1') {
         Invoke-AgentSandboxHost $Agent $AgentArgs
         return
     }

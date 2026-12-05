@@ -485,6 +485,23 @@ nowhere() {
     [[ "$output" != *"no plain"* ]]
 }
 
+@test "exactly the agents.tsv rows that define no <id> get the no-plain-command note" {
+    ready
+    install --agents "$(tsv_ids | tr '\n' , | sed 's/,$//')"
+    [ "$status" -eq 0 ]
+    [ "$(sed -n "s/^==> \([a-z-]*\) has no plain '.*/\1/p" <<<"$output")" = "$(grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | awk -F'\t' '$3 == "no" { print $1 }')" ]
+}
+
+@test "the last line never says to run an IDE's own command" {
+    ready
+    install --agents cursor,codex,kiro
+    [ "$status" -eq 0 ]
+    [[ "$(tail -n 1 <<<"$output")" == *"cd into a project and run codex."* ]]
+    install --agents cursor,kiro
+    [ "$status" -eq 0 ]
+    [[ "$(tail -n 1 <<<"$output")" == *"cd into a project and run agent-sandbox --agent cursor."* ]]
+}
+
 @test "--agents replaces the set and skips the prompt" {
     ready
     old_block "export AGENT_SANDBOX_AGENTS='claude,later'" >"$HOME/.bashrc"

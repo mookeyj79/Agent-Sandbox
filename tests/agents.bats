@@ -24,6 +24,16 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
     [ "$(_agent_sandbox_agent_ids)" = "$(tsv_ids | tr '\n' ' ' | sed 's/ $//')" ]
 }
 
+# The copies of the table's ids that sandbox/ keeps, as it runs before any wrapper table is there.
+@test "sandbox/setup.sh's agent list matches agents.tsv" {
+    [ "$(sed -n 's/^agents="\(.*\)"$/\1/p' "$REPO_ROOT/sandbox/setup.sh")" = "$(tsv_ids | paste -sd' ' -)" ]
+}
+
+@test "sandbox/launch.sh starts every agent in agents.tsv, and no other" {
+    # The labels of launch.sh's case on the agent, one per line, in order.
+    [ "$(sed -n '/^case "\$agent" in/,/^esac/s/^    \([a-z][a-z-]*\)).*/\1/p' "$REPO_ROOT/sandbox/launch.sh")" = "$(tsv_ids)" ]
+}
+
 @test "no --agent: fails, listing the table with the chosen agents marked" {
     AGENT_SANDBOX_AGENTS=claude run agent-sandbox
     [ "$status" -ne 0 ]
@@ -52,6 +62,41 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
     [ "$status" -ne 0 ]
     [[ "$output" == *"ERROR: '--name' before --agent is reserved"* ]]
     [ -z "$(sbx_calls)" ]
+}
+
+@test "usage errors exit 2" {
+    local call
+    for call in "" "--agent claud" "--agent" "--name x --agent claude"; do
+        # shellcheck disable=SC2086  # split on purpose
+        run agent-sandbox $call
+        [ "$status" -eq 2 ]
+    done
+}
+
+@test "a missing sbx fails with the tag, exit 127, and how to run the agent on the host" {
+    # Not `run`: it warns about a 127 unless given a flag, which needs bats 1.5 or newer.
+    local code=0
+    PATH="$BATS_TEST_TMPDIR/empty" agent-sandbox --agent claude 2>"$BATS_TEST_TMPDIR/err" || code=$?
+    [ "$code" -eq 127 ]
+    [[ "$(cat "$BATS_TEST_TMPDIR/err")" == "agent-sandbox: ERROR: 'sbx' not found."*"claude-local"* ]]
+}
+
+@test "docker agent is a host command only when Docker's CLI has the agent plugin" {
+    host_binary docker
+    export DOCKER_CONFIG="$BATS_TEST_TMPDIR/docker"
+    AGENT_SANDBOX_AGENTS=docker-agent
+    source "$REPO_ROOT/agent-sandbox.sh"
+    [ "$(type -t docker-agent-local)" != function ]
+    docker_plugin agent
+    source "$REPO_ROOT/agent-sandbox.sh"
+    [ "$(type -t docker-agent-local)" = function ]
+}
+
+# A Docker CLI plugin, docker-<name>, in the plugin folder of a Docker config folder of its own.
+docker_plugin() {
+    export DOCKER_CONFIG="$BATS_TEST_TMPDIR/docker"
+    mkdir -p "$DOCKER_CONFIG/cli-plugins"
+    : > "$DOCKER_CONFIG/cli-plugins/docker-$1"
 }
 
 # A host binary that says what it was given, on PATH: host_binary <name>
@@ -118,6 +163,7 @@ host_binaries() {
         alt=${host#*|}
         rm -rf "$BATS_TEST_TMPDIR/hostbin"
         host_binary "${alt%% *}"
+        [[ "$alt" != "docker "* ]] || docker_plugin "${alt#docker }"
         AGENT_SANDBOX_AGENTS="$id"
         source "$REPO_ROOT/agent-sandbox.sh"
         run "$id-local" -p hi
@@ -130,11 +176,12 @@ host_binaries() {
     [ "$(type -t cursor-local)" != function ]
 }
 
-@test "CLAUDE_NO_SANDBOX runs the first host binary found" {
+@test "AGENT_SANDBOX_NO_SANDBOX runs the first host binary found" {
     host_binary docker
+    docker_plugin agent
     AGENT_SANDBOX_AGENTS=docker-agent
     source "$REPO_ROOT/agent-sandbox.sh"
-    CLAUDE_NO_SANDBOX=1 run docker-agent run x
+    AGENT_SANDBOX_NO_SANDBOX=1 run docker-agent run x
     [ "$output" = "host docker agent run x" ]
     [ -z "$(sbx_calls)" ]
 }

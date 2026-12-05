@@ -175,10 +175,14 @@ note_earlier_sessions() {
     } >> "$f"
 }
 
-# Rules for working in this sandbox, each one learned from a session that tripped on it. The same
-# text for every agent, appended to its guidance file $1.
+# Rules for working in this sandbox, each one learned from a session that tripped on it, appended
+# to agent $1's guidance file $2. One text for every agent, but for the lines that hold only for
+# some: TaskStop is Claude's tool, and only Claude and OpenCode get the rm guard.
+# shellcheck disable=SC2016  # backticks are Markdown here
 note_sandbox_rules() {
-    cat >> "$1" <<'RULES'
+    local agent="$1"
+    {
+        cat <<'RULES'
 # Working in this sandbox
 
 - Git commits use the GitHub noreply identity that setup put in `~/.gitconfig`. Keep it, and never copy an author or email from `git log`: GitHub rejects pushes that publish a private email.
@@ -187,10 +191,19 @@ note_sandbox_rules() {
 - On a Windows drive mount, symlinks fail (so venvs do too), and git can fail to update refs. When it does, commit in a clone outside the mount and bring the result back as patches.
 - A non-HTTP connection the proxy blocks still opens, then returns nothing. On an empty reply from a host or port, run `curl -si http://<host>:<port>/` and read the 403 body. If it says `Blocked by local rule` for `host.docker.internal`, an old deny rule is beating the allow: point the user at https://github.com/mookeyj79/Claude-Sandbox/blob/main/NETWORK-POLICY.md.
 - `prek` is installed, and `pre-commit` runs it: use `prek` for a repo's `.pre-commit-config.yaml` (`prek run --all-files`, `prek install`) instead of installing `pre-commit`.
-- `pkill -f` and `pgrep -f` patterns also match the shell running them, which kills your own command. Stop background tasks with TaskStop, or kill by PID (`ss -ltnp` finds a port's).
-- `GH_TOKEN` comes from the host, so `gh auth refresh` can't add scopes in here. When a call needs a scope the token lacks (`delete_repo`, admin), hand that one step to the user: the web UI, or `gh` on the host.
-- A hook blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.
 RULES
+        case "$agent" in
+            claude) echo '- `pkill -f` and `pgrep -f` patterns also match the shell running them, which kills your own command. Stop background tasks with TaskStop, or kill by PID (`ss -ltnp` finds a port'"'"'s).' ;;
+            *) echo '- `pkill -f` and `pgrep -f` patterns also match the shell running them, which kills your own command. Kill background tasks by PID instead (`ss -ltnp` finds a port'"'"'s).' ;;
+        esac
+        cat <<'RULES'
+- `GH_TOKEN` comes from the host, so `gh auth refresh` can't add scopes in here. When a call needs a scope the token lacks (`delete_repo`, admin), hand that one step to the user: the web UI, or `gh` on the host.
+RULES
+        case "$agent" in
+            claude) echo '- A hook blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
+            opencode) echo '- A plugin blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
+        esac
+    } >> "$2"
 }
 
 # Commit as the GitHub account's noreply address, so a push is never rejected for publishing a
@@ -416,18 +429,47 @@ probe_ollama() {
     return 1
 }
 
+# The context each of the server's models runs with, as "<model><TAB><tokens>" lines, for the
+# models where the server tells it: the num_ctx the model's Modelfile sets (/api/show parameters),
+# else the context it is loaded with now (/api/ps). Capped at the model's maximum (/api/show
+# model_info), which is never used alone: Ollama runs a model with far less unless told to, and
+# its server-wide OLLAMA_CONTEXT_LENGTH isn't in the API. A model with neither is left out.
+ollama_contexts() {
+    local ps="$work/ollama-ps.json" show="$work/ollama-show.json" m ctx max
+    curl -fsS --max-time 5 -o "$ps" "$ollama_url/api/ps" 2>/dev/null || : > "$ps"
+    while IFS= read -r m; do
+        [ -n "$m" ] || continue
+        ctx="" max=""
+        if curl -fsS --max-time 5 -o "$show" -d "$(jq -cn --arg m "$m" '{model: $m}')" "$ollama_url/api/show" 2>/dev/null; then
+            ctx="$(jq -r '.parameters // ""' "$show" 2>/dev/null | awk '$1 == "num_ctx" { print $2; exit }')"
+            max="$(jq -r '[.model_info // {} | to_entries[] | select(.key | endswith(".context_length")) | .value][0] // ""' "$show" 2>/dev/null)"
+        fi
+        [ -n "$ctx" ] || ctx="$(jq -r --arg m "$m" '[.models[]? | select(.name == $m) | .context_length][0] // ""' "$ps" 2>/dev/null)"
+        case "$ctx" in ""|*[!0-9]*) continue ;; esac
+        case "$max" in ""|*[!0-9]*) ;; *) [ "$max" -lt "$ctx" ] && ctx=$max ;; esac
+        printf '%s\t%s\n' "$m" "$ctx"
+    done <<< "$ollama_models"
+    rm -f "$ps" "$show"
+}
+
 # OpenCode's ollama provider, OpenAI-compatible at <server>/v1, beside the kit's providers in
-# its global config. Only warns if it can't be written: OpenCode works without it.
+# its global config. Each model whose context is known gets it as its limit, so OpenCode compacts
+# before Ollama silently cuts the start of the conversation off; output gets a quarter of it, at
+# most 32k. Only warns if it can't be written: OpenCode works without it.
 add_ollama_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
     probe_ollama OpenCode || return 0
     { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
-        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" '
-            .provider.ollama = {
+        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$(ollama_contexts)" '
+            ([$contexts | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
+                | from_entries) as $ctx
+          | .provider.ollama = {
                 npm: "@ai-sdk/openai-compatible",
                 name: "Ollama",
                 options: {baseURL: $url},
-                models: ([$models | split("\n")[] | select(. != "") | {key: ., value: {name: .}}] | from_entries)
+                models: ([$models | split("\n")[] | select(. != "") | {key: ., value: ({name: .}
+                    + (if $ctx[.] then {limit: {context: $ctx[.], output: ([($ctx[.] / 4 | floor), 32768] | min)}} else {} end))}]
+                    | from_entries)
             }
         ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } ||
         { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so OpenCode starts without it" >&2; }
@@ -468,8 +510,9 @@ add_ollama_copilot() {
 }
 
 # Docker Agent has no user config to add a provider to, so it gets an agent file listing the
-# server's models, its agent on the first one; launch.sh runs that file when it exists. Written
-# as JSON, which is also YAML, so the model names need no YAML quoting.
+# server's models, its agent on the first one. launch.sh still runs the default agent, so the
+# default model never changes; the user runs this file by its path. Written as JSON, which is also
+# YAML, so the model names need no YAML quoting.
 add_ollama_docker_agent() {
     local f="$HOME/.agents/ollama.yaml"
     probe_ollama "Docker Agent" || return 0
@@ -496,7 +539,7 @@ prepare_claude() {
     dedupe_guidance "$c/CLAUDE.md"
     disclose_sbx_guidance "$c/CLAUDE.md"
     note_earlier_sessions claude "$c/CLAUDE.md"
-    note_sandbox_rules "$c/CLAUDE.md"
+    note_sandbox_rules claude "$c/CLAUDE.md"
     update_claude
     write_settings || { echo "agent-sandbox: couldn't write $c/settings.json" >&2; return 1; }
     install_rm_guard || echo "agent-sandbox: WARNING: couldn't install the rm guard hook in $c/settings.json" >&2
@@ -607,7 +650,7 @@ prepare_opencode() {
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"
     note_earlier_sessions opencode "$f"
-    note_sandbox_rules "$f"
+    note_sandbox_rules opencode "$f"
     update_opencode
     add_ollama_opencode
     install_rm_guard_plugin || echo "agent-sandbox: WARNING: couldn't install the rm guard plugin in $(dirname "$f")/plugins" >&2
@@ -801,7 +844,7 @@ prepare_basic() {
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"
     note_earlier_sessions "$agent" "$f"
-    note_sandbox_rules "$f"
+    note_sandbox_rules "$agent" "$f"
 }
 prepare_codex() { prepare_basic codex "$HOME/.codex/AGENTS.md" && add_ollama_codex; }
 prepare_copilot() { prepare_basic copilot "$HOME/.copilot/copilot-instructions.md" && add_ollama_copilot; }

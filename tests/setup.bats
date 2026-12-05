@@ -397,6 +397,8 @@ exit 3
     run_setup = = = 2>/dev/null
     grep -q '^# Working in this sandbox$' "$HOME/.claude/CLAUDE.md"
     grep -q 'never copy an author or email from `git log`' "$HOME/.claude/CLAUDE.md"
+    grep -q 'Stop background tasks with TaskStop, or kill by PID' "$HOME/.claude/CLAUDE.md"
+    grep -q '^- A hook blocks `rm -r` on the project folder' "$HOME/.claude/CLAUDE.md"
 }
 
 @test "commits as the GitHub account's noreply address" {
@@ -474,6 +476,8 @@ MD
 }
 # The "# Working in this sandbox" section of a guidance file, to its end.
 rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
+# The same, without the lines that differ by agent: background tasks and the rm guard.
+shared_rules_of() { rules_of "$1" | grep -v -e 'pkill -f' -e '`rm -r`'; }
 
 @test "launch.sh runs opencode with the user's arguments unchanged" {
     run bash "$stage/launch.sh" --agent opencode -s "ses 1" ''
@@ -513,12 +517,15 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     [ ! -e "$HOME/.claude/sbx-reference.md" ]
 }
 
-@test "OpenCode gets the same sandbox rules as Claude" {
+@test "OpenCode gets Claude's sandbox rules, with its own rm guard and no TaskStop" {
     kit_agents_md
     bash "$stage/setup.sh" --agent opencode 2>/dev/null
     run_setup = = = 2>/dev/null
-    [ -n "$(rules_of "$oc/AGENTS.md")" ]
-    [ "$(rules_of "$oc/AGENTS.md")" = "$(rules_of "$HOME/.claude/CLAUDE.md")" ]
+    [ -n "$(shared_rules_of "$oc/AGENTS.md")" ]
+    [ "$(shared_rules_of "$oc/AGENTS.md")" = "$(shared_rules_of "$HOME/.claude/CLAUDE.md")" ]
+    rules_of "$oc/AGENTS.md" | grep -q '^- A plugin blocks `rm -r` on the project folder.*! rm -rf <path>'
+    rules_of "$oc/AGENTS.md" | grep -q 'Kill background tasks by PID'
+    [ -z "$(rules_of "$oc/AGENTS.md" | grep TaskStop)" ]
 }
 
 @test "OpenCode's guidance is written even when the kit has no AGENTS.md" {
@@ -912,11 +919,22 @@ fake_ollama() {
     mv "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/curl-web"
     cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
 #!/usr/bin/env bash
-out=/dev/stdout fmt="" url="" args=("$@")
+out=/dev/stdout fmt="" url="" data="" args=("$@")
 while [ $# -gt 0 ]; do
-    case "$1" in -o) out=$2; shift 2 ;; -w) fmt=$2; shift 2 ;; -H|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+    case "$1" in -o) out=$2; shift 2 ;; -w) fmt=$2; shift 2 ;; -d|--data) data=$2; shift 2 ;; -H|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
 done
-[[ "$url" == */api/tags ]] || exec "$(dirname "$0")/curl-web" "${args[@]}"
+case "$url" in
+    */api/tags) ;;
+    # /api/show (POST {"model": <name>}) and /api/ps answer from files; none is HTTP 404 (exit 22, as with -f).
+    */api/show|*/api/ps)
+        echo "$url${data:+ $data}" >> "$FAKE_TOOLS_DIR/curl-urls"
+        f="$FAKE_TOOLS_DIR/ollama-ps"
+        [[ "$url" == */api/ps ]] || f="$FAKE_TOOLS_DIR/ollama-show/$(jq -r .model <<< "$data")"
+        [ -f "$f" ] || exit 22
+        cat "$f" > "$out"
+        exit 0 ;;
+    *) exec "$(dirname "$0")/curl-web" "${args[@]}" ;;
+esac
 echo "$url" >> "$FAKE_TOOLS_DIR/curl-urls"
 if [ ! -f "$FAKE_TOOLS_DIR/ollama-status" ]; then
     [ -n "$fmt" ] && printf '000'
@@ -930,6 +948,19 @@ SH
     chmod +x "$BATS_TEST_TMPDIR/bin/curl"
 }
 tags='{"models":[{"name":"qwen3:8b","model":"qwen3:8b"},{"name":"gpt-oss:20b","model":"gpt-oss:20b"}]}'
+# What /api/show says about model $1: its maximum context $2 (in model_info) and, if given,
+# the num_ctx its Modelfile sets, $3.
+ollama_show() {
+    mkdir -p "$FAKE_TOOLS_DIR/ollama-show"
+    jq -n --argjson max "$2" --arg ctx "${3:-}" '{
+        parameters: ("stop                           \"<|im_end|>\"" + (if $ctx != "" then "\nnum_ctx                        " + $ctx else "" end)),
+        model_info: {"general.architecture": "qwen3", "qwen3.context_length": $max}
+    }' > "$FAKE_TOOLS_DIR/ollama-show/$1"
+}
+# What /api/ps says: loaded model $1 runs with context $2.
+ollama_ps() { jq -n --arg m "$1" --argjson c "$2" '{models: [{name: $m, model: $m, context_length: $c}]}' > "$FAKE_TOOLS_DIR/ollama-ps"; }
+# OpenCode's limit for ollama model $1, as "context output", or "none".
+opencode_limit() { jq -r --arg m "$1" '.provider.ollama.models[$m].limit // "none" | if type == "object" then "\(.context) \(.output)" else . end' "$oc/opencode.json"; }
 kit_opencode_json() {
     mkdir -p "$oc"
     echo '{"$schema":"https://opencode.ai/config.json","provider":{"kit":{"name":"Kit"}},"share":"disabled"}' > "$oc/opencode.json"
@@ -940,7 +971,7 @@ kit_opencode_json() {
     kit_opencode_json
     run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
     [ "$status" -eq 0 ]
-    [ "$(cat "$FAKE_TOOLS_DIR/curl-urls")" = http://host.docker.internal:11434/api/tags ]
+    [ "$(grep /api/tags "$FAKE_TOOLS_DIR/curl-urls")" = http://host.docker.internal:11434/api/tags ]
     [ "$(jq -r .provider.ollama.npm "$oc/opencode.json")" = @ai-sdk/openai-compatible ]
     [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://host.docker.internal:11434/v1 ]
     [ "$(jq -r '.provider.ollama.models | keys_unsorted | join(" ")' "$oc/opencode.json")" = "qwen3:8b gpt-oss:20b" ]
@@ -951,11 +982,39 @@ kit_opencode_json() {
     [[ "$output" != *WARNING* ]]
 }
 
+@test "Ollama: OpenCode gets each model's context limit from the num_ctx its Modelfile sets, capped at the model's maximum" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072 65536
+    ollama_show gpt-oss:20b 131072 262144
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(opencode_limit qwen3:8b)" = "65536 16384" ]
+    [ "$(opencode_limit gpt-oss:20b)" = "131072 32768" ]
+    grep -qxF 'http://host.docker.internal:11434/api/show {"model":"qwen3:8b"}' "$FAKE_TOOLS_DIR/curl-urls"
+}
+
+@test "Ollama: without num_ctx, OpenCode's limit is the context a loaded model runs with, and never the maximum alone" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072
+    ollama_show gpt-oss:20b 131072
+    ollama_ps qwen3:8b 8192
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(opencode_limit qwen3:8b)" = "8192 2048" ]
+    [ "$(opencode_limit gpt-oss:20b)" = none ]
+    # A server that tells nothing (no /api/show or /api/ps): no limits, no warning.
+    rm -rf "$FAKE_TOOLS_DIR/ollama-show" "$FAKE_TOOLS_DIR/ollama-ps"
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(opencode_limit qwen3:8b)" = none ]
+    [[ "$output" != *WARNING* ]]
+}
+
 @test "Ollama: 127.0.0.1 is rewritten too, and any other address is used as is" {
     fake_ollama 200 "$tags"
     bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=127.0.0.1:11500 2>/dev/null
     bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=192.168.1.20:11434 2>/dev/null
-    [ "$(cat "$FAKE_TOOLS_DIR/curl-urls")" = "http://host.docker.internal:11500/api/tags
+    [ "$(grep /api/tags "$FAKE_TOOLS_DIR/curl-urls")" = "http://host.docker.internal:11500/api/tags
 http://192.168.1.20:11434/api/tags" ]
     [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://192.168.1.20:11434/v1 ]
 }
@@ -1089,15 +1148,16 @@ ROWS
     ! grep -rqs -i ollama "$HOME/.codex" "$HOME/.copilot" "$HOME/.agents"
 }
 
-@test "launch.sh runs Docker Agent on the Ollama agent file only when prepare wrote one" {
+@test "launch.sh keeps Docker Agent's default agent even when prepare wrote the Ollama one" {
     fake_basic_agents
-    run bash "$stage/launch.sh" --agent docker-agent -p x
-    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [-p] [x]" ]
     mkdir -p "$(dirname "$ollama_agent_file")" && echo '{}' > "$ollama_agent_file"
-    : > "$FAKE_TOOLS_DIR/calls"
     run bash "$stage/launch.sh" --agent docker-agent -p x
     [ "$status" -eq 0 ]
-    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [$ollama_agent_file] [-p] [x]" ]
+    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [-p] [x]" ]
+    # Asked for by its path, as the README says, it is run.
+    : > "$FAKE_TOOLS_DIR/calls"
+    run bash "$stage/launch.sh" --agent docker-agent "$ollama_agent_file"
+    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [$ollama_agent_file]" ]
 }
 
 # ---- Basic agents: codex, copilot, cursor, devin, docker-agent, droid, kiro ----------------
@@ -1166,13 +1226,15 @@ ROWS
     done < <(basic_agents)
 }
 
-@test "each basic agent gets the sandbox rules in its own guidance file, the same text as Claude's" {
+@test "each basic agent gets Claude's sandbox rules in its own guidance file, without its TaskStop and rm guard" {
     run_setup = = = 2>/dev/null
     local id file
     while IFS=$'\t' read -r id file; do
         bash "$stage/setup.sh" --agent "$id" 2>/dev/null
-        [ -n "$(rules_of "$HOME/$file")" ]
-        [ "$(rules_of "$HOME/$file")" = "$(rules_of "$HOME/.claude/CLAUDE.md")" ]
+        [ -n "$(shared_rules_of "$HOME/$file")" ]
+        [ "$(shared_rules_of "$HOME/$file")" = "$(shared_rules_of "$HOME/.claude/CLAUDE.md")" ]
+        rules_of "$HOME/$file" | grep -q 'Kill background tasks by PID'
+        [ -z "$(rules_of "$HOME/$file" | grep -e TaskStop -e '`rm -r`')" ]
     done < <(basic_agents)
 }
 

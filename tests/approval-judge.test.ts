@@ -151,10 +151,16 @@ describe("approval judge", () => {
 
   test("read-only actions aren't judged", async () => {
     const { evaluate, calls } = await judge({ reply: "DENY no" })
-    for (const action of ["read", "glob", "grep", "list", "external_directory"]) {
+    for (const action of ["read", "glob", "grep", "list"]) {
       expect((await evaluate({ action, resources: ["README.md"] })).effect).toBe("allow")
     }
     expect(calls).toHaveLength(0)
+  })
+
+  test("reaching outside the project is judged: it can lead to a write there", async () => {
+    const { evaluate, calls } = await judge({ reply: "DENY outside the project" })
+    expect((await evaluate({ action: "external_directory", resources: ["/etc/*"] })).effect).toBe("deny")
+    expect(calls).toHaveLength(1)
   })
 
   describe("the judging model", () => {
