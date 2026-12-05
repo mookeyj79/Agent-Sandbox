@@ -63,7 +63,7 @@ SBX_MIN=0.51.0
 
 # The agents, in table order, as "<id> <host binary>". The wrappers hold the full table;
 # tests/agents.tsv keeps all three in step.
-AGENT_TABLE=("claude claude")
+AGENT_TABLE=("claude claude" "opencode opencode")
 
 step() { echo "==> $*"; }
 warn() { echo "$TAG: $*" >&2; }
