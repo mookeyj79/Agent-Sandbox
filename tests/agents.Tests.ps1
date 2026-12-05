@@ -4,7 +4,7 @@
 
 BeforeDiscovery {
     $rows = @(Get-Content (Join-Path $PSScriptRoot 'agents.tsv') | Where-Object { $_ -and -not $_.StartsWith('#') } |
-        ForEach-Object { $f = $_ -split "`t"; @{ Id = $f[0]; HostBinary = $f[1]; Defines = $f[2]; Line = $_ } })
+        ForEach-Object { $f = $_ -split "`t"; @{ Id = $f[0]; HostBinary = ($f[1] -split '\|')[0]; HostAlt = @($f[1] -split '\|')[1]; Defines = $f[2]; Line = $_ } })
 }
 
 BeforeAll {
@@ -73,6 +73,18 @@ Describe 'agent-sandbox' {
 }
 
 Describe '<id> and <id>-local' {
+    BeforeAll {
+        # A host binary in folder $Dir that says what it was given.
+        function Set-HostBin([string]$Dir, [string]$Name) {
+            New-Item -ItemType Directory -Force $Dir | Out-Null
+            if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+                Set-Content (Join-Path $Dir "$Name.cmd") "@echo host $Name %*"
+            } else {
+                Set-Content (Join-Path $Dir $Name) "#!/bin/sh`necho host $Name `"`$*`""
+                chmod +x (Join-Path $Dir $Name)
+            }
+        }
+    }
     BeforeEach {
         $savedPath = $env:PATH
         $savedAgents = $env:AGENT_SANDBOX_AGENTS
@@ -81,15 +93,10 @@ Describe '<id> and <id>-local' {
         # A host binary for each agent in the table that says what it was given, on PATH.
         $bin = Join-Path $root 'hostbin'
         New-Item -ItemType Directory -Force $bin | Out-Null
+        # The first of each row's host binaries.
         foreach ($line in Get-AgentRow) {
             # Not $hostBinary: PowerShell names ignore case, so it would overwrite -ForEach's $HostBinary.
-            $binName = ($line -split "`t")[1]
-            if ([IO.Path]::DirectorySeparatorChar -eq '\') {
-                Set-Content (Join-Path $bin "$binName.cmd") "@echo host $binName %*"
-            } else {
-                Set-Content (Join-Path $bin $binName) "#!/bin/sh`necho host $binName `"`$*`""
-                chmod +x (Join-Path $bin $binName)
-            }
+            Set-HostBin $bin ((($line -split "`t")[1] -split '\|')[0])
         }
         $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
         $project = Join-Path $root 'proj'
@@ -127,7 +134,36 @@ Describe '<id> and <id>-local' {
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
         Get-Command $Id -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         Get-Command "$Id-local" -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        & $Id -p hi | Should -Be "host $HostBinary -p hi"
+        if ($Id -eq $HostBinary) { & $Id -p hi | Should -Be "host $HostBinary -p hi" }
+        Get-SbxCall | Should -BeNullOrEmpty
+    }
+
+    It "<Id>-local falls back to the row's next host binary, which may carry arguments" -ForEach @($rows | Where-Object { $_.HostAlt }) {
+        $env:PATH = $savedPath
+        $alt = Join-Path $root 'altbin'
+        Set-HostBin $alt ($HostAlt -split ' ')[0]
+        $env:PATH = $alt + [IO.Path]::PathSeparator + $env:PATH
+        $env:AGENT_SANDBOX_AGENTS = $Id
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        & "$Id-local" -p hi | Should -Be "host $HostAlt -p hi"
+    }
+
+    It 'defines no <id>-local when none of the host binaries is installed' {
+        $env:PATH = $savedPath
+        $env:AGENT_SANDBOX_AGENTS = 'cursor'
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        Get-Command cursor-local -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+
+    It 'CLAUDE_NO_SANDBOX runs the first host binary found' {
+        $env:PATH = $savedPath
+        $alt = Join-Path $root 'altbin'
+        Set-HostBin $alt 'docker'
+        $env:PATH = $alt + [IO.Path]::PathSeparator + $env:PATH
+        $env:AGENT_SANDBOX_AGENTS = 'docker-agent'
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        $env:CLAUDE_NO_SANDBOX = '1'
+        try { & docker-agent run x | Should -Be 'host docker agent run x' } finally { Remove-Item env:CLAUDE_NO_SANDBOX }
         Get-SbxCall | Should -BeNullOrEmpty
     }
 }

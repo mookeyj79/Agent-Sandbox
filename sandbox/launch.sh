@@ -19,7 +19,10 @@ case "$agent" in
     # skips (codex's is in its config instead), so they're given here.
     codex) exec codex "$@" ;;
     copilot) exec copilot --yolo "$@" ;;
+    cursor) exec cursor-agent --yolo "$@" ;;
     devin) exec devin --permission-mode dangerous --respect-workspace-trust=false "$@" ;;
+    docker-agent) exec docker-agent run --yolo "$@" ;;
     droid) exec droid --auto high "$@" ;;
+    kiro) exec kiro-cli chat --trust-all-tools "$@" ;;
     *) echo "agent-sandbox: unknown agent '$agent'; launch.sh can't start it" >&2; exit 2 ;;
 esac

@@ -3,7 +3,7 @@
 
 BeforeDiscovery {
     $rows = @(Get-Content (Join-Path $PSScriptRoot 'agents.tsv') | Where-Object { $_ -and -not $_.StartsWith('#') } |
-        ForEach-Object { $f = $_ -split "`t"; @{ Id = $f[0]; Settings = @($f[4] -split ' ' | Where-Object { $_ }) } })
+        ForEach-Object { $f = $_ -split "`t"; @{ Id = $f[0]; Skills = $f[3]; Settings = @($f[4] -split ' ' | Where-Object { $_ }) } })
 }
 
 BeforeAll {
@@ -104,6 +104,43 @@ Describe 'launch' {
         $name = @(Get-ChildItem $boxes -Name)[0]
         Get-Content -Raw (Join-Path $boxes "$name/status") | Should -Be 'stopped'
         Get-SbxCall | Where-Object { $_ -ceq "rm --force $name" } | Should -BeNullOrEmpty
+    }
+
+    It "copies the host skills store into <Id>'s sandbox before setup only if its row says copy" -ForEach $rows {
+        $skillsStore = Join-Path $env:FAKE_SBX_DIR 'skills-store'
+        Set-FakeFile (Join-Path $skillsStore 'land/SKILL.md') 'hi'
+        New-Item -ItemType Directory -Force (Join-Path $skillsStore 'tdd') | Out-Null
+        agent-sandbox --agent $Id 6>$null
+        $calls = Get-SbxCall
+        $box = (($calls -like 'create --no-input --name *')[0] -split ' ')[3]
+        $copy = [array]::IndexOf($calls, "cp $skillsStore ${box}:/tmp/agent-sandbox/skills")
+        if ($Skills -eq 'copy') {
+            $copy | Should -BeGreaterOrEqual 0
+            $copy | Should -BeLessThan ([array]::IndexOf($calls, "exec $box bash /tmp/agent-sandbox/setup.sh --agent $Id"))
+        } else {
+            $calls -like '*skills*' | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'starts <Id> without a copy when no skills are installed' -ForEach @($rows | Where-Object { $_.Skills -eq 'copy' }) {
+        agent-sandbox --agent $Id 6>$null
+        $calls = Get-SbxCall
+        $calls -like 'skills ls*' | Should -Not -BeNullOrEmpty
+        $calls -like 'cp *:/tmp/agent-sandbox/skills' | Should -BeNullOrEmpty
+        $calls -like '*launch.sh*' | Should -Not -BeNullOrEmpty
+    }
+
+    It "doesn't start <Id> when the skills can't be copied in" -ForEach @($rows | Where-Object { $_.Skills -eq 'copy' }) {
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'skills-store/land/SKILL.md') 'hi'
+        foreach ($fail in 'skills-cp-fails', 'skills-ls-fails') {
+            Set-Content (Join-Path $env:FAKE_SBX_DIR 'calls') ''
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR $fail) ''
+            $out = (agent-sandbox --agent $Id 6>&1) -join "`n"
+            Remove-Item (Join-Path $env:FAKE_SBX_DIR $fail)
+            $out | Should -Match "ERROR: couldn't copy the host's skills into $Id-$key-.*so $Id wasn't started"
+            Get-SbxCall | Where-Object { $_ -like "*setup.sh --agent $Id" } | Should -BeNullOrEmpty
+            Get-SbxCall | Where-Object { $_ -like '*launch.sh*' } | Should -BeNullOrEmpty
+        }
     }
 
     It 'mounts earlier sessions read-only unless turned off' {

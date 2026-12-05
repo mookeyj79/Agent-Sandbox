@@ -93,10 +93,15 @@ Outside a sandbox that prints nothing. OpenCode works the same way: run `opencod
 | [OpenCode](https://opencode.ai) | `opencode` | `opencode`, with a model [judging each action](#opencodes-approval-mode) | Sessions, so `opencode -c` works |
 | Codex | `codex` | `codex`, without approval prompts (set in the sbx kit's config) | Nothing: each sandbox starts with no sessions |
 | GitHub Copilot CLI | `copilot` | `copilot --yolo` | Nothing |
+| Cursor CLI | `cursor` | `cursor-agent --yolo` | Nothing |
 | Devin | `devin` | `devin --permission-mode dangerous --respect-workspace-trust=false` | Nothing |
+| Docker Agent | `docker-agent` | `docker-agent run --yolo` | Nothing |
 | Droid | `droid` | `droid --auto high` | Nothing |
+| Kiro CLI | `kiro` | `kiro-cli chat --trust-all-tools` | Nothing, not even the sign-in |
 
-Every agent gets the same sandbox: the same [skills](#skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions).
+Every agent gets the same sandbox: the same [skills](#skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions). Cursor has no guidance file to put the rules in. sbx doesn't give Docker Agent and Kiro the skills, so the wrapper copies them in at each start.
+
+`cursor` and `kiro` are the Cursor and Kiro IDE launchers on your machine, so they're left alone: run those agents with `agent-sandbox --agent cursor` or `--agent kiro`, or `cursor-local` / `kiro-local` on the host. `cursor-local` runs `cursor-agent`, or `agent` if that's what you have, and `docker-agent-local` falls back to `docker agent` (the Docker Desktop plugin).
 
 ### Signing in
 
@@ -108,10 +113,13 @@ The install signs you in to no agent. Each agent signs in once, and sbx keeps th
 | OpenCode | On the host, before the first `opencode` run: `sbx secret set openai --oauth` to sign in with ChatGPT, or `sbx secret set openai` for an OpenAI API key. Without it, OpenCode starts signed out. |
 | Codex | On the host: `sbx secret set openai --oauth` for a ChatGPT plan, or `sbx secret set openai` for an API key. |
 | Copilot | It should use the GitHub sign-in the install stored. Your GitHub account needs Copilot access. |
+| Cursor | On the host: `sbx secret set cursor` with a Cursor API key, or sign in when Cursor asks in the first sandbox. |
 | Devin | Sign in when Devin asks in the first sandbox, by opening the URL it prints. |
+| Docker Agent | On the host, an API key for the model provider, such as `sbx secret set anthropic` or `sbx secret set openai`. A Claude subscription doesn't work. |
 | Droid | On the host: `sbx secret set droid` with a Factory API key, or sign in when Droid asks in the first sandbox. |
+| Kiro | A device sign-in inside the sandbox (`kiro-cli login`). sbx keeps no Kiro sign-in, and the sandbox is deleted on exit, so expect to sign in at every start. |
 
-The Codex, Copilot, Devin and Droid sign-ins haven't been tried on a real install yet. If one doesn't work as described, please [open an issue](https://github.com/mookeyj79/Claude-Sandbox/issues).
+The Codex, Copilot, Cursor, Devin, Docker Agent, Droid and Kiro sign-ins haven't been tried on a real install yet. If one doesn't work as described, please [open an issue](https://github.com/mookeyj79/Claude-Sandbox/issues).
 
 ### Choosing agents
 
@@ -293,7 +301,7 @@ Each run of an agent:
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set, installs the `rm -r` guard and plan-usage plugins and, in `auto` [approval mode](#opencodes-approval-mode), the approval plugin. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent (and, for Docker Agent and Kiro, sbx's skills), then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set, installs the `rm -r` guard and plan-usage plugins and, in `auto` [approval mode](#opencodes-approval-mode), the approval plugin. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 

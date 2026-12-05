@@ -64,6 +64,7 @@ host_binaries() {
     local id host rest
     while IFS=$'\t' read -r id host rest; do
         case "$id" in '#'*|'') continue ;; esac
+        host=${host%%|*}   # the first of the row's host binaries, which install looks for
         printf '#!/bin/sh\n' >"$FAKE_TOOLS_DIR/bin/$host"; chmod +x "$FAKE_TOOLS_DIR/bin/$host"
     done <"$REPO_ROOT/tests/agents.tsv"
 }
@@ -471,6 +472,17 @@ nowhere() {
     install
     [[ "$output" == *"Enter keeps claude,later"* ]]
     [ "$(agents_in "$HOME/.bashrc")" = claude,later ]
+}
+
+@test "choosing cursor or kiro says it gets no plain command, and how to run it" {
+    ready
+    install --agents claude,cursor,kiro
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"cursor has no plain 'cursor' command, which stays your IDE's; run it with: agent-sandbox --agent cursor (or cursor-local on this machine)"* ]]
+    [[ "$output" == *"kiro has no plain 'kiro' command"*"agent-sandbox --agent kiro (or kiro-local"* ]]
+    install --agents claude,codex
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"no plain"* ]]
 }
 
 @test "--agents replaces the set and skips the prompt" {

@@ -15,6 +15,10 @@ All state lives under $FAKE_SBX_DIR:
                              missing: not installed, so `sbx skills rm <name>` fails with
                                the real "is not installed" message
   skill-<owner>__<repo>      the same, for `sbx skills add <owner>/<repo>` without --skill
+  skills-store/<skill>/...   the host skills store: `sbx skills ls` lists each folder in it, with
+                               this folder as its STORE (none: no skills installed)
+  skills-ls-fails            if present, `sbx skills ls` fails
+  skills-cp-fails            if present, `sbx cp` to a sandbox's /tmp/agent-sandbox/skills fails
   create-fails-with-mounts   if present, `sbx create` with extra mounts fails
   workspace-sensitive        if present, `sbx create` refuses the workspace, as real sbx does when it
                                holds sbx's own state (the home folder or above)
@@ -83,6 +87,9 @@ def cmd_cp(src, dst):
                     or os.path.exists(os.path.join(SANDBOXES, box, "fail-cp"))):
             print(f"cp failed: {box}", file=sys.stderr)
             return 1
+    if d_box and dst.endswith(":/tmp/agent-sandbox/skills") and os.path.exists(os.path.join(STATE, "skills-cp-fails")):
+        print(f"cp failed: {dst}", file=sys.stderr)
+        return 1
     if not os.path.exists(s):
         print(f"no such file: {src}", file=sys.stderr)
         return 1
@@ -121,6 +128,18 @@ def cmd_ls(args):
 
 def cmd_skills(args):
     if args[:1] == ["update"]:
+        return 0
+    if args[:1] in (["ls"], ["list"]):
+        if os.path.exists(os.path.join(STATE, "skills-ls-fails")):
+            print("error: skills store unavailable", file=sys.stderr)
+            return 1
+        # Layout of the real table (docs/sbx-cli.md), including the leading blank line.
+        store = os.path.join(STATE, "skills-store")
+        print()
+        print(f"  {'SKILL':<33} STORE")
+        if os.path.isdir(store):
+            for skill in sorted(os.listdir(store)):
+                print(f"  {skill:<33} {store}")
         return 0
     if args[:1] in (["rm"], ["remove"], ["delete"]):
         names = [a for a in args[1:] if not a.startswith("-")]
