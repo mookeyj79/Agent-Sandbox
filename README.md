@@ -126,7 +126,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 - **Your Claude defaults:** Opus, medium effort, auto permission mode.
 - **A guard on `rm -r` in Claude:** a hook stops Claude from recursively deleting the project folder, a folder at its top, or a git repo inside it.
 - **Commits as your GitHub noreply address**, so a push is never rejected for publishing a private email. Setup reads the account with `gh api user` and leaves an identity you already set.
-- **Chromium, ShellCheck, Python 3, PowerShell (`pwsh`) and [prek](https://github.com/j178/prek) installed** in every sandbox before the agent starts, with `pre-commit` running prek so hooks set up elsewhere still work (about a minute, alongside the Claude Code update in a Claude sandbox). If an install fails, the launch says so and how to retry.
+- **Chromium, ShellCheck, Python 3, PowerShell (`pwsh`) and [prek](https://github.com/j178/prek) installed** in every sandbox before the agent starts, with `pre-commit` running prek so hooks set up elsewhere still work (about a minute, alongside the agent's own update). If an install fails, the launch says so and how to retry.
 - **Skills installed for you:** [Matt Pocock's skills](https://github.com/mattpocock/skills) and this repo's own [`/clean-git`](skills/clean-git/SKILL.md), [`/clean-repo`](skills/clean-repo/SKILL.md), [`/clean-docs`](skills/clean-docs/SKILL.md), [`/create-human-guide`](skills/create-human-guide/SKILL.md), [`/land`](skills/land/SKILL.md) and [`/update-readme`](skills/update-readme/SKILL.md), refreshed daily, in every agent.
 
 ## Usage
@@ -226,7 +226,7 @@ Each run of an agent:
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent, then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it updates OpenCode to the newest 2.x. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
@@ -241,7 +241,7 @@ Each run of an agent:
 
 - **Skills** update automatically: the wrapper runs `sbx skills update` in the background at most once a day. To update now: `sbx skills update`.
 - **Claude Code** updates inside each sandbox before it starts, so a new session is already on the latest version. If the update fails, Claude starts on the image's version.
-- **OpenCode** runs the version in sbx's image, which a newer image brings.
+- **OpenCode** updates inside each sandbox before it starts, to the newest 2.x (never to a new major version). If the update fails, OpenCode starts on the image's version.
 - **`sbx`:**
   - Windows: `winget upgrade Docker.sbx`
   - Ubuntu: `sudo apt update && sudo apt upgrade docker-sbx`
@@ -264,7 +264,7 @@ The shims and the old names go away in a later release.
 
 - **Host agent config isn't used:** your host's `~/.claude` (global settings, status line, plugins, MCP servers, memory) and OpenCode config stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) *is* used.
 - **Separate history:** `--resume` doesn't mix host and sandboxed sessions, or sessions from different folders. Agents can still [read them](#earlier-sessions).
-- **OpenCode, for now:** its sessions aren't saved, so `opencode -c` starts fresh in each sandbox. There's no `rm -r` guard, and OpenCode isn't updated at start.
+- **OpenCode, for now:** its sessions aren't saved, so `opencode -c` starts fresh in each sandbox. There's no `rm -r` guard.
 - **Pasting images** is off by default. Turn it on with `sbx settings set clipboard.imagePaste true`.
 - **Linux only inside:** Windows tools (`powershell.exe`, host `.exe` files) aren't available. PowerShell 7 for Linux (`pwsh`) is.
 - **Blocked traffic:** local-network UDP (mDNS/SSDP) and ICMP (`ping`).
