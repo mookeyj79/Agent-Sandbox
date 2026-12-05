@@ -432,6 +432,62 @@ add_ollama_opencode() {
         { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so OpenCode starts without it" >&2; }
 }
 
+# Codex's provider, at <server>/v1 on the Responses API, in its config.toml. `ollama` is a
+# reserved built-in id Codex refuses to load, so it is agent-sandbox-ollama. Codex keeps no
+# model list, so the server's models go in a comment for the user to pick from with -m.
+add_ollama_codex() {
+    local f="$HOME/.codex/config.toml" id=agent-sandbox-ollama
+    probe_ollama Codex || return 0
+    { mkdir -p "$(dirname "$f")" && touch "$f" &&
+        # The config without an earlier copy of the provider or trailing blank lines, then one
+        # blank line before the provider.
+        awk -v t="[model_providers.$id]" '/^\[/ { skip = ($0 == t) }
+            !skip { if ($0 == "") { blank++; next } while (blank) { print ""; blank-- } print; kept = 1 }
+            END { if (kept) print "" }' "$f" > "$f.tmp" &&
+        printf '[model_providers.%s]\n# Models on the server: %s. Use one with: codex -c model_provider=%s -m <model>\nname = "Ollama"\nbase_url = "%s/v1"\nwire_api = "responses"\n' \
+            "$id" "$(paste -sd, - <<< "$ollama_models" | sed 's/,/, /g')" "$id" "$ollama_url" >> "$f.tmp" &&
+        mv "$f.tmp" "$f"; } ||
+        { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the Ollama provider to $f, so Codex starts without it" >&2; }
+}
+
+# Copilot's ollama provider in its providers.json (BYOK), on chat completions (Ollama's
+# Responses API failed with Copilot in host check #91), with the server's models, used as
+# --model ollama/<model>. Any ollama entries from before are replaced; the user's own stay.
+add_ollama_copilot() {
+    local f="$HOME/.copilot/providers.json"
+    probe_ollama Copilot || return 0
+    { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
+        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" '
+            .providers = ([.providers[]? | select(.name != "ollama")]
+                + [{name: "ollama", type: "openai", baseUrl: $url, wireApi: "completions"}])
+          | .models = ([.models[]? | select(.provider != "ollama")]
+                + [$models | split("\n")[] | select(. != "") | {id: ., provider: "ollama"}])
+        ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } ||
+        { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so Copilot starts without it" >&2; }
+}
+
+# Docker Agent has no user config to add a provider to, so it gets an agent file listing the
+# server's models, its agent on the first one; launch.sh runs that file when it exists. Written
+# as JSON, which is also YAML, so the model names need no YAML quoting.
+add_ollama_docker_agent() {
+    local f="$HOME/.agents/ollama.yaml"
+    probe_ollama "Docker Agent" || return 0
+    { mkdir -p "$(dirname "$f")" &&
+        jq -n --arg url "$ollama_url/v1" --arg models "$ollama_models" '
+            [$models | split("\n")[] | select(. != "")] as $names
+          | ($names | map({key: (gsub("[^A-Za-z0-9._-]"; "-")), value: .})) as $keys
+          | {
+                models: ($keys | map({key: .key, value: {provider: "ollama", model: .value, base_url: $url}}) | from_entries),
+                agents: {root: {
+                    model: $keys[0].key,
+                    description: "Docker Agent on an Ollama model",
+                    instruction: "You are a coding agent. Use your tools to read, change and run the code in the working directory, and follow the guidance in ~/AGENTS.md.",
+                    toolsets: [{type: "filesystem"}, {type: "shell"}, {type: "think"}, {type: "todo"}]
+                }}
+            }' > "$f.tmp" && mv "$f.tmp" "$f"; } ||
+        { rm -f "$f" "$f.tmp"; echo "agent-sandbox: WARNING: couldn't write the Ollama agent file $f, so Docker Agent starts without it" >&2; }
+}
+
 # ---- Claude -------------------------------------------------------------------------------
 # Claude's own prepare steps, run alongside the tooling install. Fails if Claude mustn't start.
 prepare_claude() {
@@ -719,7 +775,8 @@ save_claude_subscription() {
 # ---- Basic agents: Codex, Copilot, Devin, Droid -------------------------------------------
 # Agents with no history store, update at start or rm guard: their prepare step only adds the
 # guidance to the agent's global guidance file $2 (agent $1), after cutting down any sbx guidance
-# the kit put there. They have no save step, so --save writes nothing.
+# the kit put there (and, for Codex, Copilot and Docker Agent, Ollama when it is set). They have
+# no save step, so --save writes nothing.
 prepare_basic() {
     local agent="$1" f="$2"
     mkdir -p "$(dirname "$f")" || { echo "agent-sandbox: couldn't make $(dirname "$f")" >&2; return 1; }
@@ -728,8 +785,8 @@ prepare_basic() {
     note_earlier_sessions "$agent" "$f"
     note_sandbox_rules "$f"
 }
-prepare_codex() { prepare_basic codex "$HOME/.codex/AGENTS.md"; }
-prepare_copilot() { prepare_basic copilot "$HOME/.copilot/copilot-instructions.md"; }
+prepare_codex() { prepare_basic codex "$HOME/.codex/AGENTS.md" && add_ollama_codex; }
+prepare_copilot() { prepare_basic copilot "$HOME/.copilot/copilot-instructions.md" && add_ollama_copilot; }
 prepare_devin() { prepare_basic devin "${XDG_CONFIG_HOME:-$HOME/.config}/devin/AGENTS.md"; }
 prepare_droid() { prepare_basic droid "$HOME/.factory/AGENTS.md"; }
 
@@ -745,7 +802,7 @@ place_skills() {
 }
 # Hyphenated, as the main step calls prepare_<id>; bash allows it.
 prepare_docker-agent() {
-    place_skills "$HOME/.agents/skills" && prepare_basic docker-agent "$HOME/AGENTS.md"
+    place_skills "$HOME/.agents/skills" && prepare_basic docker-agent "$HOME/AGENTS.md" && add_ollama_docker_agent
 }
 prepare_kiro() {
     place_skills "$HOME/.kiro/skills" && prepare_basic kiro "$HOME/.kiro/steering/AGENTS.md"

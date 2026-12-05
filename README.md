@@ -172,7 +172,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_CLAUDE_MODEL` | `opus` | Claude's model: any model alias or ID. |
 | `AGENT_SANDBOX_CLAUDE_EFFORT` | `medium` | Claude's effort: `low`, `medium`, `high`, ... |
 | `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE` | `auto` | Claude's permission mode: `auto`, `bypassPermissions`, `default`, `acceptEdits` or `plan`. |
-| `AGENT_SANDBOX_OLLAMA` | unset | OpenCode only: an [Ollama](#ollama-opencode) server's `host:port`, such as `localhost:11434`, whose models OpenCode can use. |
+| `AGENT_SANDBOX_OLLAMA` | unset | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](#ollama) server's `host:port`, such as `localhost:11434`, whose models the agent can use. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `CLAUDE_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
@@ -207,15 +207,24 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 
 **Why auto and not bypass?** The sandbox protects your machine, but your project folder is mounted read-write and GitHub is reachable. Auto mode runs routine work without prompts and still blocks risky actions like deleting the project or force-pushing. Choose `bypassPermissions` only if your work is always committed and pushed.
 
-### Ollama (OpenCode)
+### Ollama
 
-OpenCode can use models from an [Ollama](https://ollama.com) server. Point it at the server in your profile:
+OpenCode, Codex, Copilot and Docker Agent can use models from an [Ollama](https://ollama.com) server. Point them at the server in your profile:
 
 ```powershell
 $env:AGENT_SANDBOX_OLLAMA = 'localhost:11434'   # bash: export AGENT_SANDBOX_OLLAMA=localhost:11434
 ```
 
-Each new OpenCode sandbox then asks the server for its models and adds an `ollama` provider listing them, beside OpenCode's other providers. Pick one with `/models` or `opencode -m ollama/<model>`. Your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If the server doesn't answer, OpenCode starts anyway, without the provider, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
+Each new sandbox for one of these agents then asks the server for its models and sets the agent up to use them:
+
+| Agent | What it gets | Using a model |
+|---|---|---|
+| OpenCode | An `ollama` provider listing the models, beside its other providers | `/models`, or `opencode -m ollama/<model>` |
+| Codex | An `agent-sandbox-ollama` provider in `~/.codex/config.toml` (Codex reserves the name `ollama`), with the models listed in a comment | `codex -c model_provider=agent-sandbox-ollama -m <model>` |
+| Copilot | An `ollama` provider and the models in `~/.copilot/providers.json` | `copilot --model ollama/<model>` |
+| Docker Agent | An agent file, `~/.agents/ollama.yaml`, listing the models, which `docker-agent` then runs instead of its default agent | `docker-agent` starts on the first model the server lists |
+
+Otherwise your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If the server doesn't answer, the agent starts anyway, without Ollama, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
 
 **Context:** Ollama's default context (4096 tokens) is too small for a coding agent. Give the server 64k or more, for example by starting it with `OLLAMA_CONTEXT_LENGTH=65536`.
 
@@ -284,7 +293,7 @@ Each run of an agent:
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart. The random id lets several windows share a folder.
    Then, at most once a day, it deletes every image no sandbox uses, running or stopped. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. The new sandbox's own image is in use by then, so it's kept.
-3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent (and, for Docker Agent and Kiro, sbx's skills), then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama-opencode) server's models when `AGENT_SANDBOX_OLLAMA` is set and installs the `rm -r` guard and plan-usage plugins. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
+3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent (and, for Docker Agent and Kiro, sbx's skills), then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs Chromium, ShellCheck, Python 3, PowerShell and prek, and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama) server's models when `AGENT_SANDBOX_OLLAMA` is set (as it does for Codex, Copilot and Docker Agent) and installs the `rm -r` guard and plan-usage plugins. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
@@ -335,7 +344,7 @@ The shims and the old names go away in a later release.
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
 | `claude-sandbox.ps1`, `claude-sandbox.sh` | Shims for profiles that still load the old names (see [Moving from Claude-Sandbox](#moving-from-claude-sandbox)) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
-| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`; `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md`, `~/.copilot/copilot-instructions.md`, `~/.config/devin/AGENTS.md` or `~/.factory/AGENTS.md` for the other agents) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode when one is set, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
+| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`; `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md`, `~/.copilot/copilot-instructions.md`, `~/.config/devin/AGENTS.md` or `~/.factory/AGENTS.md` for the other agents) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode, Codex, Copilot or Docker Agent when one is set, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
 | `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |
 | `sandbox/guard-rm.py`, `sandbox/guard-rm.ts` | The `rm -r` guard: the check itself, and the OpenCode plugin that runs it before each shell call |
 | `sandbox/plan-usage/` | OpenCode's plan-usage plugin: the server part reads the numbers (Claude's from each reply, ChatGPT's from `chatgpt.com`, at most once a minute and only while a session runs), the TUI part shows them in the prompt footer |

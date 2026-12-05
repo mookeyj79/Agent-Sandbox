@@ -82,11 +82,11 @@ _agent_sandbox_agent() {
         claude) printf '%s\t%s\t%s\t%s' claude yes kit \
                     "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
         opencode) printf '%s\t%s\t%s\t%s' opencode yes kit "AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
-        codex) printf '%s\t%s\t%s\t%s' codex yes kit "" ;;
-        copilot) printf '%s\t%s\t%s\t%s' copilot yes kit "" ;;
+        codex) printf '%s\t%s\t%s\t%s' codex yes kit AGENT_SANDBOX_OLLAMA ;;
+        copilot) printf '%s\t%s\t%s\t%s' copilot yes kit AGENT_SANDBOX_OLLAMA ;;
         cursor) printf '%s\t%s\t%s\t%s' "cursor-agent|agent" no kit "" ;;
         devin) printf '%s\t%s\t%s\t%s' devin yes kit "" ;;
-        docker-agent) printf '%s\t%s\t%s\t%s' "docker-agent|docker agent" yes copy "" ;;
+        docker-agent) printf '%s\t%s\t%s\t%s' "docker-agent|docker agent" yes copy AGENT_SANDBOX_OLLAMA ;;
         droid) printf '%s\t%s\t%s\t%s' droid yes kit "" ;;
         kiro) printf '%s\t%s\t%s\t%s' kiro-cli no copy "" ;;
         *) return 1 ;;
