@@ -672,7 +672,12 @@ prepare_claude_subscription() {
         return 0
     fi
     # Updated alongside the steps below, and saved by close for the next sandbox when it changed.
-    timeout 180 "$HOME/.local/bin/claude" update >/dev/null 2>&1 &
+    # Stock macOS, where the tests also run, has no timeout(1).
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 180 "$HOME/.local/bin/claude" update >/dev/null 2>&1 &
+    else
+        "$HOME/.local/bin/claude" update >/dev/null 2>&1 &
+    fi
     update_pid=$!
     mkdir -p "$(dirname "$cfg")"
     [ -s "$cfg" ] || echo '{}' > "$cfg"
