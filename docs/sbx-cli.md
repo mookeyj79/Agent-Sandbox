@@ -528,6 +528,18 @@ Through `claude-agent` (connected with `OPENCODE_CLAUDE_PATH` set to that wrappe
 
 What the `claude` kit's credentials file and variables hold wasn't captured (that step of the check failed). The small file and the failed refresh suggest it holds a stand-in that sbx's proxy swaps for the real token only in a `claude` sandbox. So in an `opencode` sandbox, `claude` needs its own `claude auth login` (see [Claude in an `opencode` sandbox](#claude-in-an-opencode-sandbox)).
 
+## A host service through `host.docker.internal` (Ollama)
+
+Captured with sbx 0.55 on Windows, Ollama 0.40.19 on the host at `localhost:11434` ([#91](https://github.com/mookeyj79/Claude-Sandbox/issues/91)). From every kit, with no policy change, `curl http://host.docker.internal:11434/api/tags` answers HTTP 200 in under 0.1 s with Ollama's `{"models":[{"name":"qwen3:8b",...}]}`.
+
+**With the server stopped, the sbx proxy answers itself**, with HTTP 502, and curl exits 0:
+
+```
+sbx proxy: upstream request to localhost:11434 failed: dial tcp [::1]:11434: connectex: No connection could be made because the target machine actively refused it.
+```
+
+So `sandbox/setup.sh` treats anything but HTTP 200 as a dead server, and quotes the body in its warning.
+
 ## Not captured yet
 
 The wrappers also call these. Their behaviour is known only from the wrappers working in practice, not from captured `--help` or error output:

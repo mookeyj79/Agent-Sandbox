@@ -531,3 +531,94 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     [ -d "$stage/out" ]
     [ -z "$(ls -A "$stage/out")" ]
 }
+
+# ---- Ollama -------------------------------------------------------------------------------
+# A stand-in Ollama server behind curl. With a status, curl gets that HTTP status and body (the
+# sbx proxy answers a dead server with 502); without one, nothing answers (curl exits 7). Each
+# URL asked for is logged to $FAKE_TOOLS_DIR/curl-urls.
+fake_ollama() {
+    [ $# -gt 0 ] && printf '%s' "$1" > "$FAKE_TOOLS_DIR/ollama-status"
+    [ $# -gt 1 ] && printf '%s' "$2" > "$FAKE_TOOLS_DIR/ollama-body"
+    cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
+#!/usr/bin/env bash
+out=/dev/stdout fmt="" url=""
+while [ $# -gt 0 ]; do
+    case "$1" in -o) out=$2; shift 2 ;; -w) fmt=$2; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+done
+echo "$url" >> "$FAKE_TOOLS_DIR/curl-urls"
+if [ ! -f "$FAKE_TOOLS_DIR/ollama-status" ]; then
+    [ -n "$fmt" ] && printf '000'
+    echo "curl: (7) Failed to connect" >&2
+    exit 7
+fi
+cat "$FAKE_TOOLS_DIR/ollama-body" > "$out" 2>/dev/null
+[ -n "$fmt" ] && cat "$FAKE_TOOLS_DIR/ollama-status"
+exit 0
+SH
+    chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+}
+tags='{"models":[{"name":"qwen3:8b","model":"qwen3:8b"},{"name":"gpt-oss:20b","model":"gpt-oss:20b"}]}'
+kit_opencode_json() {
+    mkdir -p "$oc"
+    echo '{"$schema":"https://opencode.ai/config.json","provider":{"kit":{"name":"Kit"}},"share":"disabled"}' > "$oc/opencode.json"
+}
+
+@test "Ollama: localhost becomes host.docker.internal, and on 200 OpenCode gets an ollama provider listing its models" {
+    fake_ollama 200 "$tags"
+    kit_opencode_json
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(cat "$FAKE_TOOLS_DIR/curl-urls")" = http://host.docker.internal:11434/api/tags ]
+    [ "$(jq -r .provider.ollama.npm "$oc/opencode.json")" = @ai-sdk/openai-compatible ]
+    [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://host.docker.internal:11434/v1 ]
+    [ "$(jq -r '.provider.ollama.models | keys_unsorted | join(" ")' "$oc/opencode.json")" = "qwen3:8b gpt-oss:20b" ]
+    # Beside the kit's own providers and settings; no default model set.
+    [ "$(jq -r .provider.kit.name "$oc/opencode.json")" = Kit ]
+    [ "$(jq -r .share "$oc/opencode.json")" = disabled ]
+    [ "$(jq -r '.model // "none"' "$oc/opencode.json")" = none ]
+    [[ "$output" != *WARNING* ]]
+}
+
+@test "Ollama: 127.0.0.1 is rewritten too, and any other address is used as is" {
+    fake_ollama 200 "$tags"
+    bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=127.0.0.1:11500 2>/dev/null
+    bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=192.168.1.20:11434 2>/dev/null
+    [ "$(cat "$FAKE_TOOLS_DIR/curl-urls")" = "http://host.docker.internal:11500/api/tags
+http://192.168.1.20:11434/api/tags" ]
+    [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://192.168.1.20:11434/v1 ]
+}
+
+@test "Ollama: unset, set but empty, or 'unset' does nothing" {
+    fake_ollama 200 "$tags"
+    kit_opencode_json
+    cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+    for s in AGENT_SANDBOX_OLLAMA- AGENT_SANDBOX_OLLAMA= AGENT_SANDBOX_OLLAMA=unset; do
+        run bash "$stage/setup.sh" --agent opencode "$s"
+        [ "$status" -eq 0 ]
+        [[ "$output" != *Ollama* ]]
+    done
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ ! -e "$FAKE_TOOLS_DIR/curl-urls" ]
+    cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "Ollama: a dead server (502 from the sbx proxy) warns once, adds no provider and OpenCode starts anyway" {
+    fake_ollama 502 'sbx proxy: upstream request to localhost:11434 failed: dial tcp [::1]:11434: connect: connection refused'
+    kit_opencode_json
+    cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"agent-sandbox: WARNING: "*"http://host.docker.internal:11434"*"HTTP 502"*"connection refused"*"OpenCode starts without"* ]]
+    cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "Ollama: no answer at all warns once, adds no provider and OpenCode starts anyway" {
+    fake_ollama
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"agent-sandbox: WARNING: "*"no answer from the Ollama server at http://host.docker.internal:11434"* ]]
+    [ "$(jq -r '.provider.ollama // "none"' "$oc/opencode.json" 2>/dev/null || echo none)" = none ]
+}

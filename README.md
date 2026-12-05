@@ -125,6 +125,25 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 
 **Why auto and not bypass?** The sandbox protects your machine, but your project folder is mounted read-write and GitHub is reachable. Auto mode runs routine work without prompts and still blocks risky actions like deleting the project or force-pushing. Choose `bypassPermissions` only if your work is always committed and pushed.
 
+### Ollama (OpenCode)
+
+OpenCode can use models from an [Ollama](https://ollama.com) server. Point it at the server in your profile:
+
+```powershell
+$env:AGENT_SANDBOX_OLLAMA = 'localhost:11434'   # bash: export AGENT_SANDBOX_OLLAMA=localhost:11434
+```
+
+Each new OpenCode sandbox then asks the server for its models and adds an `ollama` provider listing them, beside OpenCode's other providers. Pick one with `/models` or `opencode -m ollama/<model>`. Your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If the server doesn't answer, OpenCode starts anyway, without the provider, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
+
+**Context:** Ollama's default context (4096 tokens) is too small for a coding agent. Give the server 64k or more, for example by starting it with `OLLAMA_CONTEXT_LENGTH=65536`.
+
+**A server on another machine** is blocked by the private-range denies in [`NETWORK-POLICY.md`](NETWORK-POLICY.md). There are two ways to reach it:
+
+1. **Forward a port on your machine (keeps the denies).** Forward `localhost:11434` to the server, and leave the setting at `localhost:11434`:
+   - Windows (admin PowerShell): `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=11434 connectaddress=192.168.1.20 connectport=11434`
+   - Linux/macOS: `socat TCP-LISTEN:11434,bind=127.0.0.1,fork,reuseaddr TCP:192.168.1.20:11434`, or `ssh -N -L 11434:localhost:11434 you@192.168.1.20`
+2. **Remove the deny for its range**, such as `sbx policy rm network --resource 192.168.0.0/16`, and set `AGENT_SANDBOX_OLLAMA=192.168.1.20:11434`. This opens the whole range to every sandbox.
+
 ## Skills
 
 There's nothing to set up. The first time you run `claude`, the wrapper installs these into `sbx`, so every sandbox has them:
