@@ -71,6 +71,17 @@ Outside a sandbox that prints nothing. More ways to tell:
 | `! whoami` inside Claude | `agent` | your username |
 | `sbx ls` in another terminal | sandbox listed as `● running` | nothing |
 
+### Other agents
+
+Choose an agent at install, then run it by its id in a project folder (`codex`, `copilot`, `devin`, `droid`), or with `agent-sandbox --agent <id>` from a script. These run without approval prompts, with the same skills, tooling and sandbox rules as Claude, but keep no history between sandboxes. Each signs in once:
+
+| Agent | Sign-in |
+|---|---|
+| Codex | On the host: `sbx secret set openai --oauth` for a ChatGPT plan, or `sbx secret set openai` for an API key. |
+| Copilot | Nothing more: it uses the GitHub sign-in the install stored. Your GitHub account needs Copilot access. |
+| Devin | Sign in when Devin asks in the first sandbox, by opening the URL it prints. Later sandboxes start signed in. |
+| Droid | On the host: `sbx secret set droid` with a Factory API key, or sign in when Droid asks in the first sandbox. |
+
 ## What you get
 
 - **Same commands:** `claude`, `claude --resume`, `claude -c`, `claude "fix the bug"`, ...
@@ -203,7 +214,7 @@ Each `claude` run:
 | `agent-sandbox.ps1` | PowerShell wrapper (Windows) |
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
-| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`, or `~/.config/opencode/AGENTS.md` for OpenCode) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
+| `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`; `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md`, `~/.copilot/copilot-instructions.md`, `~/.config/devin/AGENTS.md` or `~/.factory/AGENTS.md` for the other agents) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
 | `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |
 | `skills/` | Skills this repo adds to every sandbox, installed by the wrappers on the first run after each one appears |

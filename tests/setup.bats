@@ -531,3 +531,123 @@ rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
     [ -d "$stage/out" ]
     [ -z "$(ls -A "$stage/out")" ]
 }
+
+# ---- Basic agents: codex, copilot, devin, droid -------------------------------------------
+
+# Each basic agent and its global guidance file, under the fake HOME.
+basic_agents() {
+    printf '%s\t%s\n' \
+        codex .codex/AGENTS.md \
+        copilot .copilot/copilot-instructions.md \
+        devin .config/devin/AGENTS.md \
+        droid .factory/AGENTS.md
+}
+# Fake CLIs for the basic agents, logging to $FAKE_TOOLS_DIR/calls like the fake opencode.
+fake_basic_agents() {
+    local id rest
+    while IFS=$'\t' read -r id rest; do
+        ln -s "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/$id"
+    done < <(basic_agents)
+}
+
+@test "launch.sh starts each basic agent with its no-prompt flag, then the user's arguments" {
+    fake_basic_agents
+    local id want
+    while IFS=$'\t' read -r id want; do
+        : > "$FAKE_TOOLS_DIR/calls"
+        run bash "$stage/launch.sh" --agent "$id" -p "two words" ''
+        [ "$status" -eq 0 ]
+        [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "$want [-p] [two words] []" ]
+    done <<'ROWS'
+codex	codex
+copilot	copilot [--yolo]
+devin	devin [--permission-mode] [dangerous] [--respect-workspace-trust=false]
+droid	droid [--auto] [high]
+ROWS
+}
+
+@test "each basic agent's prepare runs the shared steps and leaves Claude's files alone" {
+    local id rest
+    while IFS=$'\t' read -r id rest; do
+        rm -rf "$HOME/.gitconfig" "$HOME/.config/git"
+        run bash "$stage/setup.sh" --agent "$id"
+        [ "$status" -eq 0 ]
+        [ "$(git config --global user.email)" = "123+octo@users.noreply.github.com" ]
+        [ "$(cat "$HOME/.config/git/ignore")" = /shim-start.lock ]
+        [ ! -e "$HOME/.claude/CLAUDE.md" ]
+        [ "$(setting .model)" = keep-me ]
+        [ ! -e "$HOME/.claude/guard-rm.py" ]
+    done < <(basic_agents)
+}
+
+@test "each basic agent's prepare installs Python where the kit lacks it" {
+    stub_installer
+    local id rest
+    while IFS=$'\t' read -r id rest; do
+        : > "$BATS_TEST_TMPDIR/sudo.log"
+        run bash "$stage/setup.sh" --agent "$id"
+        [ "$status" -eq 0 ]
+        [ "$(tools_result)" = "exit status 0" ]
+        grep -q 'chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
+    done < <(basic_agents)
+}
+
+@test "each basic agent gets the sandbox rules in its own guidance file, the same text as Claude's" {
+    run_setup = = = 2>/dev/null
+    local id file
+    while IFS=$'\t' read -r id file; do
+        bash "$stage/setup.sh" --agent "$id" 2>/dev/null
+        [ -n "$(rules_of "$HOME/$file")" ]
+        [ "$(rules_of "$HOME/$file")" = "$(rules_of "$HOME/.claude/CLAUDE.md")" ]
+    done < <(basic_agents)
+}
+
+@test "a kit's guidance in a basic agent's file is cut down like Claude's, and kept" {
+    local id file
+    while IFS=$'\t' read -r id file; do
+        oc="$(dirname "$HOME/$file")"
+        kit_agents_md
+        [ "$oc/AGENTS.md" = "$HOME/$file" ] || mv "$oc/AGENTS.md" "$HOME/$file"
+        bash "$stage/setup.sh" --agent "$id" 2>/dev/null
+        run cat "$HOME/$file"
+        [[ "$output" == *"first copy"*"first env"* ]]
+        [[ "$output" != *"second copy"* ]]
+        [[ "$output" != *"net body"* ]]
+        [[ "$output" == *"Moved to \`~/${file%/*}/sbx-reference.md\`."* ]]
+        [[ "$output" == *"<!-- sbx:guidance end -->"*"kit note"*"# Working in this sandbox"* ]]
+    done < <(basic_agents)
+}
+
+@test "tells each basic agent about the earlier-session mounts, with no resume line of its own" {
+    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history" "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-host"
+    local h="$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history" id file
+    while IFS=$'\t' read -r id file; do
+        bash "$stage/setup.sh" --agent "$id" 2>/dev/null
+        grep -q '^# Earlier sessions$' "$HOME/$file"
+        grep -qF "$h/claude/<project>/projects/<encoded-path>/<session-id>.jsonl" "$HOME/$file"
+        grep -qF "$h/opencode/<project>/<session-id>.json\`" "$HOME/$file"
+        grep -qF "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-host/<encoded-path>/<session-id>.jsonl" "$HOME/$file"
+        grep -qF "Check these when the user refers to an earlier chat" "$HOME/$file"
+        ! grep -q 'claude --resume' "$HOME/$file"
+        ! grep -q 'opencode -s' "$HOME/$file"
+    done < <(basic_agents)
+}
+
+@test "no earlier-session mounts: no note for a basic agent" {
+    local id file
+    while IFS=$'\t' read -r id file; do
+        bash "$stage/setup.sh" --agent "$id" 2>/dev/null
+        ! grep -q 'Earlier sessions' "$HOME/$file"
+    done < <(basic_agents)
+}
+
+@test "--save for a basic agent writes nothing and succeeds, so close deletes the sandbox" {
+    fake_sudo
+    local id rest
+    while IFS=$'\t' read -r id rest; do
+        run bash "$stage/setup.sh" --agent "$id" --save
+        [ "$status" -eq 0 ]
+        [ -d "$stage/out" ]
+        [ -z "$(ls -A "$stage/out")" ]
+    done < <(basic_agents)
+}

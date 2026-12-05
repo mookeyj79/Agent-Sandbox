@@ -68,7 +68,7 @@ $OldUrl = 'https://github.com/mookeyj79/Claude-Sandbox.git'   # a clone's origin
 $NewUrl = 'https://github.com/mookeyj79/Agent-Sandbox.git'
 # The agents, in table order: id = host binary. The wrappers hold the full table;
 # tests/agents.tsv keeps all three in step.
-$AgentTable = [ordered]@{ claude = 'claude'; opencode = 'opencode' }
+$AgentTable = [ordered]@{ claude = 'claude'; opencode = 'opencode'; codex = 'codex'; copilot = 'copilot'; devin = 'devin'; droid = 'droid' }
 $SbxMin = [version]'0.51.0'
 $Left = New-Object System.Collections.Generic.List[string]   # commands left for you, listed at the end
 

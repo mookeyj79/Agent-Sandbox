@@ -141,6 +141,17 @@ note_earlier_sessions() {
                 fi
                 [ -d "$host_history" ] && echo "- \`$host_history/<encoded-path>/<session-id>.jsonl\`: Claude Code sessions run directly on the host."
                 ;;
+            *)  # An agent with no history store of its own
+                echo '# Earlier sessions'
+                echo
+                echo "This sandbox keeps no sessions once it closes. Sessions from other agents on this machine are mounted read-only:"
+                echo
+                if [ -d "$sandbox_history" ]; then
+                    echo "- \`$sandbox_history/claude/<project>/projects/<encoded-path>/<session-id>.jsonl\`: Claude Code sessions run in sandboxes. The store has one folder per agent (\`$sandbox_history/<agent>/\`)."
+                    echo "- \`$sandbox_history/opencode/<project>/<session-id>.json\`: OpenCode sessions run in sandboxes, one exported session per file."
+                fi
+                [ -d "$host_history" ] && echo "- \`$host_history/<encoded-path>/<session-id>.jsonl\`: Claude Code sessions run directly on the host."
+                ;;
         esac
         echo
         echo "Check these when the user refers to an earlier chat you can't otherwise see, before saying it isn't available."
@@ -395,9 +406,26 @@ prepare_opencode() {
     note_sandbox_rules "$f"
 }
 
+# ---- Basic agents: Codex, Copilot, Devin, Droid -------------------------------------------
+# Agents with no history store, update at start or rm guard: their prepare step only adds the
+# guidance to the agent's global guidance file $2 (agent $1), after cutting down any sbx guidance
+# the kit put there. They have no save step, so --save writes nothing.
+prepare_basic() {
+    local agent="$1" f="$2"
+    mkdir -p "$(dirname "$f")" || { echo "agent-sandbox: couldn't make $(dirname "$f")" >&2; return 1; }
+    dedupe_guidance "$f"
+    disclose_sbx_guidance "$f"
+    note_earlier_sessions "$agent" "$f"
+    note_sandbox_rules "$f"
+}
+prepare_codex() { prepare_basic codex "$HOME/.codex/AGENTS.md"; }
+prepare_copilot() { prepare_basic copilot "$HOME/.copilot/copilot-instructions.md"; }
+prepare_devin() { prepare_basic devin "${XDG_CONFIG_HOME:-$HOME/.config}/devin/AGENTS.md"; }
+prepare_droid() { prepare_basic droid "$HOME/.factory/AGENTS.md"; }
+
 # ---- Main ---------------------------------------------------------------------------------
 # Agents with steps of their own; any other id the wrappers know gets the shared steps only.
-agents="claude opencode"
+agents="claude opencode codex copilot devin droid"
 
 if [ "${1:-}" = --install-tools ]; then
     install_tools 2>&1 | tee "$tools_log"
