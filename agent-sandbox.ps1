@@ -692,13 +692,31 @@ function Invoke-AgentSandbox {
     }
 }
 
+function Test-AgentSandboxDockerPlugin {
+    # Whether Docker's CLI has plugin docker-$Name, by a look in the folders it loads plugins from
+    # (not by running docker, which is slow and may start Docker Desktop).
+    param([string]$Name)
+    $config = if ($env:DOCKER_CONFIG) { $env:DOCKER_CONFIG } else { Join-Path $HOME '.docker' }
+    $dirs = @((Join-Path $config 'cli-plugins'))
+    foreach ($base in @($env:ProgramData, $env:ProgramFiles) | Where-Object { $_ }) { $dirs += Join-Path $base 'Docker' | Join-Path -ChildPath 'cli-plugins' }
+    $dirs += '/usr/local/lib/docker/cli-plugins', '/usr/local/libexec/docker/cli-plugins', '/usr/lib/docker/cli-plugins',
+             '/usr/libexec/docker/cli-plugins', '/Applications/Docker.app/Contents/Resources/cli-plugins'
+    foreach ($d in $dirs) {
+        foreach ($f in "docker-$Name.exe", "docker-$Name") {
+            if (Test-Path -PathType Leaf (Join-Path $d $f)) { return $true }
+        }
+    }
+    $false
+}
+
 function Get-AgentSandboxHostCommand {
     # The host command for an agent: the first of its row's host binaries that is installed, as
-    # the binary's path followed by any arguments that go with it (as 'docker agent'); $null if
-    # none is.
+    # the binary's path followed by any arguments that go with it (as 'docker agent', which also
+    # needs that Docker CLI plugin); $null if none is.
     param([string]$Agent)
     foreach ($alt in ($script:AgentSandboxAgents[$Agent].Host -split '\|')) {
         $words = @($alt -split ' ')
+        if ($words[0] -eq 'docker' -and $words.Count -gt 1 -and -not (Test-AgentSandboxDockerPlugin $words[1])) { continue }
         $real = Get-Command $words[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($real) { return , (@($real.Source) + @($words | Select-Object -Skip 1)) }
     }

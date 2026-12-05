@@ -98,16 +98,30 @@ _agent_sandbox_agent() {
     esac
 }
 
+# Whether Docker's CLI has plugin docker-$1, by a look in the folders it loads plugins from (not
+# by running docker, which is slow and may start Docker Desktop).
+_agent_sandbox_docker_plugin() {
+    local d
+    for d in "${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins" /usr/local/lib/docker/cli-plugins \
+             /usr/local/libexec/docker/cli-plugins /usr/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins \
+             /Applications/Docker.app/Contents/Resources/cli-plugins \
+             "${PROGRAMFILES:-/nonexistent}/Docker/cli-plugins" "${PROGRAMDATA:-/nonexistent}/Docker/cli-plugins"; do
+        [ -f "$d/docker-$1" ] || [ -f "$d/docker-$1.exe" ] && return 0
+    done
+    return 1
+}
+
 # The host command for an agent: the first of its row's host binaries that is installed, with any
-# arguments that go with it (as "docker agent"); fails if none is. The subshell drops the
-# wrapper's own functions, so `command -v` finds only a real binary.
+# arguments that go with it (as "docker agent", which also needs that Docker CLI plugin); fails if
+# none is. The subshell drops the wrapper's own functions, so `command -v` finds only a real binary.
 _agent_sandbox_host_command() {
     local row alts alt
     row="$(_agent_sandbox_agent "$1")" || return 1
     alts=${row%%$'\t'*}
     while [ -n "$alts" ]; do
         alt=${alts%%|*}
-        if (unset -f "$1" "${alt%% *}"; command -v "${alt%% *}") >/dev/null 2>&1; then
+        if (unset -f "$1" "${alt%% *}"; command -v "${alt%% *}") >/dev/null 2>&1 &&
+           { [[ "$alt" != "docker "* ]] || _agent_sandbox_docker_plugin "${alt#docker }"; }; then
             printf '%s' "$alt"
             return 0
         fi

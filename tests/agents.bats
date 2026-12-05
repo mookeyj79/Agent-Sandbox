@@ -71,6 +71,24 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
     [[ "$(cat "$BATS_TEST_TMPDIR/err")" == "agent-sandbox: ERROR: 'sbx' not found."*"claude-local"* ]]
 }
 
+@test "docker agent is a host command only when Docker's CLI has the agent plugin" {
+    host_binary docker
+    export DOCKER_CONFIG="$BATS_TEST_TMPDIR/docker"
+    AGENT_SANDBOX_AGENTS=docker-agent
+    source "$REPO_ROOT/agent-sandbox.sh"
+    [ "$(type -t docker-agent-local)" != function ]
+    docker_plugin agent
+    source "$REPO_ROOT/agent-sandbox.sh"
+    [ "$(type -t docker-agent-local)" = function ]
+}
+
+# A Docker CLI plugin, docker-<name>, in the plugin folder of a Docker config folder of its own.
+docker_plugin() {
+    export DOCKER_CONFIG="$BATS_TEST_TMPDIR/docker"
+    mkdir -p "$DOCKER_CONFIG/cli-plugins"
+    : > "$DOCKER_CONFIG/cli-plugins/docker-$1"
+}
+
 # A host binary that says what it was given, on PATH: host_binary <name>
 host_binary() {
     mkdir -p "$BATS_TEST_TMPDIR/hostbin"
@@ -135,6 +153,7 @@ host_binaries() {
         alt=${host#*|}
         rm -rf "$BATS_TEST_TMPDIR/hostbin"
         host_binary "${alt%% *}"
+        [[ "$alt" != "docker "* ]] || docker_plugin "${alt#docker }"
         AGENT_SANDBOX_AGENTS="$id"
         source "$REPO_ROOT/agent-sandbox.sh"
         run "$id-local" -p hi
@@ -149,6 +168,7 @@ host_binaries() {
 
 @test "AGENT_SANDBOX_NO_SANDBOX runs the first host binary found" {
     host_binary docker
+    docker_plugin agent
     AGENT_SANDBOX_AGENTS=docker-agent
     source "$REPO_ROOT/agent-sandbox.sh"
     AGENT_SANDBOX_NO_SANDBOX=1 run docker-agent run x

@@ -105,6 +105,11 @@ Describe '<id> and <id>-local' {
                 chmod +x (Join-Path $Dir $Name)
             }
         }
+        # A Docker CLI plugin, docker-<Name>, in the plugin folder of a Docker config folder of its own.
+        function Set-DockerPlugin([string]$Name) {
+            $env:DOCKER_CONFIG = Join-Path $root 'docker'
+            Set-FakeFile (Join-Path $env:DOCKER_CONFIG 'cli-plugins' | Join-Path -ChildPath "docker-$Name") ''
+        }
     }
     BeforeEach {
         $savedPath = $env:PATH
@@ -128,6 +133,7 @@ Describe '<id> and <id>-local' {
         Pop-Location
         $env:PATH = $savedPath
         $env:AGENT_SANDBOX_AGENTS = $savedAgents
+        Remove-Item env:DOCKER_CONFIG -ErrorAction SilentlyContinue
         Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
     }
 
@@ -163,6 +169,7 @@ Describe '<id> and <id>-local' {
         $env:PATH = $savedPath
         $alt = Join-Path $root 'altbin'
         Set-HostBin $alt ($HostAlt -split ' ')[0]
+        if ($HostAlt -like 'docker *') { Set-DockerPlugin ($HostAlt -split ' ')[1] }
         $env:PATH = $alt + [IO.Path]::PathSeparator + $env:PATH
         $env:AGENT_SANDBOX_AGENTS = $Id
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
@@ -180,11 +187,26 @@ Describe '<id> and <id>-local' {
         $env:PATH = $savedPath
         $alt = Join-Path $root 'altbin'
         Set-HostBin $alt 'docker'
+        Set-DockerPlugin 'agent'
         $env:PATH = $alt + [IO.Path]::PathSeparator + $env:PATH
         $env:AGENT_SANDBOX_AGENTS = 'docker-agent'
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
         $env:AGENT_SANDBOX_NO_SANDBOX = '1'
         try { & docker-agent run x | Should -Be 'host docker agent run x' } finally { Remove-Item env:AGENT_SANDBOX_NO_SANDBOX }
         Get-SbxCall | Should -BeNullOrEmpty
+    }
+
+    It "treats docker agent as a host command only when Docker's CLI has the agent plugin" {
+        $env:PATH = $savedPath
+        $alt = Join-Path $root 'altbin'
+        Set-HostBin $alt 'docker'
+        $env:PATH = $alt + [IO.Path]::PathSeparator + $env:PATH
+        $env:DOCKER_CONFIG = Join-Path $root 'docker'
+        $env:AGENT_SANDBOX_AGENTS = 'docker-agent'
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        Get-Command docker-agent-local -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Set-DockerPlugin 'agent'
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        Get-Command docker-agent-local -CommandType Function -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
     }
 }
