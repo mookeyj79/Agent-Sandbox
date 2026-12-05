@@ -178,6 +178,8 @@ host_claude() {
     run claude
     [ "$status" -eq 0 ]
     [[ "$output" == *"couldn't mount earlier sessions, starting without them"* ]]
+    # Both lines carry the tag with the wrapper's commit.
+    [[ "$output" == *"agent-sandbox ("*"): WARNING: these mounts need sbx 0.51.0 or newer"* ]]
     [ "$(calls_matching '^create ' | wc -l)" -eq 2 ]
     [ -n "$(calls_matching 'launch\.sh --agent claude$')" ]
 }

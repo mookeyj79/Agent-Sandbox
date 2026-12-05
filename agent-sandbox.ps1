@@ -590,18 +590,27 @@ function Test-AgentSandboxChosen {
     @($chosen -split '[,\s]+') -contains $Id
 }
 
+function Write-AgentSandboxUsageError {
+    # One of agent-sandbox's usage errors: an error record with the tag, and $LASTEXITCODE 2.
+    param([string]$Message)
+    $global:LASTEXITCODE = 2
+    Write-Error -Message "$($script:AgentSandboxTag): ERROR: $Message" -Category InvalidArgument
+}
+
 function agent-sandbox {
     # The entry point: agent-sandbox --agent <id> [args...]. Every argument after the id goes to
     # the agent unchanged. Nothing may come before --agent yet: that place is kept for wrapper flags.
+    # A usage error is an error record plus $LASTEXITCODE 2, as close to bash's exit 2 as a function
+    # gets without closing the user's shell, so a script can tell.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
     param()
     $ids = @($script:AgentSandboxAgents.Keys)
     if ($args.Count -eq 0 -or $args[0] -cne '--agent') {
         if ($args -ccontains '--agent') {
-            Write-Host "$($script:AgentSandboxTag): ERROR: '$($args[0])' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]" -ForegroundColor Red
+            Write-AgentSandboxUsageError "'$($args[0])' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]"
             return
         }
-        Write-Host "$($script:AgentSandboxTag): ERROR: missing --agent. Run: agent-sandbox --agent <id> [args...]" -ForegroundColor Red
+        Write-AgentSandboxUsageError 'missing --agent. Run: agent-sandbox --agent <id> [args...]'
         Write-Host 'Agents (* = chosen, with their own <id> command):'
         foreach ($id in $ids) {
             if (Test-AgentSandboxChosen $id) { Write-Host "  * $id" } else { Write-Host "    $id" }
@@ -610,7 +619,7 @@ function agent-sandbox {
     }
     $id = if ($args.Count -gt 1) { "$($args[1])" } else { '' }
     if (-not $id -or -not $script:AgentSandboxAgents.Contains($id)) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: unknown agent '$id'. Valid ids: $($ids -join ', ')" -ForegroundColor Red
+        Write-AgentSandboxUsageError "unknown agent '$id'. Valid ids: $($ids -join ', ')"
         return
     }
     $rest = @(if ($args.Count -gt 2) { $args[2..($args.Count - 1)] })
@@ -621,7 +630,8 @@ function Invoke-AgentSandbox {
     # One launch: agent $Agent in a fresh sandbox for the current folder, with $AgentArgs.
     param([string]$Agent, [object[]]$AgentArgs)
     if (-not (Get-Command sbx -CommandType Application -ErrorAction SilentlyContinue)) {
-        Write-Error "agent-sandbox: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
+        $global:LASTEXITCODE = 127
+        Write-Error "$($script:AgentSandboxTag): ERROR: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
         return
     }
     Write-AgentSandboxRenamedWarning
@@ -661,7 +671,7 @@ function Invoke-AgentSandbox {
     if ($LASTEXITCODE -ne 0 -and $mounts.Count -gt 0) {
         # Earlier sessions are a convenience: a bad mount shouldn't stop the agent from starting.
         Write-Host "$($script:AgentSandboxTag): couldn't mount earlier sessions, starting without them: $out" -ForegroundColor Yellow
-        Write-Host "agent-sandbox: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
+        Write-Host "$($script:AgentSandboxTag): WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
         & sbx rm --force $name *> $null
         $out = & sbx create --no-input --name $name $Agent $path 2>&1
     }

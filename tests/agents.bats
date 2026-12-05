@@ -54,6 +54,23 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
     [ -z "$(sbx_calls)" ]
 }
 
+@test "usage errors exit 2" {
+    local call
+    for call in "" "--agent claud" "--agent" "--name x --agent claude"; do
+        # shellcheck disable=SC2086  # split on purpose
+        run agent-sandbox $call
+        [ "$status" -eq 2 ]
+    done
+}
+
+@test "a missing sbx fails with the tag, exit 127, and how to run the agent on the host" {
+    # Not `run`: it warns about a 127 unless given a flag, which needs bats 1.5 or newer.
+    local code=0
+    PATH="$BATS_TEST_TMPDIR/empty" agent-sandbox --agent claude 2>"$BATS_TEST_TMPDIR/err" || code=$?
+    [ "$code" -eq 127 ]
+    [[ "$(cat "$BATS_TEST_TMPDIR/err")" == "agent-sandbox: ERROR: 'sbx' not found."*"claude-local"* ]]
+}
+
 # A host binary that says what it was given, on PATH: host_binary <name>
 host_binary() {
     mkdir -p "$BATS_TEST_TMPDIR/hostbin"

@@ -167,6 +167,8 @@ Describe 'launch' {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'create-fails-with-mounts') | Out-Null
         $out = (claude 6>&1) -join "`n"
         $out | Should -Match "couldn't mount earlier sessions, starting without them"
+        # Both lines carry the tag with the wrapper's commit.
+        $out | Should -Match 'agent-sandbox \(\w+\): WARNING: these mounts need sbx 0\.51\.0 or newer'
         @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 2
         Get-SbxCall | Where-Object { $_ -like 'exec *launch.sh --agent claude' } | Should -Not -BeNullOrEmpty
     }
