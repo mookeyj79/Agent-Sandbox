@@ -1,8 +1,9 @@
 // OpenCode's rm guard: the same check as Claude's PreToolUse hook, run before each shell call.
 // setup.sh puts this file in ~/.config/opencode/plugins/ and guard-rm.py one folder up. Each
 // shell call goes to guard-rm.py as JSON in Claude's shape; its exit 2 rejects the call, with
-// the script's message for the agent. Without python3 nothing can check the targets, so any
-// recursive rm is refused (fails closed) and the user is told to run it themselves.
+// the script's message for the agent, and its exit 0 lets it run. When the script can't give an
+// answer (no python3, a timeout, killed, or any other exit) nothing has checked the targets, so
+// any recursive rm is refused (fails closed) and the user is told to run it themselves.
 //
 // No import of @opencode/plugin: the kit has no node or npm to install it, and Plugin.define
 // only returns its argument. OpenCode reloads plugins between runs, so this keeps no state.
@@ -61,14 +62,14 @@ export default {
       const project = ctx.location?.directory ?? process.cwd()
       const cwd = event.input?.workdir ? resolve(project, event.input.workdir) : project
       const r = await check({ tool_name: "Bash", tool_input: { command }, cwd }, project)
-      if (r.missing) {
-        if (!recursiveRm(command)) return
-        throw new Error(
-          "Blocked: python3 is missing, so the rm guard can't check this recursive rm and refuses it. " +
-            `Ask the user to run it themselves with: ! ${command}`,
-        )
-      }
+      if (r.code === 0) return
       if (r.code === 2) throw new Error(r.stderr.trim())
+      if (!recursiveRm(command)) return
+      const why = r.missing ? "python3 is missing" : "its check didn't finish"
+      throw new Error(
+        `Blocked: ${why}, so the rm guard can't check this recursive rm and refuses it. ` +
+          `Ask the user to run it themselves with: ! ${command}`,
+      )
     })
   },
 }
