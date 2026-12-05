@@ -25,6 +25,9 @@
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   AGENT_SANDBOX_SHARE_HISTORY=0   keep them out (this folder's own sessions are still restored)
 #
+# AGENT_SANDBOX_OPENCODE_PERMISSION_MODE: auto (default) has a model judge each of OpenCode's
+# actions (allow, ask or deny); allow, "" or "unset" keeps the sandbox's allow-all.
+#
 # AGENT_SANDBOX_OLLAMA=<host>:<port> gives OpenCode an ollama provider for that Ollama server
 # (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
 #
@@ -81,7 +84,8 @@ _agent_sandbox_agent() {
     case "$1" in
         claude) printf '%s\t%s\t%s\t%s' claude yes kit \
                     "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
-        opencode) printf '%s\t%s\t%s\t%s' opencode yes kit "AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
+        opencode) printf '%s\t%s\t%s\t%s' opencode yes kit \
+                    "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
         codex) printf '%s\t%s\t%s\t%s' codex yes kit "" ;;
         copilot) printf '%s\t%s\t%s\t%s' copilot yes kit "" ;;
         cursor) printf '%s\t%s\t%s\t%s' "cursor-agent|agent" no kit "" ;;

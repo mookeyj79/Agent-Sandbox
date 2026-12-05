@@ -22,6 +22,9 @@
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   $env:AGENT_SANDBOX_SHARE_HISTORY    = '0'        # keep them out (this folder's own sessions are still restored)
 #
+# $env:AGENT_SANDBOX_OPENCODE_PERMISSION_MODE: 'auto' (default) has a model judge each of
+# OpenCode's actions (allow, ask or deny); 'allow' or 'unset' keeps the sandbox's allow-all.
+#
 # $env:AGENT_SANDBOX_OLLAMA = '<host>:<port>' gives OpenCode an ollama provider for that Ollama
 # server (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
 #
@@ -54,7 +57,8 @@ $script:AgentSandboxSkillRepos = @('mattpocock/skills')
 $script:AgentSandboxAgents = [ordered]@{
     claude = @{ Host = 'claude'; Defines = $true; Skills = 'kit'
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
-    opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') }
+    opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'
+                  Settings = @('AGENT_SANDBOX_OPENCODE_PERMISSION_MODE', 'AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') }
     codex    = @{ Host = 'codex';    Defines = $true; Skills = 'kit'; Settings = @() }
     copilot  = @{ Host = 'copilot';  Defines = $true; Skills = 'kit'; Settings = @() }
     cursor   = @{ Host = 'cursor-agent|agent'; Defines = $false; Skills = 'kit'; Settings = @() }
