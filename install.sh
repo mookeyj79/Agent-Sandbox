@@ -63,7 +63,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 # --- Platform -------------------------------------------------------------------------
-unsupported="the install supports Debian 13+ and Ubuntu 24.04+, and distros built on them; on other systems follow the README's Setup by hand"
+unsupported="the install supports Debian 13+ and Ubuntu 24.04+, and distros built on them; on other systems follow Setup by hand in docs/setup.md"
 command -v apt-get >/dev/null 2>&1 || die "apt-get not found: $unsupported"
 [ -r "$OS_RELEASE" ] || die "can't read $OS_RELEASE: $unsupported"
 # os_release KEY: a value from os-release (the system's, read in a subshell)

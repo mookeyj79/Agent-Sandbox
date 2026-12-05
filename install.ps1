@@ -82,7 +82,7 @@ function Install-WingetTool([string]$Command, [string]$Id) {
 
 # --- Platform -------------------------------------------------------------------------
 if (-not (Test-Tool winget)) {
-    Exit-Install "winget not found. Install App Installer from the Microsoft Store, or follow the README's Setup by hand."
+    Exit-Install "winget not found. Install App Installer from the Microsoft Store, or follow Setup by hand in docs/setup.md."
 }
 
 # --- 1. Windows Hypervisor Platform ---------------------------------------------------
