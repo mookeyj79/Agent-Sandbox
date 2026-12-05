@@ -21,6 +21,10 @@ setup() {
     # Stand-in for `gh api user`: id, login and name, as the --jq in setup prints them.
     printf '#!/bin/sh\nprintf "123\\tocto\\tOcto Cat\\n"\n' > "$BATS_TEST_TMPDIR/bin/gh"
     chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+    # The fake opencode CLI, logging to $FAKE_TOOLS_DIR/calls.
+    export FAKE_TOOLS_DIR="$BATS_TEST_TMPDIR/tools"
+    mkdir -p "$FAKE_TOOLS_DIR"
+    ln -s "$REPO_ROOT/tests/fake-tools/opencode" "$BATS_TEST_TMPDIR/bin/opencode"
     PATH="$BATS_TEST_TMPDIR/bin:$PATH"
     echo '{"model":"keep-me","effortLevel":"high","permissions":{"defaultMode":"bypassPermissions"}}' > "$HOME/.claude/settings.json"
 }
@@ -423,4 +427,107 @@ exit 3
     [ "$(setting '.hooks.PreToolUse[0].hooks[0].command')" = other ]
     [ "$(setting '.hooks.PreToolUse[1].matcher')" = Bash ]
     [ "$(setting '.hooks.PreToolUse[1].hooks[0].command')" = "python3 $HOME/.claude/guard-rm.py" ]
+}
+
+# ---- OpenCode -----------------------------------------------------------------------------
+
+oc="$BATS_TEST_TMPDIR/home/.config/opencode"
+# The kit's own ~/.config/opencode/AGENTS.md: sbx's guidance block, then an OpenCode note.
+kit_agents_md() {
+    mkdir -p "$oc"
+    cat > "$oc/AGENTS.md" <<'MD'
+<!-- sbx:guidance start -->
+## Critical: Shell Completions Must NOT Be in the Persistent Environment File
+first copy
+## Environment Persistence
+first env
+## Network access
+net body
+### Shell Completions Must NOT Be in CLAUDE_ENV_FILE
+second copy
+## Environment Persistence
+second env
+<!-- sbx:guidance end -->
+# OpenCode
+kit note
+MD
+}
+# The "# Working in this sandbox" section of a guidance file, to its end.
+rules_of() { sed -n '/^# Working in this sandbox$/,$p' "$1"; }
+
+@test "launch.sh runs opencode with the user's arguments unchanged" {
+    run bash "$stage/launch.sh" --agent opencode -s "ses 1" ''
+    [ "$status" -eq 0 ]
+    [ "$(cat "$FAKE_TOOLS_DIR/calls")" = 'opencode [-s] [ses 1] []' ]
+}
+
+@test "OpenCode prepare runs the shared steps and leaves Claude's files alone" {
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ "$(git config --global user.email)" = "123+octo@users.noreply.github.com" ]
+    [ "$(cat "$HOME/.config/git/ignore")" = /shim-start.lock ]
+    [ ! -e "$HOME/.claude/CLAUDE.md" ]
+    [ "$(setting .model)" = keep-me ]
+}
+
+@test "OpenCode prepare installs Python where the kit lacks it" {
+    stub_installer
+    run bash "$stage/setup.sh" --agent opencode
+    [ "$status" -eq 0 ]
+    [ "$(tools_result)" = "exit status 0" ]
+    grep -q 'chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
+}
+
+@test "OpenCode's guidance goes into its AGENTS.md, cut down like Claude's" {
+    kit_agents_md
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    run cat "$oc/AGENTS.md"
+    [[ "$output" == *"first copy"*"first env"* ]]
+    [[ "$output" != *"second copy"* ]]
+    [[ "$output" != *"net body"* ]]
+    [[ "$output" != *"second env"* ]]
+    [[ "$output" == *'Moved to `~/.config/opencode/sbx-reference.md`.'* ]]
+    [[ "$output" == *"- **Network access**: "*"<!-- sbx:guidance end -->"*"kit note"*"# Working in this sandbox"* ]]
+    run cat "$oc/sbx-reference.md"
+    [[ "$output" == *"net body"*"second env"* ]]
+    [ ! -e "$HOME/.claude/sbx-reference.md" ]
+}
+
+@test "OpenCode gets the same sandbox rules as Claude" {
+    kit_agents_md
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    run_setup = = = 2>/dev/null
+    [ -n "$(rules_of "$oc/AGENTS.md")" ]
+    [ "$(rules_of "$oc/AGENTS.md")" = "$(rules_of "$HOME/.claude/CLAUDE.md")" ]
+}
+
+@test "OpenCode's guidance is written even when the kit has no AGENTS.md" {
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    grep -q '^# Working in this sandbox$' "$oc/AGENTS.md"
+}
+
+@test "tells OpenCode about the earlier-session mounts, both agents' layouts" {
+    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history" "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-host"
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    local h="$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history"
+    grep -q '^# Earlier sessions$' "$oc/AGENTS.md"
+    grep -qF "$h/opencode/<project>/<session-id>.json\`" "$oc/AGENTS.md"
+    grep -qF "$h/claude/<project>/projects/<encoded-path>/<session-id>.jsonl" "$oc/AGENTS.md"
+    grep -qF "$h/<agent>/" "$oc/AGENTS.md"
+    grep -qF "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-host/<encoded-path>/<session-id>.jsonl" "$oc/AGENTS.md"
+    grep -qF 'opencode -s <id>' "$oc/AGENTS.md"
+    ! grep -q 'claude --resume' "$oc/AGENTS.md"
+}
+
+@test "no earlier-session mounts: no note for OpenCode" {
+    bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    ! grep -q 'Earlier sessions' "$oc/AGENTS.md"
+}
+
+@test "--save for OpenCode writes nothing yet and succeeds, so close deletes the sandbox" {
+    fake_sudo
+    run bash "$stage/setup.sh" --agent opencode --save
+    [ "$status" -eq 0 ]
+    [ -d "$stage/out" ]
+    [ -z "$(ls -A "$stage/out")" ]
 }

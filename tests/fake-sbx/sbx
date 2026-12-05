@@ -95,7 +95,7 @@ def cmd_ls(args):
     rows = []
     if os.path.isdir(SANDBOXES):
         for name in sorted(os.listdir(SANDBOXES)):
-            rows.append({"name": name, "agent": "claude", "status": read(os.path.join(SANDBOXES, name, "status"))})
+            rows.append({"name": name, "agent": read(os.path.join(SANDBOXES, name, "agent"), "claude"), "status": read(os.path.join(SANDBOXES, name, "status"))})
     if "--json" in args:
         # Shape of the real output (sbx ls --json), extra fields included.
         print(json.dumps([{
@@ -264,6 +264,7 @@ def main(argv):
                           file=sys.stderr)
                 return 1
         write(os.path.join(SANDBOXES, name, "status"), "running")
+        write(os.path.join(SANDBOXES, name, "agent"), args[args.index("--name") + 2])
         os.makedirs(os.path.join(SANDBOXES, name, "fs"), exist_ok=True)
         return 0
     if cmd == "cp":
