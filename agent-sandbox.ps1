@@ -601,7 +601,8 @@ function agent-sandbox {
     # The entry point: agent-sandbox --agent <id> [args...]. Every argument after the id goes to
     # the agent unchanged. Nothing may come before --agent yet: that place is kept for wrapper flags.
     # A usage error is an error record plus $LASTEXITCODE 2, as close to bash's exit 2 as a function
-    # gets without closing the user's shell, so a script can tell.
+    # gets without closing the user's shell, so a script can tell. The caller's
+    # $ErrorActionPreference decides whether the error is thrown; $LASTEXITCODE is set first.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
     param()
     $ids = @($script:AgentSandboxAgents.Keys)
@@ -610,11 +611,12 @@ function agent-sandbox {
             Write-AgentSandboxUsageError "'$($args[0])' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]"
             return
         }
-        Write-AgentSandboxUsageError 'missing --agent. Run: agent-sandbox --agent <id> [args...]'
+        # The list first: with $ErrorActionPreference = 'Stop' the error ends the function.
         Write-Host 'Agents (* = chosen, with their own <id> command):'
         foreach ($id in $ids) {
             if (Test-AgentSandboxChosen $id) { Write-Host "  * $id" } else { Write-Host "    $id" }
         }
+        Write-AgentSandboxUsageError 'missing --agent. Run: agent-sandbox --agent <id> [args...]'
         return
     }
     $id = if ($args.Count -gt 1) { "$($args[1])" } else { '' }
