@@ -113,7 +113,7 @@ Claude can look things up in earlier chats, including ones from other projects. 
 
 | Path in the sandbox | Contents |
 |---|---|
-| `/claude-history-sandbox` | The history store: sessions run in sandboxes, for every project |
+| `/agent-sandbox-history` | The history store: sessions run in sandboxes, for every agent and project (`claude/<project>/`) |
 | `/claude-history-host` | The host's `~/.claude/projects`: sessions run directly on the host (mounted only if the folder exists) |
 
 Ask naturally, such as "check how we fixed this in the blog project". Other limits:
@@ -167,7 +167,7 @@ Each `claude` run:
 4. **Starts Claude** in the sandbox, with your arguments and the permission mode from your defaults.
 5. **On exit**, including Ctrl+C, copies the history back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
 
-**History store:** `%LOCALAPPDATA%\claude-sandbox\history\` on Windows (shared by PowerShell and Git Bash), or `~/.local/share/claude-sandbox/history/` on Linux/macOS (under `$XDG_DATA_HOME` instead, if you set it). There's one folder per project, holding session files (`projects/`) and prompt history (`history.jsonl`). Delete a project's folder to forget its history.
+**History store:** `%LOCALAPPDATA%\agent-sandbox\history\` on Windows (shared by PowerShell and Git Bash), or `~/.local/share/agent-sandbox/history/` on Linux/macOS (under `$XDG_DATA_HOME` instead, if you set it). There's one folder per agent, then one per project (`claude/<folder>-<hash>/`), holding session files (`projects/`) and prompt history (`history.jsonl`). Delete a project's folder to forget its history. History saved by Claude-Sandbox under `claude-sandbox/history/` is moved here at the next start, and again whenever a window still running the old wrapper saves there; if a move fails, the warning gives the command to finish it by hand.
 
 **Good to know:**
 - Several windows on one folder never lose sessions, because session files have unique names. Only the up-arrow prompt history keeps whichever window closed last.

@@ -98,7 +98,7 @@ disclose_sbx_guidance() {
 
 # Tell Claude about the read-only earlier-session mounts the wrapper added, if any.
 note_earlier_sessions() {
-    local sandbox_history="${AGENT_SANDBOX_MOUNT_ROOT:-}/claude-history-sandbox"
+    local sandbox_history="${AGENT_SANDBOX_MOUNT_ROOT:-}/agent-sandbox-history"
     local host_history="${AGENT_SANDBOX_MOUNT_ROOT:-}/claude-history-host"
     [ -d "$sandbox_history" ] || [ -d "$host_history" ] || return 0
     {
@@ -106,7 +106,7 @@ note_earlier_sessions() {
         echo
         echo "This session's own project history is in \`~/.claude/projects/\`. Transcripts from other projects on this machine are mounted read-only:"
         echo
-        [ -d "$sandbox_history" ] && echo "- \`$sandbox_history/<project>/projects/<encoded-path>/<session-id>.jsonl\`: sessions run in sandboxes. A \`memory/\` folder may sit beside them."
+        [ -d "$sandbox_history" ] && echo "- \`$sandbox_history/claude/<project>/projects/<encoded-path>/<session-id>.jsonl\`: Claude sessions run in sandboxes. A \`memory/\` folder may sit beside them. The store has one folder per agent (\`$sandbox_history/<agent>/\`), so other agents' sandbox sessions are there too."
         [ -d "$host_history" ] && echo "- \`$host_history/<encoded-path>/<session-id>.jsonl\`: sessions run directly on the host."
         cat <<'EOF'
 

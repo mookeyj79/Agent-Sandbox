@@ -13,7 +13,7 @@ setup() {
     mkdir -p "$project"
     cd "$project"
     key=$(_agent_sandbox_project_key "$project")
-    store="$XDG_DATA_HOME/claude-sandbox/history/$key"
+    store="$XDG_DATA_HOME/agent-sandbox/history/claude/$key"
 }
 
 calls_matching() { sbx_calls | grep -E "$1" || true; }
@@ -30,12 +30,12 @@ host_claude() {
     mkdir -p "$store/projects/p"; echo s0 > "$store/projects/p/s0.jsonl"
     run claude --resume
     [ "$status" -eq 0 ]
-    [[ "$(calls_matching '^create ')" == "create --no-input --name $key-"*" claude $project "* ]]
+    [[ "$(calls_matching '^create ')" == "create --no-input --name claude-$key-"*" claude $project "* ]]
     [[ "$(calls_matching '^exec ')" == *"bash /tmp/agent-sandbox/setup.sh - - -"* ]]
     [[ "$(calls_matching '^exec ')" == *" claude --resume" ]]
-    [ -n "$(calls_matching "^cp .*/sandbox $key-[a-z0-9]{4}:/tmp/agent-sandbox\$")" ]
-    [ -n "$(calls_matching "^cp .*/$key $key-[a-z0-9]{4}:/tmp/agent-sandbox/history\$")" ]
-    [ -n "$(calls_matching "^rm --force $key-")" ]
+    [ -n "$(calls_matching "^cp .*/sandbox claude-$key-[a-z0-9]{4}:/tmp/agent-sandbox\$")" ]
+    [ -n "$(calls_matching "^cp .*/claude/$key claude-$key-[a-z0-9]{4}:/tmp/agent-sandbox/history\$")" ]
+    [ -n "$(calls_matching "^rm --force claude-$key-")" ]
     [ -z "$(ls "$FAKE_SBX_DIR/sandboxes")" ]
 }
 
@@ -49,7 +49,7 @@ host_claude() {
     touch "$FAKE_SBX_DIR/setup-fails"
     run claude
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: setting up $key-"*"failed (see above), so Claude wasn't started"* ]]
+    [[ "$output" == *"ERROR: setting up claude-$key-"*"failed (see above), so Claude wasn't started"* ]]
     [ -z "$(calls_matching ' claude$')" ]
 }
 
@@ -59,24 +59,24 @@ host_claude() {
     printf '#!/bin/sh\n[ "$1" = cp ] && exit 1\nexec "%s" "$@"\n' "$REPO_ROOT/tests/fake-sbx/sbx" > "$BATS_TEST_TMPDIR/bin/sbx"
     chmod +x "$BATS_TEST_TMPDIR/bin/sbx"
     run claude
-    [[ "$output" == *"ERROR: couldn't copy setup files and history into $key-"* ]]
+    [[ "$output" == *"ERROR: couldn't copy setup files and history into claude-$key-"* ]]
     [ -z "$(calls_matching '^exec ')" ]
 }
 
 @test "earlier sessions are mounted read-only unless turned off" {
     mkdir -p "$HOME/.claude/projects"
     run claude
-    [[ "$(calls_matching '^create ')" == *":/claude-history-sandbox:ro "*":/claude-history-host:ro" ]]
+    [[ "$(calls_matching '^create ')" == *":/agent-sandbox-history:ro "*":/claude-history-host:ro" ]]
     : > "$FAKE_SBX_DIR/calls"
     AGENT_SANDBOX_SHARE_HISTORY=0 run claude
-    [[ "$(calls_matching '^create ')" != *"claude-history"* ]]
+    [[ "$(calls_matching '^create ')" != *"history:ro"* ]]
 }
 
 @test "creates the history folder before mounting it, so sbx has nothing to ask" {
-    rm -rf "$XDG_DATA_HOME/claude-sandbox"
+    rm -rf "$XDG_DATA_HOME/agent-sandbox"
     run claude
     [ "$status" -eq 0 ]
-    [ -d "$XDG_DATA_HOME/claude-sandbox/history" ]
+    [ -d "$XDG_DATA_HOME/agent-sandbox/history" ]
     [ "$(calls_matching '^create ' | wc -l)" -eq 1 ]
     [[ "$output" != *"couldn't mount earlier sessions"* ]]
 }
@@ -118,10 +118,10 @@ EOF
 }
 
 @test "cleans up a leftover sandbox from an earlier window before starting" {
-    make_sandbox "$key-old1" stopped
-    sandbox_file "$key-old1" /home/agent/.claude/projects/p/s1.jsonl s
+    make_sandbox "claude-$key-old1" stopped
+    sandbox_file "claude-$key-old1" /home/agent/.claude/projects/p/s1.jsonl s
     run claude
-    [[ "$output" == *"cleaning up leftover sandbox $key-old1"* ]]
+    [[ "$output" == *"cleaning up leftover sandbox claude-$key-old1"* ]]
     [ -f "$store/projects/p/s1.jsonl" ]
 }
 
@@ -154,7 +154,7 @@ EOF
 
 @test "says which commit of the wrapper is running" {
     run claude
-    [[ "$output" == *"agent-sandbox ($(git -C "$REPO_ROOT" rev-parse --short HEAD)): starting $key-"* ]]
+    [[ "$output" == *"agent-sandbox ($(git -C "$REPO_ROOT" rev-parse --short HEAD)): starting claude-$key-"* ]]
 }
 
 @test "removes unused images only after its own sandbox exists, so its image is kept" {
@@ -185,7 +185,7 @@ EOF
 
 @test "an old CLAUDE_SANDBOX_SHARE_HISTORY=0 still keeps earlier sessions out" {
     CLAUDE_SANDBOX_SHARE_HISTORY=0 run claude
-    [[ "$(calls_matching '^create ')" != *"claude-history"* ]]
+    [[ "$(calls_matching '^create ')" != *"history:ro"* ]]
     [[ "$output" == *"AGENT_SANDBOX_SHARE_HISTORY"* ]]
 }
 
@@ -193,4 +193,112 @@ EOF
     CLAUDE_SANDBOX_MODEL=opus AGENT_SANDBOX_CLAUDE_MODEL=sonnet run claude
     [[ "$(calls_matching '^exec ')" == *"setup.sh =sonnet - -"* ]]
     [[ "$output" != *"CLAUDE_SANDBOX_MODEL"* ]]
+}
+
+# ---- Moving Claude-Sandbox's history store and state files (removed with the shims) ---------
+
+old_root() { printf '%s' "$XDG_DATA_HOME/claude-sandbox/history"; }
+
+@test "moves each old store folder to history/claude/<key> and removes the old root" {
+    mkdir -p "$(old_root)/claude-$key/projects/p" "$(old_root)/claude-other-89abcdef/projects/q"
+    echo s0 > "$(old_root)/claude-$key/projects/p/s0.jsonl"
+    echo prompts > "$(old_root)/claude-$key/history.jsonl"
+    echo s9 > "$(old_root)/claude-other-89abcdef/projects/q/s9.jsonl"
+    run claude
+    [ "$status" -eq 0 ]
+    [ "$(cat "$store/projects/p/s0.jsonl")" = s0 ]
+    [ "$(cat "$store/history.jsonl")" = prompts ]
+    [ "$(cat "$XDG_DATA_HOME/agent-sandbox/history/claude/other-89abcdef/projects/q/s9.jsonl")" = s9 ]
+    [ ! -e "$XDG_DATA_HOME/claude-sandbox" ]
+    # This project's moved sessions were restored into its sandbox.
+    [ -n "$(calls_matching "^cp .*/claude/$key claude-$key-[a-z0-9]{4}:/tmp/agent-sandbox/history\$")" ]
+    [[ "$output" != *WARNING* ]]
+}
+
+@test "merges an old store folder into an existing one: missing files copied, newer history.jsonl wins" {
+    mkdir -p "$(old_root)/claude-$key/projects/p" "$store/projects/p"
+    echo old-s0 > "$(old_root)/claude-$key/projects/p/s0.jsonl"
+    echo s1 > "$(old_root)/claude-$key/projects/p/s1.jsonl"
+    echo new-s0 > "$store/projects/p/s0.jsonl"
+    echo older > "$store/history.jsonl"
+    echo newer > "$(old_root)/claude-$key/history.jsonl"
+    touch -t 202601010000 "$store/history.jsonl"
+    run claude
+    [ "$status" -eq 0 ]
+    [ "$(cat "$store/projects/p/s0.jsonl")" = new-s0 ]
+    [ "$(cat "$store/projects/p/s1.jsonl")" = s1 ]
+    [ "$(cat "$store/history.jsonl")" = newer ]
+    [ ! -e "$XDG_DATA_HOME/claude-sandbox" ]
+}
+
+@test "keeps the newer history.jsonl already in the new store" {
+    mkdir -p "$(old_root)/claude-$key" "$store"
+    echo older > "$(old_root)/claude-$key/history.jsonl"
+    echo newer > "$store/history.jsonl"
+    touch -t 202601010000 "$(old_root)/claude-$key/history.jsonl"
+    run claude
+    [ "$(cat "$store/history.jsonl")" = newer ]
+    [ ! -e "$XDG_DATA_HOME/claude-sandbox" ]
+}
+
+@test "a failed move warns with the command, starts Claude anyway, keeps the source and retries next start" {
+    mkdir -p "$(old_root)/claude-other-89abcdef/projects/q" "$XDG_DATA_HOME/agent-sandbox/history/claude"
+    echo s9 > "$(old_root)/claude-other-89abcdef/projects/q/s9.jsonl"
+    # Something in the way of the target, so the move can't happen.
+    echo x > "$XDG_DATA_HOME/agent-sandbox/history/claude/other-89abcdef"
+    run claude
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: couldn't move saved history from $(old_root)/claude-other-89abcdef to $XDG_DATA_HOME/agent-sandbox/history/claude/other-89abcdef"* ]]
+    [[ "$output" == *"next start will retry"* ]]
+    [ -n "$(calls_matching ' claude$')" ]
+    [ "$(cat "$(old_root)/claude-other-89abcdef/projects/q/s9.jsonl")" = s9 ]
+    rm "$XDG_DATA_HOME/agent-sandbox/history/claude/other-89abcdef"
+    run claude
+    [[ "$output" != *WARNING* ]]
+    [ "$(cat "$XDG_DATA_HOME/agent-sandbox/history/claude/other-89abcdef/projects/q/s9.jsonl")" = s9 ]
+    [ ! -e "$XDG_DATA_HOME/claude-sandbox" ]
+}
+
+@test "moves history again when a window still on the old wrapper recreates the old root" {
+    mkdir -p "$(old_root)/claude-$key/projects/p"
+    echo s0 > "$(old_root)/claude-$key/projects/p/s0.jsonl"
+    run claude
+    [ ! -e "$XDG_DATA_HOME/claude-sandbox" ]
+    # The old wrapper closes its sandbox, saving to the old place.
+    mkdir -p "$(old_root)/claude-$key/projects/p"
+    echo s1 > "$(old_root)/claude-$key/projects/p/s1.jsonl"
+    echo later > "$(old_root)/claude-$key/history.jsonl"
+    run claude
+    [ "$(cat "$store/projects/p/s0.jsonl")" = s0 ]
+    [ "$(cat "$store/projects/p/s1.jsonl")" = s1 ]
+    [ "$(cat "$store/history.jsonl")" = later ]
+    [ ! -e "$XDG_DATA_HOME/claude-sandbox" ]
+}
+
+@test "renames the old state files, so no skill is reinstalled and no daily job runs twice" {
+    rm "$HOME/.agent-sandbox-skills-added" "$HOME/.agent-sandbox-skills-updated"
+    { for s in "$REPO_ROOT"/skills/*/; do basename "$s"; done
+      printf '%s\n' "${_AGENT_SANDBOX_SKILL_REPOS[@]}"; } > "$HOME/.claude-sandbox-skills-added"
+    date > "$HOME/.claude-sandbox-skills-updated"
+    date > "$HOME/.claude-sandbox-images-pruned"
+    run claude
+    [ "$status" -eq 0 ]
+    [ -z "$(calls_matching '^skills ')" ]
+    [ -z "$(calls_matching '^df ')" ]
+    [ ! -e "$HOME/.claude-sandbox-skills-added" ]
+    [ ! -e "$HOME/.claude-sandbox-skills-updated" ]
+    [ ! -e "$HOME/.claude-sandbox-images-pruned" ]
+    [ -f "$HOME/.agent-sandbox-images-pruned" ]
+}
+
+@test "an old state file written after the rename is folded into the new one" {
+    # A window still on the old wrapper installed a skill and recorded it the old way.
+    echo someone/extra-skills > "$HOME/.claude-sandbox-skills-added"
+    date > "$HOME/.claude-sandbox-skills-updated"
+    run claude
+    grep -qxF someone/extra-skills "$HOME/.agent-sandbox-skills-added"
+    grep -qxF "${_AGENT_SANDBOX_SKILL_REPOS[0]}" "$HOME/.agent-sandbox-skills-added"
+    [ ! -e "$HOME/.claude-sandbox-skills-added" ]
+    [ ! -e "$HOME/.claude-sandbox-skills-updated" ]
+    [ -z "$(calls_matching '^skills add')" ]
 }

@@ -68,20 +68,27 @@ _agent_sandbox_hostpath() {
 }
 
 # ---- History store ------------------------------------------------------------------------
-# Session history lives on the host, one folder per project, so --resume works across
-# throwaway sandboxes. Callers only need: project_key, new_name, prepare, close.
-# The sandbox name carries the project key, so a leftover sandbox can be traced to its folder.
+# Session history lives on the host, one folder per agent and project
+# (<data>/agent-sandbox/history/<agent>/<key>), so --resume works across throwaway sandboxes.
+# Callers only need: project_key, new_name, prepare, close.
+# The sandbox name carries the agent and project key, so a leftover sandbox can be traced to its
+# folder.
 
-_agent_sandbox_store_root() {
+# Where the history store and the one before the rename live: %LOCALAPPDATA% on Windows (shared
+# with the PowerShell wrapper), else the XDG data folder.
+_agent_sandbox_data_home() {
     if _agent_sandbox_is_windows; then
-        printf '%s/claude-sandbox/history' "$(cygpath -u "$LOCALAPPDATA")"
+        cygpath -u "$LOCALAPPDATA"
     else
-        printf '%s/claude-sandbox/history' "${XDG_DATA_HOME:-$HOME/.local/share}"
+        printf '%s' "${XDG_DATA_HOME:-$HOME/.local/share}"
     fi
 }
 
-# Project key for a folder: claude-<leaf>-<hash>. On Windows, pass the Windows form of the path
-# (`pwd -W`); it is normalized like the PowerShell wrapper does, so both share a history folder.
+_agent_sandbox_store_root() { printf '%s/agent-sandbox/history' "$(_agent_sandbox_data_home)"; }
+
+# Project key for a folder: <leaf>-<hash>, with no agent in it. On Windows, pass the Windows form
+# of the path (`pwd -W`); it is normalized like the PowerShell wrapper does, so both share a
+# history folder (see tests/project-keys.tsv).
 _agent_sandbox_project_key() {
     local norm="$1" hash leaf
     if _agent_sandbox_is_windows; then
@@ -98,20 +105,88 @@ _agent_sandbox_project_key() {
     leaf="${norm##*[\\/]}"
     leaf="$(printf '%s' "$leaf" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-24 | sed -E 's/-+$//')"
     [ -n "$leaf" ] || leaf=root
-    printf 'claude-%s-%s' "$leaf" "$hash"
+    printf '%s-%s' "$leaf" "$hash"
 }
 
-# A fresh sandbox name for a project: <key>-<4 random chars>, so several windows can share a folder.
+# A fresh sandbox name: <agent>-<key>-<4 random chars>, so several windows can share a folder.
 _agent_sandbox_new_name() {
     # Bounded read: with SIGPIPE ignored, `tr </dev/urandom | head` never ends (BSD tr).
-    printf '%s-%s' "$1" "$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'a-z0-9' | head -c 4)"
+    printf '%s-%s-%s' "$1" "$2" "$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'a-z0-9' | head -c 4)"
 }
 
-# The project key a sandbox belongs to; fails if the sandbox isn't one of ours.
-# (Names without the random part come from older versions of the wrappers.)
-_agent_sandbox_project_of() {
+# The history store folder a sandbox saves to; fails if the sandbox isn't one of ours.
+# Sandboxes from the wrappers before the rename were claude-<leaf>-<hash>[-<rand>]: the same
+# shape, so a leftover one saves to history/claude/<key> too. (Names without the random part come
+# from older versions still.)
+_agent_sandbox_store_of() {
+    local key
     printf '%s' "$1" | grep -Eq '^claude-.+-[0-9a-f]{8}(-[a-z0-9]{4})?$' || return 1
-    printf '%s' "$1" | sed -E 's/^(claude-.+-[0-9a-f]{8})(-[a-z0-9]{4})?$/\1/'
+    key="$(printf '%s' "$1" | sed -E 's/^claude-(.+-[0-9a-f]{8})(-[a-z0-9]{4})?$/\1/')"
+    printf '%s/claude/%s' "$(_agent_sandbox_store_root)" "$key"
+}
+
+# ---- Moving Claude-Sandbox's data (removed with the claude-sandbox.sh shim) ---------------
+# Before the rename the history store was <data>/claude-sandbox/history/claude-<key> and the
+# state files were ~/.claude-sandbox-*. This runs at every start while any of them exist, since a
+# window still on the old wrapper writes them again when it closes; every step is safe to repeat.
+# A folder that can't be moved is reported with the command to move it by hand, kept, and tried
+# again next start: a source is deleted only once everything in it is in place.
+_agent_sandbox_migrate() {
+    local old src key dst how
+    old="$(_agent_sandbox_data_home)/claude-sandbox/history"
+    if [ -d "$old" ]; then
+        for src in "$old"/claude-*/; do
+            [ -d "$src" ] || continue
+            src=${src%/} key=${src##*/}
+            dst="$(_agent_sandbox_store_root)/claude/${key#claude-}"
+            if [ -e "$dst" ]; then how="cp -Rn \"$src/.\" \"$dst/\" && rm -rf \"$src\""; else how="mv \"$src\" \"$dst\""; fi
+            _agent_sandbox_move_store "$src" "$dst" ||
+                echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't move saved history from $src to $dst; starting anyway, and the next start will retry. To move it by hand: $how" >&2
+        done
+        # Only once empty: whatever couldn't be moved stays where the next start finds it.
+        rmdir "$old" 2>/dev/null && rmdir "${old%/history}" 2>/dev/null
+    fi
+    _agent_sandbox_migrate_state
+}
+
+# Move one old store folder to its new place, or merge it into what's there: files the target
+# lacks are copied in, and the newer history.jsonl wins. Fails, leaving the source, if any of it
+# didn't work.
+_agent_sandbox_move_store() {
+    local src="$1" dst="$2" f
+    if [ ! -e "$dst" ]; then
+        mkdir -p "${dst%/*}" 2>/dev/null && mv "$src" "$dst" 2>/dev/null
+        return
+    fi
+    [ -d "$dst" ] || return 1
+    (cd "$src" && find . -type f ! -path ./history.jsonl) | while IFS= read -r f; do
+        [ -e "$dst/$f" ] && continue
+        { mkdir -p "$(dirname "$dst/$f")" && cp -p "$src/$f" "$dst/$f"; } 2>/dev/null || exit 1
+    done || return 1
+    if [ -f "$src/history.jsonl" ] && { [ ! -e "$dst/history.jsonl" ] || [ "$src/history.jsonl" -nt "$dst/history.jsonl" ]; }; then
+        cp -p "$src/history.jsonl" "$dst/history.jsonl" 2>/dev/null || return 1
+    fi
+    rm -rf "$src"
+}
+
+# Rename ~/.claude-sandbox-* to ~/.agent-sandbox-*, so skill sync and the image cleanup carry on
+# where they were. If both exist, a window on the old wrapper wrote the old one since: the skills
+# both list are kept, and the newer time stamp.
+_agent_sandbox_migrate_state() {
+    local name old new lines
+    for name in skills-added skills-updated images-pruned; do
+        old="$HOME/.claude-sandbox-$name" new="$HOME/.agent-sandbox-$name"
+        [ -f "$old" ] || continue
+        if [ ! -e "$new" ] || { [ "$name" != skills-added ] && [ "$old" -nt "$new" ]; }; then
+            mv -f "$old" "$new"
+        elif [ "$name" = skills-added ]; then
+            lines=$(grep -vxF -f "$new" "$old")
+            [ -z "$lines" ] || printf '%s\n' "$lines" >> "$new"
+            rm -f "$old"
+        else
+            rm -f "$old"
+        fi
+    done
 }
 
 # Where a new sandbox gets this repo's sandbox/ folder, with the project's history in history/.
@@ -126,7 +201,7 @@ _agent_sandbox_setting() { if [ "$1" = set ]; then printf '=%s' "$2"; else print
 # Fails, having said why, if any step did; Claude shouldn't start in a half-prepared sandbox.
 _agent_sandbox_prepare() {
     local name="$1" store
-    store="$(_agent_sandbox_store_root)/$(_agent_sandbox_project_of "$name")"
+    store="$(_agent_sandbox_store_of "$name")"
     mkdir -p "$store"
     # sandbox/ first: copied to a path that doesn't exist yet, it lands as the folder itself.
     if ! sbx cp "$(_agent_sandbox_hostpath "$_AGENT_SANDBOX_DIR/sandbox")" "$name:$_AGENT_SANDBOX_STAGE" >/dev/null 2>&1 ||
@@ -148,7 +223,7 @@ _agent_sandbox_prepare() {
 # always creates it, so missing means the copy didn't work.
 _agent_sandbox_save_history() {
     local sandbox="$1" store tmp failed=0
-    store="$(_agent_sandbox_store_root)/$(_agent_sandbox_project_of "$sandbox")" || return 1
+    store="$(_agent_sandbox_store_of "$sandbox")" || return 1
     tmp="$(mktemp -d)" || return 1
     mkdir -p "$store/projects"
     sbx cp "$sandbox:/home/agent/.claude/projects" "$(_agent_sandbox_hostpath "$tmp")/projects" >/dev/null 2>&1 || failed=1
@@ -188,7 +263,7 @@ _agent_sandbox_sweep() {
     # but it comes later. So the status is the 3rd or 4th word. (No --json here: that needs jq,
     # which isn't on stock macOS or Git Bash.)
     sbx ls 2>/dev/null | awk '$3 == "stopped" || $4 == "stopped" { print $1 }' | while read -r name; do
-        _agent_sandbox_project_of "$name" >/dev/null || continue
+        _agent_sandbox_store_of "$name" >/dev/null || continue
         echo "agent-sandbox: cleaning up leftover sandbox $name" >&2
         _agent_sandbox_close "$name" || :   # kept and reported; retried next run
     done
@@ -337,19 +412,20 @@ _agent_sandbox_main() {
     export MSYS_NO_PATHCONV=1   # Git Bash: don't rewrite "name:/tmp/..." arguments
     _AGENT_SANDBOX_TAG="agent-sandbox ($(git -C "$_AGENT_SANDBOX_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown))"
 
+    _agent_sandbox_migrate
     _agent_sandbox_sync_skills "$_AGENT_SANDBOX_DIR"
     _agent_sandbox_sweep
 
     local here name out
     if _agent_sandbox_is_windows; then here="$(pwd -W)"; else here="$PWD"; fi
-    name="$(_agent_sandbox_new_name "$(_agent_sandbox_project_key "$here")")"
+    name="$(_agent_sandbox_new_name claude "$(_agent_sandbox_project_key "$here")")"
 
     # Read-only views of earlier sessions. sandbox/setup.sh tells Claude where they are.
     local mounts=()
     if [ "${AGENT_SANDBOX_SHARE_HISTORY:-1}" != "0" ]; then
         # sbx asks before creating a missing mount folder, and with --no-input fails instead.
         mkdir -p "$(_agent_sandbox_store_root)"
-        mounts+=("$(_agent_sandbox_hostpath "$(_agent_sandbox_store_root)"):/claude-history-sandbox:ro")
+        mounts+=("$(_agent_sandbox_hostpath "$(_agent_sandbox_store_root)"):/agent-sandbox-history:ro")
         [ -d "$HOME/.claude/projects" ] &&
             mounts+=("$(_agent_sandbox_hostpath "$HOME/.claude/projects"):/claude-history-host:ro")
     fi

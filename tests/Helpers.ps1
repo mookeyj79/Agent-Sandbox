@@ -38,3 +38,10 @@ function Set-FakeSandboxFile {
     New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
     Set-Content -NoNewline -Path $f -Value $Content
 }
+
+function Set-FakeFile {
+    # A host file with this content, creating its folder.
+    param([string]$Path, [string]$Content)
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    Set-Content -NoNewline -Path $Path -Value $Content
+}

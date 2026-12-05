@@ -94,11 +94,11 @@ Describe 'Sync-AgentSandboxSkill' {
 
     It 'refreshes installed skills when the last refresh is over a day old' {
         Set-Content $added 'alpha', 'beta', 'mattpocock/skills'
-        (Get-Item $stamp).LastWriteTime = (Get-Date).AddDays(-2)
+        (Get-Item $stamp -Force).LastWriteTime = (Get-Date).AddDays(-2)
         Sync-AgentSandboxSkill $repo
         foreach ($i in 1..25) { if (Get-SbxCall) { break }; Start-Sleep -Milliseconds 200 }
         Get-SbxCall | Should -Be @('skills update')
-        (Get-Item $stamp).LastWriteTime | Should -BeGreaterThan (Get-Date).AddMinutes(-1)
+        (Get-Item $stamp -Force).LastWriteTime | Should -BeGreaterThan (Get-Date).AddMinutes(-1)
     }
 
     It "doesn't refresh twice in a day" {
