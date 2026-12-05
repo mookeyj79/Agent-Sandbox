@@ -246,7 +246,7 @@ claude
 
 ## Uninstall
 
-1. Remove the wrapper line from your PowerShell profile or `~/.bashrc` / `~/.zshrc`. If the install added it, remove the block between `# >>> claude-sandbox >>>` and `# <<< claude-sandbox <<<` there, or in Nowhere's local override (`~/.config/nowhere/local.ps1` or `local.zsh`).
+1. Remove the wrapper line from your PowerShell profile or `~/.bashrc` / `~/.zshrc`. If the install added it, remove the block between `# >>> agent-sandbox >>>` and `# <<< agent-sandbox <<<` there (`claude-sandbox` in an install from before the rename), or in Nowhere's local override (`~/.config/nowhere/local.ps1` or `local.zsh`).
 2. `sbx reset` deletes all sandboxes, secrets and the network policy. Then uninstall `sbx`:
    - Windows: `winget uninstall Docker.sbx`
    - `apt`: `sudo apt remove docker-sbx`
