@@ -35,11 +35,12 @@ curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/insta
 
 The install does every step in [Setup](docs/setup.md) for you:
 
+- First it asks which agents you want, from a numbered list; agents it finds on your machine are ticked. Enter keeps the ticked ones. To choose without being asked, pass `--agents claude` (`-Agents claude` in PowerShell). Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile.
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
 - It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes.
-- It clones this repo to `~/Claude-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
+- It clones this repo to `~/Agent-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere; a clone already at `~/Claude-Sandbox` is reused), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
 
-It's safe to run again: anything already done is left alone. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto cs` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end with the command to run.
+It's safe to run again: anything already done is left alone. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto as` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end with the command to run.
 
 On Fedora, RHEL, macOS or another distro, or to do it by hand, follow [Setup by hand](docs/setup.md#by-hand).
 

@@ -40,21 +40,53 @@ setup() {
     unset AGENT_SANDBOX_DIR NOWHERE_ROLE NOWHERE_DIR
     os debian 13
     touch "$AGENT_SANDBOX_KVM" "$AGENT_SANDBOX_TTY"
-    clone=$HOME/Claude-Sandbox
+    clone=$HOME/Agent-Sandbox
 }
 
 os() { printf 'ID=%s\nVERSION_ID="%s"\n' "$1" "$2" >"$AGENT_SANDBOX_OS_RELEASE"; }
 
 # The one-liner: the script arrives on stdin, as with curl | bash
 # (its output is printed too, so bats shows it when a test fails)
-install() { run bash -c 'bash <"$1"' _ "$REPO_ROOT/install.sh"; echo "$output"; }
+# Arguments go to the script, as with curl | bash -s -- --agents claude.
+install() { run bash -c 'f=$1; shift; bash -s -- "$@" <"$f"' _ "$REPO_ROOT/install.sh" "$@"; echo "$output"; }
+
+# The agent ids in tests/agents.tsv, in table order.
+tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
+
+# The agent set recorded in a profile block
+agents_in() { sed -n "s/^export AGENT_SANDBOX_AGENTS='\(.*\)'$/\1/p" "$1"; }
+
+# Answers typed at the terminal, one per line
+answers() { printf '%s\n' "$@" >"$AGENT_SANDBOX_TTY"; }
+
+# A host binary on PATH for every agent in the table
+host_binaries() {
+    local id host rest
+    while IFS=$'\t' read -r id host rest; do
+        case "$id" in '#'*|'') continue ;; esac
+        printf '#!/bin/sh\n' >"$FAKE_TOOLS_DIR/bin/$host"; chmod +x "$FAKE_TOOLS_DIR/bin/$host"
+    done <"$REPO_ROOT/tests/agents.tsv"
+}
+
+# git sends both GitHub URLs of this repo, and a fork's, to the test remote
+github_to_origin() {
+    export GIT_CONFIG_COUNT=3
+    export GIT_CONFIG_KEY_0=url.$origin.insteadOf GIT_CONFIG_VALUE_0=https://github.com/mookeyj79/Claude-Sandbox.git
+    export GIT_CONFIG_KEY_1=url.$origin.insteadOf GIT_CONFIG_VALUE_1=https://github.com/mookeyj79/Agent-Sandbox.git
+    export GIT_CONFIG_KEY_2=url.$origin.insteadOf GIT_CONFIG_VALUE_2=https://github.com/someone/Claude-Sandbox.git
+}
+
+# A profile block as the install before the rename wrote it
+old_block() {
+    printf '# >>> claude-sandbox >>>\n# Written by Claude-Sandbox'"'"'s install.sh; re-running it rewrites this block.\n%s\n# <<< claude-sandbox <<<\n' "$@"
+}
 
 tool_calls() { grep -E "$1" "$FAKE_TOOLS_DIR/calls" || true; }
 sbx_calls() {
     python3 -c 'import json,sys
 for line in open(sys.argv[1]): print(" ".join(json.loads(line)))' "$FAKE_SBX_DIR/calls" | grep -E "$1" || true
 }
-blocks() { grep -c '^# >>> claude-sandbox >>>$' "$1" || true; }
+blocks() { grep -c '^# >>> agent-sandbox >>>$' "$1" || true; }
 
 # A machine where everything is already done
 ready() {
@@ -161,7 +193,7 @@ nowhere() {
     [ "$status" -eq 0 ]
     [ "$(sed -n 1p "$HOME/.bashrc")" = 'alias ll="ls -l"' ]
     [ -z "$(sed -n 2p "$HOME/.bashrc")" ]
-    [ "$(sed -n 3p "$HOME/.bashrc")" = '# >>> claude-sandbox >>>' ]
+    [ "$(sed -n 3p "$HOME/.bashrc")" = '# >>> agent-sandbox >>>' ]
 }
 
 @test "a clone that moved: the block is rewritten, not added again" {
@@ -195,7 +227,7 @@ nowhere() {
     local o=$HOME/.config/nowhere/local.zsh
     [ "$(sed -n 1,3p "$o")" = "$(printf '# my settings\ntypeset -A NowhereGotoBookmarks=(src /src)\nexport GITHUB_TOKEN=x')" ]
     grep -qx "source '$clone/agent-sandbox.sh'" "$o"
-    grep -qx "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks\[cs\]='$clone'" "$o"
+    grep -qx "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks\[as\]='$clone'" "$o"
     [ "$(stat -c %a "$o" 2>/dev/null || stat -f %Lp "$o")" = 600 ]
     cmp "$HOME/.zshrc" "$BATS_TEST_TMPDIR/stub"
     [ ! -e "$HOME/.bashrc" ]
@@ -207,7 +239,7 @@ nowhere() {
     nowhere
     install
     [ "$status" -eq 0 ]
-    run "$ZSH_BIN" -fc 'source ~/.config/nowhere/local.zsh; print -r -- ${(t)NowhereGotoBookmarks} $NowhereGotoBookmarks[src] $NowhereGotoBookmarks[cs]'
+    run "$ZSH_BIN" -fc 'source ~/.config/nowhere/local.zsh; print -r -- ${(t)NowhereGotoBookmarks} $NowhereGotoBookmarks[src] $NowhereGotoBookmarks[as]'
     [ "$output" = "association /src $clone" ]
 }
 
@@ -233,19 +265,26 @@ nowhere() {
 @test "a wrapper already loaded by hand from the same clone is left alone" {
     ready
     git clone -q "$origin" "$clone"
-    echo "source $clone/agent-sandbox.sh" >"$HOME/.bashrc"
-    cp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
+    printf 'alias ll="ls -l"\nsource %s/agent-sandbox.sh\n' "$clone" >"$HOME/.bashrc"
     install
     [ "$status" -eq 0 ]
-    cmp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
     [[ "$output" == *"already loads the wrapper"* ]]
+    # The line is kept as it is, and the block goes in just above it, so the agent set is read first
+    [ "$(sed -n 1p "$HOME/.bashrc")" = 'alias ll="ls -l"' ]
+    [ "$(sed -n 2p "$HOME/.bashrc")" = '# >>> agent-sandbox >>>' ]
+    [ "$(tail -n 1 "$HOME/.bashrc")" = "source $clone/agent-sandbox.sh" ]
+    [ "$(agents_in "$HOME/.bashrc")" = claude ]
+    [ "$(grep -c 'agent-sandbox.sh' "$HOME/.bashrc")" -eq 1 ]
+    cp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
+    install
+    cmp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
 }
 
 @test "Nowhere: a hand-added line in its stub gets a warning, and the block goes in the override" {
     ready
     nowhere
     git clone -q "$origin" "$clone"
-    echo "source ~/Claude-Sandbox/agent-sandbox.sh" >>"$HOME/.zshrc"
+    echo "source ~/Agent-Sandbox/agent-sandbox.sh" >>"$HOME/.zshrc"
     install
     [ "$status" -eq 0 ]
     [[ "$output" == *"$HOME/.zshrc also loads the wrapper (line 3)"*"remove that line"* ]]
@@ -376,4 +415,159 @@ nowhere() {
     install
     [ "$status" -eq 0 ]
     [[ "$output" == *"sbx 0.50.2 is older than 0.51.0"* ]]
+}
+
+# --- Choosing agents -------------------------------------------------------------------
+
+@test "the prompt lists the table's agents in order, and Enter takes the ticked ones" {
+    ready
+    answers ""
+    install
+    [ "$status" -eq 0 ]
+    local i=0 id
+    for id in $(tsv_ids); do i=$((i + 1)); [[ "$output" == *"$i) $id"* ]]; done
+    [[ "$output" == *"[x] 1) claude"* ]]
+    # The set goes in the block, just before the source line
+    [ "$(agents_in "$HOME/.bashrc")" = claude ]
+    [ "$(grep -A1 '^export AGENT_SANDBOX_AGENTS=' "$HOME/.bashrc" | tail -n 1)" = "source '$clone/agent-sandbox.sh'" ]
+}
+
+@test "with nothing recorded, the agents found on the host are pre-ticked" {
+    ready
+    host_binaries
+    answers ""
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"1) claude  (installed here)"* ]]
+    [ "$(agents_in "$HOME/.bashrc")" = "$(tsv_ids | tr '\n' ',' | sed 's/,$//')" ]
+}
+
+@test "an unknown answer asks again; numbers and ids both count" {
+    ready
+    answers "claud" "1, claude"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"unknown agent 'claud'"* ]]
+    [ "$(grep -c 'Numbers or ids' <<<"$output")" -eq 2 ]
+    [ "$(agents_in "$HOME/.bashrc")" = claude ]
+    answers ","
+    install
+    [[ "$output" == *"choose at least one agent"* ]]
+}
+
+@test "no terminal and no flag: the recorded set is kept, and install says so" {
+    ready
+    AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"agents: keeping claude (no terminal to ask in"*"--agents"* ]]
+    [ "$(agents_in "$HOME/.bashrc")" = claude ]
+    # A set changed by hand is read back from the block
+    sed -i "s/^export AGENT_SANDBOX_AGENTS=.*/export AGENT_SANDBOX_AGENTS='claude,later'/" "$HOME/.bashrc"
+    AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install
+    [[ "$output" == *"agents: keeping claude,later"* ]]
+    [ "$(agents_in "$HOME/.bashrc")" = claude,later ]
+    # and is what Enter keeps at a terminal
+    answers ""
+    install
+    [[ "$output" == *"Enter keeps claude,later"* ]]
+    [ "$(agents_in "$HOME/.bashrc")" = claude,later ]
+}
+
+@test "--agents replaces the set and skips the prompt" {
+    ready
+    old_block "export AGENT_SANDBOX_AGENTS='claude,later'" >"$HOME/.bashrc"
+    sed -i 's/claude-sandbox/agent-sandbox/g' "$HOME/.bashrc"
+    answers "claud"
+    install --agents claude
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Numbers or ids"* ]]
+    [ "$(agents_in "$HOME/.bashrc")" = claude ]
+}
+
+@test "--agents is checked against the table before any step runs" {
+    install --agents claude,nope
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"agent-sandbox install: unknown agent 'nope' in --agents; the agents are: $(tsv_ids | tr '\n' ' ' | sed 's/ $//' | sed 's/ /, /g')"* ]]
+    install --agents ,
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"--agents needs at least one agent"* ]]
+    install --agents 1
+    [ "$status" -eq 1 ]
+    install --agents
+    [ "$status" -eq 2 ]
+    [ -z "$(tool_calls '^(apt-get|usermod)')" ]
+    [ ! -e "$HOME/.bashrc" ]
+}
+
+# --- Migrating an install from before the rename --------------------------------------
+
+@test "an old claude-sandbox block is replaced by the agent-sandbox block, in its place" {
+    ready
+    git clone -q "$origin" "$clone"
+    { echo 'alias a=1'; echo; old_block "source '$HOME/Claude-Sandbox/claude-sandbox.sh'"; echo 'alias b=2'; } >"$HOME/.bashrc"
+    install
+    [ "$status" -eq 0 ]
+    ! grep -q 'claude-sandbox' "$HOME/.bashrc"
+    [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
+    [ "$(sed -n 3p "$HOME/.bashrc")" = '# >>> agent-sandbox >>>' ]
+    [ "$(tail -n 1 "$HOME/.bashrc")" = 'alias b=2' ]
+    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
+}
+
+@test "a hand-written claude-sandbox.sh line is left alone, with a warning and its replacement" {
+    ready
+    git clone -q "$origin" "$clone"
+    echo "source ~/Agent-Sandbox/claude-sandbox.sh  # mine" >"$HOME/.bashrc"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"agent-sandbox install: $HOME/.bashrc line 1 loads the old claude-sandbox.sh"*"replace that line with: source '$clone/agent-sandbox.sh'"* ]]
+    [ "$(tail -n 1 "$HOME/.bashrc")" = "source ~/Agent-Sandbox/claude-sandbox.sh  # mine" ]
+    ! grep -q "^source '" "$HOME/.bashrc"
+    [ "$(agents_in "$HOME/.bashrc")" = claude ]
+}
+
+@test "an existing ~/Claude-Sandbox clone is reused when ~/Agent-Sandbox is absent" {
+    ready
+    git clone -q "$origin" "$HOME/Claude-Sandbox"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"reusing your clone at $HOME/Claude-Sandbox"* ]]
+    grep -qx "source '$HOME/Claude-Sandbox/agent-sandbox.sh'" "$HOME/.bashrc"
+    [ ! -e "$clone" ]
+    # ~/Agent-Sandbox, once there, wins
+    git clone -q "$origin" "$clone"
+    install
+    [[ "$output" != *"reusing"* ]]
+    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
+}
+
+@test "origin moves to the new URL only when it is exactly the old one; a fork's is untouched" {
+    ready
+    github_to_origin
+    git clone -q https://github.com/mookeyj79/Claude-Sandbox.git "$HOME/Claude-Sandbox"
+    install
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$HOME/Claude-Sandbox" config --get remote.origin.url)" = https://github.com/mookeyj79/Agent-Sandbox.git ]
+    rm -rf "$HOME/Claude-Sandbox"
+    git clone -q https://github.com/someone/Claude-Sandbox.git "$HOME/Claude-Sandbox"
+    install
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$HOME/Claude-Sandbox" config --get remote.origin.url)" = https://github.com/someone/Claude-Sandbox.git ]
+}
+
+@test "Nowhere: the old cs bookmark becomes as, and other bookmarks are kept" {
+    ready
+    nowhere
+    git clone -q "$origin" "$clone"
+    old_block "source '$clone/claude-sandbox.sh'" "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks[cs]='$clone'" >>"$HOME/.config/nowhere/local.zsh"
+    install
+    [ "$status" -eq 0 ]
+    local o=$HOME/.config/nowhere/local.zsh
+    ! grep -q 'NowhereGotoBookmarks\[cs\]' "$o"
+    grep -qx "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks\[as\]='$clone'" "$o"
+    grep -qx 'typeset -A NowhereGotoBookmarks=(src /src)' "$o"
+    if [ -n "$ZSH_BIN" ]; then
+        run "$ZSH_BIN" -fc 'source ~/.config/nowhere/local.zsh; print -r -- $NowhereGotoBookmarks[src] $NowhereGotoBookmarks[as] ${+NowhereGotoBookmarks[cs]}'
+        [ "$output" = "/src $clone 0" ]
+    fi
 }
