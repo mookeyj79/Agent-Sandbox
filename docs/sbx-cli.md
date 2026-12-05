@@ -335,6 +335,73 @@ exit True
 
 The start took about 3 s. The `started` line shows only when the sandbox had to be started, but this capture doesn't show whether it goes to stdout or stderr. `sbx start` printed the full `sbx --help` before the error. The full command list (0.55) has no `start`: `attach` starts only a stopped *cloud* sandbox.
 
+## Claude in an `opencode` sandbox
+
+The `opencode` kit has no `claude` binary and no Claude sign-in. Captured with sbx 0.55 on Windows (kit `sha256:6d197ab2…`, OpenCode 2.4.4), with the host signed in to sbx with a Claude subscription and an OpenAI OAuth secret stored:
+
+```
+❯ sbx create --no-input --name cc-oc opencode "$PWD"
+    ...
+  IMAGE
+    ✓ image — ready
+    ✓ OpenAI — using stored OAuth credentials
+    ...
+❯ sbx exec cc-oc bash -lc 'command -v claude; claude --version'
+bash: line 1: claude: command not found
+❯ sbx exec cc-oc bash -lc 'ls -la ~/.claude'
+ls: cannot access '/home/agent/.claude': No such file or directory
+```
+
+`create` lists only the OpenAI credential. There's no Claude line, and sbx injects no Claude token for `api.anthropic.com` (a call with an empty bearer gets `authentication_error`, `Invalid bearer token`).
+
+**Installing and signing in by hand works.** The native installer runs in the sandbox (about 50 s) and `claude auth login` completes through the browser:
+
+```
+❯ sbx exec cc-oc bash -lc 'curl -fsSL https://claude.ai/install.sh | bash; sudo ln -sf ~/.local/bin/claude /usr/local/bin/claude; claude --version'
+...
+✔ Claude Code successfully installed!
+  Version: 2.1.337
+  Location: ~/.local/bin/claude
+...
+2.1.337 (Claude Code)
+❯ sbx exec -it cc-oc bash -lc 'claude auth login'
+Opening browser to sign in…
+If the browser didn't open, visit:
+https://claude.ai/oauth/authorize?...
+Paste code here if prompted > Login successful.
+❯ sbx exec cc-oc bash -lc 'claude auth status; jq -r ".claudeAiOauth | keys" ~/.claude/.credentials.json'
+{
+  "loggedIn": true,
+  "authMethod": "api_key",
+  "apiProvider": "firstParty",
+  ...
+  "apiKeySource": "ANTHROPIC_API_KEY"
+}
+[ "accessToken", "accountUuid", "expiresAt", "organizationUuid", "rateLimitTier",
+  "refreshToken", "refreshTokenExpiresAt", "scopes", "subscriptionType", "subscriptionTypeSource" ]
+```
+
+The login writes a real OAuth token to `~/.claude/.credentials.json`. This kit sets `ANTHROPIC_API_KEY` in the environment, though, so `claude auth status` reports the API key, not the subscription.
+
+**OpenCode lists no `claude-agent` models**, even with `claude` installed and signed in. `opencode models` takes no provider argument (`Unexpected positional argument: "claude-agent"`). Its full list has only `anthropic/*` and `openrouter/*` Claude models. `opencode run -m ""` fell back to the default `qwen/qwen4-35b-a3b` and failed with `Missing Authentication header`.
+
+**`oauth/usage` answers from inside the sandbox** with the token from that login:
+
+```
+❯ sbx exec cc-oc bash -lc 'curl -s https://api.anthropic.com/api/oauth/usage -H "Authorization: Bearer $(jq -r .claudeAiOauth.accessToken ~/.claude/.credentials.json)" -H "anthropic-beta: oauth-2025-04-20"'
+{"five_hour":{"utilization":3.0,"utilization_precise":3.0,"resets_at":"2026-12-05T07:10:00.291290+00:00",...},
+ "seven_day":{"utilization":16.0,"utilization_precise":15.2,"resets_at":"2026-12-10T14:00:00.291314+00:00",...},
+ ...
+ "limits":[{"kind":"session","group":"session","percent":3,...},
+           {"kind":"weekly_all","group":"weekly","percent":16,...},
+           {"kind":"weekly_scoped","group":"weekly","percent":3,"scope":{"model":{"id":null,"display_name":"Fable"},...},...}],
+ ...}
+```
+
+`utilization` is a percent (0 to 100), not a fraction. Both windows are there.
+
+`opencode session list` prints nothing when there are no sessions. `opencode session list --format json` works, and `session export` with an empty id fails with `Expected a string starting with "ses"`.
+
 ## Not captured yet
 
 The wrappers also call these. Their behaviour is known only from the wrappers working in practice, not from captured `--help` or error output:
