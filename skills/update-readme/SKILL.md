@@ -1,6 +1,6 @@
 ---
 name: update-readme
-description: Write or refresh the project's README as a front page on GitHub or GitLab: pitch, one-command install, working examples, every fact checked. Use when the user asks to create, update, rewrite or improve the README.
+description: "Write or refresh the project's README as a front page on GitHub or GitLab: pitch, one-command install, working examples, every fact checked. Use when the user asks to create, update, rewrite or improve the README."
 argument-hint: "[path to project or README] [focus, e.g. 'installation only']"
 ---
 
