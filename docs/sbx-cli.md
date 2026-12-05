@@ -305,6 +305,36 @@ error: mount "C:\\Users\\<user>" overlaps Sandboxes configuration, data, state o
 
 The wrappers match `overlaps Sandboxes configuration` and stop with their own message, without the retry below. They don't enable `mounts.allowSensitiveState`: it would hand the sandbox sbx's credentials. Not captured: which folders count on macOS and Linux, and where that setting lives.
 
+**An `opencode` sandbox:** the same shape, `sbx create --no-input --name <name> opencode <workspace> [mounts]`. It asks nothing under `--no-input`; with no OpenAI sign-in stored it only warns. Real output from sbx 0.55.0 on Windows (kit OpenCode 2.4.4), with the mounts the wrappers used then:
+
+```
+❯ sbx create --no-input --name sbx-oc-test opencode D:\Dev\AI-Environment\Claude-Sandbox C:\Users\<user>\AppData\Local\claude-sandbox\history:/claude-history-sandbox:ro C:\Users\<user>\.claude\projects:/claude-history-host:ro
+  ○ opencode — now ships as a kit; resolving docker.io/sbx/opencode:latest
+
+SANDBOX
+  Name:       sbx-oc-test
+  Agent:      opencode
+  Kit:        docker.io/sbx/opencode@sha256:6d197ab2...
+  Workspace:  D:\Dev\AI-Environment\Claude-Sandbox → /d/Dev/AI-Environment/Claude-Sandbox (rw)
+              C:\Users\<user>\AppData\Local\claude-sandbox\history → /claude-history-sandbox (ro)
+              C:\Users\<user>\.claude\projects → /claude-history-host (ro)
+  Skills:     122 entries · read-only
+    Source:   C:\Users\<user>\AppData\Local\DockerSandboxes\sandboxes\state\agent-skills
+    Target:   /home/agent/.config/opencode/skills
+  ...
+
+IMAGE
+  ○ image — checking…
+  ✓ image — ready
+warning: no OpenAI credentials available; opencode will start logged-out. Set credentials on the host before creating sandboxes: sign in with ChatGPT (recommended) or store an OpenAI API key read from stdin
+  try: sbx secret set openai --oauth
+   or: sbx secret set openai
+
+  ✓ Created sandbox sbx-oc-test
+```
+
+`sbx ls` shows `opencode` in the AGENT column (`"agent": "opencode"` in `--json`). `sbx exec` starts in the project's same-path mount, as for `claude`, and inherits `OPENCODE_CONFIG_CONTENT={"permission":{"*":"allow"}}`. The kit's `~/.config/opencode/AGENTS.md` holds sbx's `<!-- sbx:guidance start/end -->` block and an `# OpenCode` note; because it exists, OpenCode never loads `~/.claude/CLAUDE.md` (which doesn't exist there either). The kit has no `python3`. From #59.
+
 ## `sbx exec` on a stopped sandbox
 
 `sbx exec` starts a stopped sandbox first, then runs the command. The sandbox stays running afterwards. There is no `sbx start`. `sbx rm --force` removes the sandbox whether it is running or stopped. Captured in PowerShell, where `$?` is `True` when the exit code is 0:

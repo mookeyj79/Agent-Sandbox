@@ -14,5 +14,6 @@ shift 2
 
 case "$agent" in
     claude) exec claude "$@" ;;
+    opencode) exec opencode "$@" ;;
     *) echo "agent-sandbox: unknown agent '$agent'; launch.sh can't start it" >&2; exit 2 ;;
 esac
