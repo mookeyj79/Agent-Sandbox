@@ -259,10 +259,12 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
 }
 
 @test "tells Claude about whichever earlier-session mounts exist" {
-    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-sandbox"
+    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history"
     run_setup = = = 2>/dev/null
     grep -q '^# Earlier Claude sessions$' "$HOME/.claude/CLAUDE.md"
-    grep -q "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-sandbox/<project>" "$HOME/.claude/CLAUDE.md"
+    # One folder per agent, then per project.
+    grep -q "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history/claude/<project>/projects/" "$HOME/.claude/CLAUDE.md"
+    grep -q "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history/<agent>/" "$HOME/.claude/CLAUDE.md"
     ! grep -q 'claude-history-host' "$HOME/.claude/CLAUDE.md"
 }
 

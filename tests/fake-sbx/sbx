@@ -109,7 +109,7 @@ def cmd_ls(args):
             plain = os.path.exists(os.path.join(STATE, "ls-plain"))
             dot = "●" if r["status"] == "running" else "○"
             status = r["status"] if plain else f"{dot} {r['status']}"
-            print(f"  {r['name']:<27} {r['agent']:<8} {status:<11} {'':<7} D:\\My Projects\\x, C:\\h:/claude-history-sandbox:ro   42m")
+            print(f"  {r['name']:<27} {r['agent']:<8} {status:<11} {'':<7} D:\\My Projects\\x, C:\\h:/agent-sandbox-history:ro   42m")
     return 0
 
 
