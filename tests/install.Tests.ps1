@@ -545,4 +545,68 @@ Describe 'install.ps1' {
             $bookmarks.ContainsKey('cs') | Should -BeFalse
         }
     }
+
+    Context 'Claude subscription in OpenCode' {
+        BeforeAll {
+            function Get-Subscription([string]$Path) {
+                foreach ($l in (Get-Content $Path)) { if ($l -match "^\`$env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '(.*)'$") { return $Matches[1] } }
+            }
+        }
+
+        It 'is asked only when claude and opencode are both chosen' {
+            Set-Ready
+            Set-Answer 'claude'
+            Invoke-Install
+            $Failure | Should -BeNullOrEmpty
+            $Output | Should -Not -Match 'Claude subscription'
+            Set-Answer 'opencode'
+            Invoke-Install
+            $Output | Should -Not -Match 'Claude subscription'
+            Set-Answer 'claude,opencode' 'y'
+            Invoke-Install
+            $Failure | Should -BeNullOrEmpty
+            $Output | Should -Match ([regex]::Escape('Use your Claude subscription in OpenCode? [y/N]'))
+            Get-Subscription $ProfilePath | Should -Be '1'
+            # Before the wrapper loads, like the agent set.
+            $text = Get-Content $ProfilePath
+            $at = [array]::IndexOf($text, "`$env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'")
+            $text[$at + 1] | Should -Be ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
+            # The login steps.
+            $Output | Should -Match 'claude auth login'
+        }
+
+        It 'defaults to No, and on a re-run to the current value' {
+            Set-Ready
+            Set-Answer 'claude,opencode' ''
+            Invoke-Install
+            Get-Subscription $ProfilePath | Should -BeNullOrEmpty
+            $Output | Should -Not -Match 'claude auth login'
+            Set-Answer '' 'yes'
+            Invoke-Install
+            Get-Subscription $ProfilePath | Should -Be '1'
+            Set-Answer '' ''
+            Invoke-Install
+            $Output | Should -Match ([regex]::Escape('Use your Claude subscription in OpenCode? [Y/n]'))
+            Get-Subscription $ProfilePath | Should -Be '1'
+            Set-Answer '' 'n'
+            Invoke-Install
+            Get-Subscription $ProfilePath | Should -BeNullOrEmpty
+        }
+
+        It '-OpenCodeClaudeSubscription and -NoOpenCodeClaudeSubscription answer it unattended' {
+            Set-Ready
+            Invoke-Install -Params @{ Agents = 'claude,opencode'; OpenCodeClaudeSubscription = $true }
+            $Failure | Should -BeNullOrEmpty
+            $Output | Should -Not -Match ([regex]::Escape('[y/N]'))
+            Get-Subscription $ProfilePath | Should -Be '1'
+            $Output | Should -Match 'claude auth login'
+            # No terminal and no flag: kept.
+            Invoke-Install -Params @{ Agents = 'claude,opencode' }
+            Get-Subscription $ProfilePath | Should -Be '1'
+            Set-Answer 'y'
+            Invoke-Install -Params @{ Agents = 'claude,opencode'; NoOpenCodeClaudeSubscription = $true }
+            $global:Answers.Count | Should -Be 1
+            Get-Subscription $ProfilePath | Should -BeNullOrEmpty
+        }
+    }
 }

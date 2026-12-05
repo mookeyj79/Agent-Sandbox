@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/insta
 
 The install does every step in [Setup](docs/setup.md) for you:
 
-- First it asks which [agents](#agents) you want, from a numbered list; agents it finds on your machine are ticked, and Claude is ticked on a first install. Enter keeps the ticked ones. Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile.
+- First it asks which [agents](#agents) you want, from a numbered list; agents it finds on your machine are ticked, and Claude is ticked on a first install. Enter keeps the ticked ones. Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile. When you choose both `claude` and `opencode`, it also asks whether OpenCode should use your Claude subscription (see [Claude subscription in OpenCode](#claude-subscription-in-opencode); `--opencode-claude-subscription` or `--no-opencode-claude-subscription` answer it without asking, `-OpenCodeClaudeSubscription` or `-NoOpenCodeClaudeSubscription` in PowerShell).
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
 - It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes. It doesn't sign you in to any agent: see [Signing in](#signing-in).
 - It clones this repo to `~/Agent-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
@@ -165,6 +165,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_CLAUDE_EFFORT` | `medium` | Claude's effort: `low`, `medium`, `high`, ... |
 | `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE` | `auto` | Claude's permission mode: `auto`, `bypassPermissions`, `default`, `acceptEdits` or `plan`. |
 | `AGENT_SANDBOX_OLLAMA` | unset | OpenCode only: an [Ollama](#ollama-opencode) server's `host:port`, such as `localhost:11434`, whose models OpenCode can use. |
+| `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `CLAUDE_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Claude-Sandbox.git` | Install only: the repo to clone. |
@@ -216,6 +217,25 @@ Each new OpenCode sandbox then asks the server for its models and adds an `ollam
    - Windows (admin PowerShell): `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=11434 connectaddress=192.168.1.20 connectport=11434`
    - Linux/macOS: `socat TCP-LISTEN:11434,bind=127.0.0.1,fork,reuseaddr TCP:192.168.1.20:11434`, or `ssh -N -L 11434:localhost:11434 you@192.168.1.20`
 2. **Remove the deny for its range**, such as `sbx policy rm network --resource 192.168.0.0/16`, and set `AGENT_SANDBOX_OLLAMA=192.168.1.20:11434`. This opens the whole range to every sandbox.
+
+### Claude subscription in OpenCode
+
+OpenCode can run on your Claude subscription instead of an API key, through its `claude-agent` models. The install turns this on when you answer yes; to turn it on by hand, set this in your profile and open a new terminal:
+
+```powershell
+$env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'    # bash: export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+```
+
+Each OpenCode sandbox then gets Claude Code (installed once, about a minute, then reused), connects `claude-agent`, and makes `claude-agent/sonnet` the default model. A project's own `opencode.json` still picks its model. The Claude Code that OpenCode runs never sees the sandbox's Anthropic API key, so a turn uses the subscription or fails; it's never billed to the key.
+
+To log in, the first time:
+
+1. Run `opencode` in a project. It prints a warning with a command like `sbx exec -it opencode-myproject-1a2b3c4d-x9k2 claude auth login`.
+2. Run that command in a second terminal, while OpenCode is open, and finish in your browser.
+
+When OpenCode exits, the login is saved on your machine (beside the history store, in `agent-sandbox/claude-subscription`, under `%LOCALAPPDATA%` or `~/.local/share`), and later OpenCode sandboxes reuse it. Your host's own Claude login is never copied into a sandbox.
+
+**Known limit:** two OpenCode sandboxes open at once start from the same saved login, and when one refreshes it the other can be logged out. The next start then asks you to log in again.
 
 ## Skills
 

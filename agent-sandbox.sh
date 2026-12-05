@@ -19,6 +19,8 @@
 # Defaults: AGENT_SANDBOX_CLAUDE_MODEL, AGENT_SANDBOX_CLAUDE_EFFORT and
 # AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to "" or
 # "unset" to keep the sandbox's own setting. Their old CLAUDE_SANDBOX_* names still work for now.
+#   AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1   OpenCode uses your Claude subscription through
+#                                    claude-agent (README: "Claude subscription in OpenCode")
 #
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   AGENT_SANDBOX_SHARE_HISTORY=0   keep them out (this folder's own sessions are still restored)
@@ -78,7 +80,7 @@ _agent_sandbox_agent() {
     case "$1" in
         claude) printf '%s\t%s\t%s\t%s' claude yes kit \
                     "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
-        opencode) printf '%s\t%s\t%s\t%s' opencode yes kit AGENT_SANDBOX_OLLAMA ;;
+        opencode) printf '%s\t%s\t%s\t%s' opencode yes kit "AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
         codex) printf '%s\t%s\t%s\t%s' codex yes kit "" ;;
         copilot) printf '%s\t%s\t%s\t%s' copilot yes kit "" ;;
         devin) printf '%s\t%s\t%s\t%s' devin yes kit "" ;;
@@ -261,10 +263,85 @@ _agent_sandbox_prepare() {
     # Split by $(...), not a bare ${...}, which zsh doesn't split.
     # shellcheck disable=SC2046
     for v in $(printf '%s' "${row##*$'\t'}"); do settings+=("$(_agent_sandbox_setting "$v")"); done
-    if ! sbx exec "$name" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" ${settings[@]+"${settings[@]}"}; then
+    _agent_sandbox_subscription_in "$name" "$id"
+    # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
+    local said rc
+    said="$(sbx exec "$name" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" ${settings[@]+"${settings[@]}"})"
+    rc=$?
+    _agent_sandbox_setup_said "$name" "$said"
+    if [ "$rc" -ne 0 ]; then
         echo "$_AGENT_SANDBOX_TAG: ERROR: setting up $name failed (see above), so $id wasn't started. Run it again to retry." >&2
         return 1
     fi
+}
+
+# What sandbox/setup.sh printed on stdout while preparing sandbox $1: claude-login-needed asks for
+# the login warning, which only the wrapper can give (it knows the sandbox's name). Anything else
+# is passed on.
+_agent_sandbox_setup_said() {
+    local line
+    [ -n "$2" ] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            claude-login-needed)
+                echo "$_AGENT_SANDBOX_TAG: WARNING: Claude isn't logged in in $1, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $1 claude auth login" >&2 ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done <<EOF
+$2
+EOF
+}
+
+# ---- Claude subscription (OpenCode) -------------------------------------------------------
+# With AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1, OpenCode runs on the user's Claude
+# subscription through its claude-agent provider, which runs claude inside the sandbox. Its
+# login and a cached claude binary for the sandbox live in a per-user folder beside the history
+# store, never in it: prepare copies them in, close keeps what the sandbox's save step wrote. The
+# host's own Claude login is never copied in.
+_agent_sandbox_subscription_dir() { printf '%s/agent-sandbox/claude-subscription' "$(_agent_sandbox_data_home)"; }
+
+_agent_sandbox_subscription_on() { [ "$1" = opencode ] && [ "${AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION:-}" = 1 ]; }
+
+# Copy the saved login and claude into new sandbox $1 running agent $2, if there are any. A failed
+# copy only warns: setup then installs claude and asks for a login.
+_agent_sandbox_subscription_in() {
+    local dir
+    _agent_sandbox_subscription_on "$2" || return 0
+    dir="$(_agent_sandbox_subscription_dir)"
+    [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ] || return 0
+    sbx cp "$(_agent_sandbox_hostpath "$dir")" "$1:$_AGENT_SANDBOX_STAGE/claude-subscription" >/dev/null 2>&1 ||
+        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't copy the saved Claude login into $1; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)." >&2
+}
+
+# The access token's expiresAt in Claude credentials file $1 (0 if none). grep, not jq, which
+# isn't on stock macOS or Git Bash.
+_agent_sandbox_expires_at() {
+    local t
+    t="$(grep -o '"expiresAt"[[:space:]]*:[[:space:]]*[0-9]*' "$1" 2>/dev/null | head -n 1 | grep -o '[0-9]*$')"
+    printf '%s' "${t:-0}"
+}
+
+# Keep what sandbox $1's save step wrote to claude-subscription-out/: its claude, and its login
+# unless the one kept already expires later (another window may have saved a newer one).
+_agent_sandbox_subscription_out() {
+    local id dir tmp keep
+    id="$(_agent_sandbox_agent_of "$1")" || return 0
+    _agent_sandbox_subscription_on "$id" || return 0
+    dir="$(_agent_sandbox_subscription_dir)"
+    tmp="$(mktemp -d)" || return 0
+    keep="$tmp/keep"
+    if sbx cp "$1:$_AGENT_SANDBOX_STAGE/claude-subscription-out" "$(_agent_sandbox_hostpath "$tmp")/keep" >/dev/null 2>&1 && [ -d "$keep" ] &&
+       mkdir -p "$dir" &&
+       { [ ! -f "$keep/claude" ] || { cp "$keep/claude" "$dir/claude.tmp" && mv -f "$dir/claude.tmp" "$dir/claude"; }; } &&
+       { [ ! -f "$keep/.credentials.json" ] ||
+         { [ -f "$dir/.credentials.json" ] &&
+           [ "$(_agent_sandbox_expires_at "$keep/.credentials.json")" -le "$(_agent_sandbox_expires_at "$dir/.credentials.json")" ]; } ||
+         { cp "$keep/.credentials.json" "$dir/.credentials.tmp" && mv -f "$dir/.credentials.tmp" "$dir/.credentials.json"; }; }; then
+        :
+    else
+        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't keep the Claude login from $1, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)." >&2
+    fi
+    rm -rf "$tmp"
 }
 
 # Save a sandbox's history into the store for its project: the agent's save step writes it to the
@@ -289,6 +366,7 @@ _agent_sandbox_save_history() {
 # stopped, so the next run's sweep retries it; nothing is lost.
 _agent_sandbox_close() {
     if _agent_sandbox_save_history "$1"; then
+        _agent_sandbox_subscription_out "$1"
         sbx rm --force "$1" >/dev/null 2>&1
     else
         sbx stop "$1" >/dev/null 2>&1
