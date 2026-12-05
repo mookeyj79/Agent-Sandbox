@@ -28,7 +28,12 @@ setup() {
 teardown() { chmod -R u+w "$stage"; }
 
 setting() { jq -r "$1" "$HOME/.claude/settings.json"; }
-run_setup() { bash "$stage/setup.sh" "$@"; }
+# setup.sh --agent claude, with Claude's settings as the wrapper passes them, in the order
+# <model> <effort> <permission mode>: each - (not set), = (set but empty) or =value.
+run_setup() {
+    bash "$stage/setup.sh" --agent claude "AGENT_SANDBOX_CLAUDE_MODEL$1" "AGENT_SANDBOX_CLAUDE_EFFORT$2" \
+        "AGENT_SANDBOX_CLAUDE_PERMISSION_MODE$3"
+}
 
 @test "sets model, effort and permission mode" {
     run_setup =sonnet =low =plan 2>/dev/null
@@ -220,10 +225,101 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
 }
 
 @test "a setting in an unknown form fails setup instead of being guessed at" {
-    run run_setup sonnet - -
+    run bash "$stage/setup.sh" --agent claude sonnet
     [ "$status" -ne 0 ]
     [[ "$output" == *"bad setting 'sonnet'"* ]]
     [ "$(setting .model)" = keep-me ]
+}
+
+@test "settings come by name, in any order; one not passed counts as not set" {
+    bash "$stage/setup.sh" --agent claude AGENT_SANDBOX_CLAUDE_PERMISSION_MODE=plan AGENT_SANDBOX_CLAUDE_MODEL= 2>/dev/null
+    [ "$(setting .model)" = keep-me ]
+    [ "$(setting .effortLevel)" = medium ]
+    [ "$(setting .permissions.defaultMode)" = plan ]
+}
+
+@test "without --agent, or with an unknown one, setup fails and prepares nothing" {
+    run bash "$stage/setup.sh" =sonnet = =
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"usage: bash setup.sh --agent <id>"* ]]
+    run bash "$stage/setup.sh" --agent nobody
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"unknown agent 'nobody'"* ]]
+    [ "$(setting .model)" = keep-me ]
+    [ ! -e "$HOME/.claude/CLAUDE.md" ]
+}
+
+# ---- Close: setup.sh --agent <id> --save writes the agent's history to the staging out/ ------
+
+# sudo here can write anywhere, as root can in the sandbox: it unlocks the staging folder first.
+fake_sudo() {
+    printf '#!/bin/sh
+chmod u+w "%s"
+exec "$@"
+' "$stage" > "$BATS_TEST_TMPDIR/bin/sudo"
+    chmod +x "$BATS_TEST_TMPDIR/bin/sudo"
+}
+
+@test "--save writes Claude's sessions and prompt history to out/, without lost+found" {
+    fake_sudo
+    mkdir -p "$HOME/.claude/projects/p" "$HOME/.claude/projects/lost+found"
+    echo s1 > "$HOME/.claude/projects/p/s1.jsonl"
+    echo '{"display":"hi"}' > "$HOME/.claude/history.jsonl"
+    # lost+found, from the volume behind projects/, is root's: the agent can't read it.
+    chmod 000 "$HOME/.claude/projects/lost+found"
+    run bash "$stage/setup.sh" --agent claude --save
+    chmod 755 "$HOME/.claude/projects/lost+found"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$stage/out/projects/p/s1.jsonl")" = s1 ]
+    [ "$(cat "$stage/out/history.jsonl")" = '{"display":"hi"}' ]
+    [ ! -e "$stage/out/projects/lost+found" ]
+}
+
+@test "--save before the first prompt: sessions only, no history.jsonl" {
+    fake_sudo
+    mkdir -p "$HOME/.claude/projects"
+    bash "$stage/setup.sh" --agent claude --save
+    [ -d "$stage/out/projects" ]
+    [ ! -e "$stage/out/history.jsonl" ]
+}
+
+@test "--save fails when Claude has no projects folder, so the wrapper keeps the sandbox" {
+    fake_sudo
+    run bash "$stage/setup.sh" --agent claude --save
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"couldn't save"* ]]
+}
+
+@test "--save run again starts from an empty out/" {
+    fake_sudo
+    mkdir -p "$HOME/.claude/projects/p"
+    echo s1 > "$HOME/.claude/projects/p/s1.jsonl"
+    bash "$stage/setup.sh" --agent claude --save
+    rm "$HOME/.claude/projects/p/s1.jsonl"
+    bash "$stage/setup.sh" --agent claude --save
+    [ ! -e "$stage/out/projects/p/s1.jsonl" ]
+}
+
+# ---- Launch: launch.sh --agent <id> [args...] runs the agent ---------------------------------
+
+@test "launch.sh runs claude with the user's arguments unchanged" {
+    printf '#!/bin/sh
+for a; do echo "[$a]"; done
+' > "$BATS_TEST_TMPDIR/bin/claude"
+    run bash "$stage/launch.sh" --agent claude --resume "two words" ''
+    [ "$status" -eq 0 ]
+    [ "$output" = $'[--resume]\n[two words]\n[]' ]
+}
+
+@test "launch.sh passes on the agent's exit status, and refuses an unknown agent" {
+    printf '#!/bin/sh
+exit 3
+' > "$BATS_TEST_TMPDIR/bin/claude"
+    run bash "$stage/launch.sh" --agent claude
+    [ "$status" -eq 3 ]
+    run bash "$stage/launch.sh" --agent nobody
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"unknown agent 'nobody'"* ]]
 }
 
 @test "restores the project's sessions and prompt history" {

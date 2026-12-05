@@ -26,31 +26,68 @@ host_claude() {
     PATH="$BATS_TEST_TMPDIR/hostbin:$PATH"
 }
 
-@test "runs claude in a new sandbox, then saves history and deletes it" {
-    mkdir -p "$store/projects/p"; echo s0 > "$store/projects/p/s0.jsonl"
+@test "runs each agent in a new sandbox, then saves its history and deletes it" {
+    local id host defines skills settings box
+    while IFS=$'\t' read -r id host defines skills settings; do
+        : > "$FAKE_SBX_DIR/calls"
+        local s="$XDG_DATA_HOME/agent-sandbox/history/$id/$key"
+        mkdir -p "$s"; echo kept > "$s/old"
+        # What the agent's save step writes to out/.
+        mkdir -p "$FAKE_SBX_DIR/save/sub"; echo new > "$FAKE_SBX_DIR/save/sub/new"
+        run agent-sandbox --agent "$id" --resume "two words"
+        [ "$status" -eq 0 ]
+        [[ "$(calls_matching '^create ')" == "create --no-input --name $id-$key-"*" $id $project "* ]]
+        box=$(calls_matching '^create ' | cut -d' ' -f4)
+        [[ "$box" =~ ^$id-$key-[a-z0-9]{4}$ ]]
+        [ -n "$(calls_matching "^cp .*/sandbox $box:/tmp/agent-sandbox\$")" ]
+        [ -n "$(calls_matching "^cp .*/$id/$key $box:/tmp/agent-sandbox/history\$")" ]
+        [ -n "$(calls_matching "^exec $box bash /tmp/agent-sandbox/setup.sh --agent $id ")" ]
+        [ -n "$(calls_matching "^exec -i $box bash /tmp/agent-sandbox/launch.sh --agent $id --resume two words\$")" ]
+        [ -n "$(calls_matching "^exec $box bash /tmp/agent-sandbox/setup.sh --agent $id --save\$")" ]
+        [ -n "$(calls_matching "^cp $box:/tmp/agent-sandbox/out ")" ]
+        [ -n "$(calls_matching "^rm --force $box\$")" ]
+        [ "$(cat "$s/old")" = kept ]
+        [ "$(cat "$s/sub/new")" = new ]
+        [ -z "$(ls "$FAKE_SBX_DIR/sandboxes")" ]
+    done < <(agent_rows)
+}
+
+@test "claude runs Claude Code as before: agent-sandbox --agent claude" {
     run claude --resume
     [ "$status" -eq 0 ]
     [[ "$(calls_matching '^create ')" == "create --no-input --name claude-$key-"*" claude $project "* ]]
-    [[ "$(calls_matching '^exec ')" == *"bash /tmp/agent-sandbox/setup.sh - - -"* ]]
-    [[ "$(calls_matching '^exec ')" == *" claude --resume" ]]
-    [ -n "$(calls_matching "^cp .*/sandbox claude-$key-[a-z0-9]{4}:/tmp/agent-sandbox\$")" ]
-    [ -n "$(calls_matching "^cp .*/claude/$key claude-$key-[a-z0-9]{4}:/tmp/agent-sandbox/history\$")" ]
-    [ -n "$(calls_matching "^rm --force claude-$key-")" ]
-    [ -z "$(ls "$FAKE_SBX_DIR/sandboxes")" ]
+    [[ "$(calls_matching '^exec ')" == *"bash /tmp/agent-sandbox/launch.sh --agent claude --resume"* ]]
 }
 
-@test "model, effort and permission mode are passed on as set, set-but-empty, or not set" {
-    unset AGENT_SANDBOX_CLAUDE_PERMISSION_MODE
-    AGENT_SANDBOX_CLAUDE_MODEL=sonnet AGENT_SANDBOX_CLAUDE_EFFORT= run claude
-    [[ "$(calls_matching '^exec ')" == *"setup.sh =sonnet = -"* ]]
+@test "each agent's settings are passed on by name, as set, set-but-empty, or not set" {
+    local id host defines skills settings n want
+    while IFS=$'\t' read -r id host defines skills settings; do
+        : > "$FAKE_SBX_DIR/calls"
+        # The first setting set, the second set but empty, the rest not set.
+        want="" n=0
+        for v in $settings; do
+            n=$((n + 1))
+            case $n in
+                1) eval "$v=x1"; want="$want $v=x1" ;;
+                2) eval "$v="; want="$want $v=" ;;
+                *) unset "$v"; want="$want $v-" ;;
+            esac
+        done
+        run agent-sandbox --agent "$id"
+        for v in $settings; do unset "$v"; done
+        [[ "$(calls_matching '^exec ')" == *"setup.sh --agent $id$want"$'\n'* ]]
+    done < <(agent_rows)
 }
 
-@test "doesn't start Claude in a sandbox whose setup failed" {
+@test "doesn't start an agent in a sandbox whose setup failed" {
+    local id rest
     touch "$FAKE_SBX_DIR/setup-fails"
-    run claude
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: setting up claude-$key-"*"failed (see above), so Claude wasn't started"* ]]
-    [ -z "$(calls_matching ' claude$')" ]
+    while IFS=$'\t' read -r id rest; do
+        run agent-sandbox --agent "$id"
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"ERROR: setting up $id-$key-"*"failed (see above), so $id wasn't started"* ]]
+        [ -z "$(calls_matching 'launch\.sh')" ]
+    done < <(agent_rows)
 }
 
 @test "doesn't start Claude if the setup files can't be copied in" {
@@ -59,8 +96,9 @@ host_claude() {
     printf '#!/bin/sh\n[ "$1" = cp ] && exit 1\nexec "%s" "$@"\n' "$REPO_ROOT/tests/fake-sbx/sbx" > "$BATS_TEST_TMPDIR/bin/sbx"
     chmod +x "$BATS_TEST_TMPDIR/bin/sbx"
     run claude
-    [[ "$output" == *"ERROR: couldn't copy setup files and history into claude-$key-"* ]]
-    [ -z "$(calls_matching '^exec ')" ]
+    [[ "$output" == *"ERROR: couldn't copy setup files and history into claude-$key-"*"so claude wasn't started"* ]]
+    [ -z "$(calls_matching 'setup\.sh --agent claude AGENT')" ]
+    [ -z "$(calls_matching 'launch\.sh')" ]
 }
 
 @test "earlier sessions are mounted read-only unless turned off" {
@@ -87,7 +125,7 @@ host_claude() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"couldn't mount earlier sessions, starting without them"* ]]
     [ "$(calls_matching '^create ' | wc -l)" -eq 2 ]
-    [ -n "$(calls_matching ' claude$')" ]
+    [ -n "$(calls_matching 'launch\.sh --agent claude$')" ]
 }
 
 @test "stops at once with a plain message when the folder can't be a workspace" {
@@ -101,15 +139,22 @@ host_claude() {
     [ -z "$(calls_matching '^exec ')" ]
 }
 
-@test "keeps the sandbox when its history can't be saved" {
-    # No setup run means no ~/.claude/projects in the sandbox, so the save fails.
+@test "keeps each agent's sandbox, stopped, when its history can't be saved" {
+    local id rest name
+    touch "$FAKE_SBX_DIR/save-fails"
+    while IFS=$'\t' read -r id rest; do
+        run agent-sandbox --agent "$id"
+        [[ "$output" == *"WARNING: couldn't save history from $id-$key-"*", so the sandbox was kept"* ]]
+        name=$(ls "$FAKE_SBX_DIR/sandboxes" | grep "^$id-")
+        [ "$(cat "$FAKE_SBX_DIR/sandboxes/$name/status")" = stopped ]
+        [ -z "$(calls_matching "^rm --force $name")" ]
+    done < <(agent_rows)
+}
+
+@test "keeps the sandbox when its history can't be copied out" {
     PATH="$BATS_TEST_TMPDIR/bin:$PATH"
     mkdir -p "$BATS_TEST_TMPDIR/bin"
-    cat > "$BATS_TEST_TMPDIR/bin/sbx" <<EOF
-#!/bin/sh
-case "\$1 \$3" in "exec bash") exit 0 ;; esac
-exec "$REPO_ROOT/tests/fake-sbx/sbx" "\$@"
-EOF
+    printf '#!/bin/sh\ncase "$1 $2" in "cp "*:/tmp/agent-sandbox/out) exit 1 ;; esac\nexec "%s" "$@"\n' "$REPO_ROOT/tests/fake-sbx/sbx" > "$BATS_TEST_TMPDIR/bin/sbx"
     chmod +x "$BATS_TEST_TMPDIR/bin/sbx"
     run claude
     [[ "$output" == *"so the sandbox was kept"* ]]
@@ -117,12 +162,17 @@ EOF
     [ "$(cat "$FAKE_SBX_DIR/sandboxes/$name/status")" = stopped ]
 }
 
-@test "cleans up a leftover sandbox from an earlier window before starting" {
-    make_sandbox "claude-$key-old1" stopped
-    sandbox_file "claude-$key-old1" /home/agent/.claude/projects/p/s1.jsonl s
-    run claude
-    [[ "$output" == *"cleaning up leftover sandbox claude-$key-old1"* ]]
-    [ -f "$store/projects/p/s1.jsonl" ]
+@test "cleans up each agent's leftover sandbox from an earlier window before starting" {
+    local id rest
+    while IFS=$'\t' read -r id rest; do
+        make_sandbox "$id-$key-old1" stopped
+        mkdir -p "$FAKE_SBX_DIR/save"; echo "$id" > "$FAKE_SBX_DIR/save/from-old1"
+        run claude
+        [[ "$output" == *"cleaning up leftover sandbox $id-$key-old1"* ]]
+        [ -n "$(calls_matching "^exec $id-$key-old1 bash /tmp/agent-sandbox/setup.sh --agent $id --save\$")" ]
+        [ "$(cat "$XDG_DATA_HOME/agent-sandbox/history/$id/$key/from-old1")" = "$id" ]
+        [ ! -d "$FAKE_SBX_DIR/sandboxes/$id-$key-old1" ]
+    done < <(agent_rows)
 }
 
 @test "CLAUDE_NO_SANDBOX runs the host claude" {
@@ -180,7 +230,7 @@ EOF
     { claude; claude; } >/dev/null 2>"$BATS_TEST_TMPDIR/err"
     [ "$(grep -c 'CLAUDE_SANDBOX_MODEL.*AGENT_SANDBOX_CLAUDE_MODEL' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
     [ "$(grep -c 'CLAUDE_SANDBOX_PERMISSION_MODE.*AGENT_SANDBOX_CLAUDE_PERMISSION_MODE' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
-    [ "$(calls_matching 'setup\.sh =opus - =auto$' | wc -l)" -eq 2 ]
+    [ "$(calls_matching 'setup\.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=opus AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE=auto$' | wc -l)" -eq 2 ]
 }
 
 @test "an old CLAUDE_SANDBOX_SHARE_HISTORY=0 still keeps earlier sessions out" {
@@ -191,7 +241,7 @@ EOF
 
 @test "a new setting wins over its old name, silently" {
     CLAUDE_SANDBOX_MODEL=opus AGENT_SANDBOX_CLAUDE_MODEL=sonnet run claude
-    [[ "$(calls_matching '^exec ')" == *"setup.sh =sonnet - -"* ]]
+    [[ "$(calls_matching '^exec ')" == *"setup.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=sonnet AGENT_SANDBOX_CLAUDE_EFFORT- "* ]]
     [[ "$output" != *"CLAUDE_SANDBOX_MODEL"* ]]
 }
 
@@ -250,7 +300,7 @@ old_root() { printf '%s' "$XDG_DATA_HOME/claude-sandbox/history"; }
     [ "$status" -eq 0 ]
     [[ "$output" == *"WARNING: couldn't move saved history from $(old_root)/claude-other-89abcdef to $XDG_DATA_HOME/agent-sandbox/history/claude/other-89abcdef"* ]]
     [[ "$output" == *"next start will retry"* ]]
-    [ -n "$(calls_matching ' claude$')" ]
+    [ -n "$(calls_matching 'launch\.sh --agent claude$')" ]
     [ "$(cat "$(old_root)/claude-other-89abcdef/projects/q/s9.jsonl")" = s9 ]
     rm "$XDG_DATA_HOME/agent-sandbox/history/claude/other-89abcdef"
     run claude

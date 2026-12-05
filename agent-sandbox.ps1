@@ -1,10 +1,15 @@
-# Runs `claude` inside a throwaway Docker Sandbox (sbx) instead of directly on Windows.
+# Runs a coding agent inside a throwaway Docker Sandbox (sbx) instead of directly on Windows.
 #
 # Install: add this line to your PowerShell profile (open it with `notepad $PROFILE`):
 #     . C:\path\to\Claude-Sandbox\agent-sandbox.ps1
 #
-# Usage is unchanged: cd into a project and run `claude`, `claude --resume`, `claude "fix the bug"`, ...
-#   - Every run gets a fresh sandbox that is deleted when Claude exits.
+# Usage: agent-sandbox --agent <id> [args...]   runs agent <id> (any in the table below), passing
+#        every later argument to it unchanged. Nothing may come before --agent: that place is
+#        kept for wrapper flags.
+#   <id> [args...]                     the same, for each chosen agent: the ids in
+#                                      $env:AGENT_SANDBOX_AGENTS (comma-separated; unset means claude)
+#   So with Claude chosen, cd into a project and run `claude`, `claude --resume`, `claude "fix the bug"`, ...
+#   - Every run gets a fresh sandbox that is deleted when the agent exits.
 #   - Session history is saved on the host and restored into the next sandbox, so --resume works.
 #   - Several windows (same or different folders) each get their own sandbox.
 #
@@ -12,17 +17,17 @@
 # $env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to
 # 'unset' to keep the sandbox's own setting. Their old CLAUDE_SANDBOX_* names still work for now.
 #
-# Earlier sessions from every project are mounted read-only so Claude can look things up in them.
+# Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   $env:AGENT_SANDBOX_SHARE_HISTORY    = '0'        # keep them out (this folder's own sessions are still restored)
 #
 # Escape hatches:
-#   claude-local ...                run the real Claude Code on the host (defined only if one is installed)
+#   <id>-local ...                  run the agent on the host (defined only if it is installed there)
 #   claude.exe ...                  the same, even when claude-local isn't defined
-#   $env:CLAUDE_NO_SANDBOX = '1'    make `claude` use the host for this shell session
+#   $env:CLAUDE_NO_SANDBOX = '1'    make `<id>` use the host for this shell session
 
 $script:AgentSandboxDir   = $PSScriptRoot
-# Prefix for the lines users paste back when something goes wrong. `claude` adds the wrapper's
-# commit, so a stale checkout shows at a glance.
+# Prefix for the lines users paste back when something goes wrong. Each launch adds the
+# wrapper's commit, so a stale checkout shows at a glance.
 $script:AgentSandboxTag   = 'agent-sandbox'
 # The history store: one folder per agent and project, history\<agent>\<key>.
 $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history'
@@ -34,6 +39,15 @@ $script:AgentSandboxSkillTimeoutSec = 120
 # Skill repos every sandbox gets in full, besides this repo's own skills/. Each is installed
 # once; after that the daily `sbx skills update` keeps it current.
 $script:AgentSandboxSkillRepos = @('mattpocock/skills')
+
+# The agent table: every agent the wrapper can run, by sbx agent id, in table order. Host: its
+# host binary. Defines: whether it gets a plain `<id>` command (no for IDE launchers). Skills: kit
+# (sbx mounts them) or copy (prepare copies them in). Settings: the user settings passed to
+# sandbox/setup.sh. tests/agents.tsv holds the same table, which the bash wrapper must match too.
+$script:AgentSandboxAgents = [ordered]@{
+    claude = @{ Host = 'claude'; Defines = $true; Skills = 'kit'
+                Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
+}
 
 # Settings renamed from Claude-Sandbox, new name = old name. The old name is read when the new
 # one isn't set, with one warning per shell. Removed with the claude-sandbox.ps1 shim.
@@ -239,15 +253,27 @@ function Get-AgentSandboxNewName {
     "$Agent-$Key-" + (-join ((48..57) + (97..122) | Get-Random -Count 4 | ForEach-Object { [char]$_ }))
 }
 
-function Get-AgentSandboxStore {
-    # The history store folder a sandbox saves to, or $null if the sandbox isn't one of ours.
-    # Sandboxes from the wrappers before the rename were claude-<leaf>-<hash>[-<rand>]: the same
-    # shape, so a leftover one saves to history\claude\<key> too. (Names without the random part
-    # come from older versions still.)
+function Get-AgentSandboxAgent {
+    # The agent a sandbox runs, from its name, or $null if the sandbox isn't one of ours. Every id
+    # in the table is tried, longest first, so an id that starts another one can't take its
+    # sandboxes. Sandboxes from the wrappers before the rename were claude-<leaf>-<hash>[-<rand>]:
+    # the same shape, so a leftover one is claude's too. (Names without the random part come from
+    # older versions still.)
     param([string]$Sandbox)
-    if ($Sandbox -cmatch '^claude-(.+-[0-9a-f]{8})(-[a-z0-9]{4})?$') {
-        Join-Path $script:AgentSandboxStore 'claude' | Join-Path -ChildPath $Matches[1]
-    } else { $null }
+    foreach ($id in @($script:AgentSandboxAgents.Keys | Sort-Object { $_.Length } -Descending)) {
+        if ($Sandbox -cmatch "^$([regex]::Escape($id))-(.+-[0-9a-f]{8})(-[a-z0-9]{4})?$") { return $id }
+    }
+    $null
+}
+
+function Get-AgentSandboxStore {
+    # The history store folder a sandbox saves to, history\<agent>\<key>, or $null if the sandbox
+    # isn't one of ours.
+    param([string]$Sandbox)
+    $id = Get-AgentSandboxAgent $Sandbox
+    if (-not $id) { return $null }
+    $null = $Sandbox.Substring($id.Length + 1) -cmatch '^(.+-[0-9a-f]{8})(-[a-z0-9]{4})?$'
+    Join-Path $script:AgentSandboxStore $id | Join-Path -ChildPath $Matches[1]
 }
 
 # ---- Moving Claude-Sandbox's data (removed with the claude-sandbox.ps1 shim) -------------
@@ -335,18 +361,19 @@ function Move-AgentSandboxStateFile {
 $script:AgentSandboxStage = '/tmp/agent-sandbox'
 
 function ConvertTo-AgentSandboxSetting {
-    # One user setting for sandbox/setup.sh: '-' if the variable isn't set, else '=<value>' (so
-    # "set but empty", possible from PowerShell 7.5, survives as '='). Never '' itself:
-    # PowerShell drops empty arguments to native commands, which would shift the rest along.
-    param([AllowNull()][string]$Value, [bool]$IsSet)
-    if ($IsSet) { "=$Value" } else { '-' }
+    # One user setting for sandbox/setup.sh: 'NAME-' if the variable isn't set, else
+    # 'NAME=<value>' (so "set but empty", possible from PowerShell 7.5, survives as 'NAME=').
+    param([string]$Name)
+    $item = Get-AgentSandboxSetting $Name
+    if ($null -ne $item) { "$Name=$($item.Value)" } else { "$Name-" }
 }
 
 function Initialize-AgentSandbox {
-    # Prepare a new sandbox: copy in sandbox/ and the project's history, then run setup once.
-    # Returns $false, having said why, if any step failed; Claude shouldn't start in a
-    # half-prepared sandbox.
+    # Prepare a new sandbox: copy in sandbox/ and the project's history, then run setup once with
+    # the agent's settings. Returns $false, having said why, if any step failed; the agent
+    # shouldn't start in a half-prepared sandbox.
     param([string]$Sandbox)
+    $id = Get-AgentSandboxAgent $Sandbox
     $store = Get-AgentSandboxStore $Sandbox
     New-Item -ItemType Directory -Force -Path $store | Out-Null
     # sandbox/ first: copied to a path that doesn't exist yet, it lands as the folder itself.
@@ -357,47 +384,39 @@ function Initialize-AgentSandbox {
         $ok = $LASTEXITCODE -eq 0
     }
     if (-not $ok) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: couldn't copy setup files and history into $Sandbox, so Claude wasn't started. Run claude again to retry." -ForegroundColor Red
+        Write-Host "$($script:AgentSandboxTag): ERROR: couldn't copy setup files and history into $Sandbox, so $id wasn't started. Run it again to retry." -ForegroundColor Red
         return $false
     }
-    $settings = foreach ($v in 'AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') {
-        $item = Get-AgentSandboxSetting $v
-        ConvertTo-AgentSandboxSetting -Value $item.Value -IsSet ($null -ne $item)
-    }
-    & sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" @settings | Out-Host
+    $settings = @(foreach ($v in $script:AgentSandboxAgents[$id].Settings) { ConvertTo-AgentSandboxSetting $v })
+    & sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: setting up $Sandbox failed (see above), so Claude wasn't started. Run claude again to retry." -ForegroundColor Red
+        Write-Host "$($script:AgentSandboxTag): ERROR: setting up $Sandbox failed (see above), so $id wasn't started. Run it again to retry." -ForegroundColor Red
         return $false
     }
     return $true
 }
 
 function Save-AgentSandboxHistory {
-    # Copy a sandbox's session history into the store for its project. Returns $false if anything
-    # went wrong. A missing projects/ folder counts as a failure: sandbox/setup.sh always creates
-    # it, so missing means the copy didn't work.
+    # Save a sandbox's history into the store for its project: the agent's save step writes it to
+    # the staging out/ (sandbox/setup.sh --save), which is then merged into the store. Returns
+    # $false if the save step or the copy failed.
     param([string]$Sandbox)
+    $id = Get-AgentSandboxAgent $Sandbox
+    if (-not $id) { return $false }
     $store = Get-AgentSandboxStore $Sandbox
-    $tmp   = Join-Path ([IO.Path]::GetTempPath()) "agent-sandbox-$Sandbox"
+    & sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id --save *> $null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "agent-sandbox-$Sandbox"
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force -Path $tmp, (Join-Path $store 'projects') | Out-Null
-    $ok = $true
-    & sbx cp "${Sandbox}:/home/agent/.claude/projects" (Join-Path $tmp 'projects') *> $null
-    if ($LASTEXITCODE -ne 0) { $ok = $false }
-    # Not checked: history.jsonl doesn't exist until the first prompt is typed.
-    & sbx cp "${Sandbox}:/home/agent/.claude/history.jsonl" (Join-Path $tmp 'history.jsonl') *> $null
-    Remove-Item (Join-Path $tmp 'projects\lost+found') -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path (Join-Path $tmp 'projects')) {
+    New-Item -ItemType Directory -Force -Path $tmp, $store | Out-Null
+    $out = Join-Path $tmp 'out'
+    & sbx cp "${Sandbox}:$($script:AgentSandboxStage)/out" $out *> $null
+    $ok = $LASTEXITCODE -eq 0 -and (Test-Path $out -PathType Container)
+    if ($ok) {
         # Merge (session files have unique names, so concurrent windows don't clobber each other)
-        robocopy (Join-Path $tmp 'projects') (Join-Path $store 'projects') /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        robocopy $out $store /E /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { $ok = $false }   # robocopy: 0-7 mean success, 8 and up mean failure
         $global:LASTEXITCODE = 0
-    } else {
-        $ok = $false
-    }
-    if (Test-Path (Join-Path $tmp 'history.jsonl')) {
-        try { Copy-Item (Join-Path $tmp 'history.jsonl') $store -Force -ErrorAction Stop }
-        catch { $ok = $false }
     }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     return $ok
@@ -412,7 +431,7 @@ function Close-AgentSandbox {
         return $true
     }
     & sbx stop $Sandbox *> $null
-    Write-Host "$($script:AgentSandboxTag): WARNING: couldn't save history from $Sandbox, so the sandbox was kept. The next claude run will retry. To give up on it and delete it: sbx rm --force $Sandbox" -ForegroundColor Yellow
+    Write-Host "$($script:AgentSandboxTag): WARNING: couldn't save history from $Sandbox, so the sandbox was kept. The next launch will retry. To give up on it and delete it: sbx rm --force $Sandbox" -ForegroundColor Yellow
     return $false
 }
 
@@ -421,20 +440,52 @@ function Invoke-AgentSandboxSweep {
     # Only *stopped* ones are touched; a running one may belong to another open window.
     $list = & sbx ls --json 2>$null | ConvertFrom-Json -ErrorAction SilentlyContinue
     foreach ($s in @($list)) {
-        if ($s.status -ne 'stopped' -or -not (Get-AgentSandboxStore $s.name)) { continue }
+        if ($s.status -ne 'stopped' -or -not (Get-AgentSandboxAgent $s.name)) { continue }
         Write-Host "agent-sandbox: cleaning up leftover sandbox $($s.name)" -ForegroundColor DarkGray
         $null = Close-AgentSandbox $s.name
     }
 }
 
-function claude {
-    if ($env:CLAUDE_NO_SANDBOX -eq '1') {
-        $real = Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1
-        & $real.Source @args
+function Test-AgentSandboxChosen {
+    # Whether an agent is chosen: in $env:AGENT_SANDBOX_AGENTS (ids separated by commas or
+    # spaces), which install writes. Unset means claude only.
+    param([string]$Id)
+    $chosen = if (Test-Path env:AGENT_SANDBOX_AGENTS) { $env:AGENT_SANDBOX_AGENTS } else { 'claude' }
+    @($chosen -split '[,\s]+') -contains $Id
+}
+
+function agent-sandbox {
+    # The entry point: agent-sandbox --agent <id> [args...]. Every argument after the id goes to
+    # the agent unchanged. Nothing may come before --agent yet: that place is kept for wrapper flags.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
+    param()
+    $ids = @($script:AgentSandboxAgents.Keys)
+    if ($args.Count -eq 0 -or $args[0] -cne '--agent') {
+        if ($args -ccontains '--agent') {
+            Write-Host "$($script:AgentSandboxTag): ERROR: '$($args[0])' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]" -ForegroundColor Red
+            return
+        }
+        Write-Host "$($script:AgentSandboxTag): ERROR: missing --agent. Run: agent-sandbox --agent <id> [args...]" -ForegroundColor Red
+        Write-Host 'Agents (* = chosen, with their own <id> command):'
+        foreach ($id in $ids) {
+            if (Test-AgentSandboxChosen $id) { Write-Host "  * $id" } else { Write-Host "    $id" }
+        }
         return
     }
+    $id = if ($args.Count -gt 1) { "$($args[1])" } else { '' }
+    if (-not $id -or -not $script:AgentSandboxAgents.Contains($id)) {
+        Write-Host "$($script:AgentSandboxTag): ERROR: unknown agent '$id'. Valid ids: $($ids -join ', ')" -ForegroundColor Red
+        return
+    }
+    $rest = @(if ($args.Count -gt 2) { $args[2..($args.Count - 1)] })
+    Invoke-AgentSandbox $id $rest
+}
+
+function Invoke-AgentSandbox {
+    # One launch: agent $Agent in a fresh sandbox for the current folder, with $AgentArgs.
+    param([string]$Agent, [object[]]$AgentArgs)
     if (-not (Get-Command sbx -CommandType Application -ErrorAction SilentlyContinue)) {
-        Write-Error "agent-sandbox: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use claude.exe)"
+        Write-Error "agent-sandbox: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
         return
     }
     Write-AgentSandboxRenamedWarning
@@ -452,9 +503,9 @@ function claude {
 
     $path = (Get-Location).ProviderPath
     Move-AgentSandboxLegacyHistory $path
-    $name = Get-AgentSandboxNewName claude (Get-AgentSandboxProjectKey $path)
+    $name = Get-AgentSandboxNewName $Agent (Get-AgentSandboxProjectKey $path)
 
-    # Read-only views of earlier sessions. sandbox/setup.sh tells Claude where they are.
+    # Read-only views of earlier sessions. sandbox/setup.sh tells the agent where they are.
     $mounts = @()
     if ((Get-AgentSandboxSetting AGENT_SANDBOX_SHARE_HISTORY).Value -ne '0') {
         # sbx asks before creating a missing mount folder, and with --no-input fails instead.
@@ -465,18 +516,18 @@ function claude {
     }
 
     Write-Host "$($script:AgentSandboxTag): starting $name" -ForegroundColor DarkGray
-    $out = & sbx create --no-input --name $name claude $path @mounts 2>&1
+    $out = & sbx create --no-input --name $name $Agent $path @mounts 2>&1
     # sbx refuses a workspace that holds its own state: the home folder or anything above it.
     if ($LASTEXITCODE -ne 0 -and ($out | Out-String) -match 'overlaps Sandboxes configuration') {
-        Write-Host "$($script:AgentSandboxTag): ERROR: $path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run claude from a project folder, or claude-local to run Claude on the host." -ForegroundColor Red
+        Write-Host "$($script:AgentSandboxTag): ERROR: $path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $Agent from a project folder, or $Agent-local to run it on the host." -ForegroundColor Red
         return
     }
     if ($LASTEXITCODE -ne 0 -and $mounts.Count -gt 0) {
-        # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
+        # Earlier sessions are a convenience: a bad mount shouldn't stop the agent from starting.
         Write-Host "$($script:AgentSandboxTag): couldn't mount earlier sessions, starting without them: $out" -ForegroundColor Yellow
         Write-Host "agent-sandbox: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
         & sbx rm --force $name *> $null
-        $out = & sbx create --no-input --name $name claude $path 2>&1
+        $out = & sbx create --no-input --name $name $Agent $path 2>&1
     }
     if ($LASTEXITCODE -ne 0) { $out | Write-Host; return }
 
@@ -487,7 +538,7 @@ function claude {
         # `sbx exec`, not `sbx run`: run always adds --dangerously-skip-permissions, which overrides
         # the permission mode set in settings.json. exec runs exactly the command we give it.
         $tty = if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { '-i' } else { '-it' }
-        & sbx exec $tty $name claude @args
+        & sbx exec $tty $name bash "$($script:AgentSandboxStage)/launch.sh" --agent $Agent @AgentArgs
     }
     finally {
         Write-Host "agent-sandbox: saving history and removing $name" -ForegroundColor DarkGray
@@ -495,17 +546,36 @@ function claude {
     }
 }
 
-# `claude-local`: the real Claude Code on the host, with the same arguments as `claude`. Defined
-# only if one is installed, checked when this file is loaded, so open a new terminal after
-# installing it.
-if (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) {
-    function claude-local {
-        # Named to match `claude`, not Verb-Noun.
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
-        param()
-        $real = Get-Command claude -CommandType Application -ErrorAction Stop | Select-Object -First 1
-        & $real.Source @args
+function Invoke-AgentSandboxCommand {
+    # What `<id>` runs: the same as agent-sandbox --agent <id>, or with $env:CLAUDE_NO_SANDBOX = '1' the host
+    # binary.
+    param([string]$Agent, [object[]]$AgentArgs)
+    if ($env:CLAUDE_NO_SANDBOX -eq '1') {
+        $real = Get-Command $script:AgentSandboxAgents[$Agent].Host -CommandType Application -ErrorAction Stop | Select-Object -First 1
+        & $real.Source @AgentArgs
+        return
     }
-} else {
-    Remove-Item function:claude-local -ErrorAction SilentlyContinue
+    Invoke-AgentSandbox $Agent $AgentArgs
 }
+
+# `<id>` for each chosen agent whose row defines it: the same as agent-sandbox --agent <id>.
+# `<id>-local` for each chosen agent: its host binary with the same arguments, defined only if one
+# is installed, checked when this file is loaded, so open a new terminal after installing it.
+# An agent that isn't chosen keeps its plain command as the host binary. Defined here, not in a
+# function, so they land in the scope that loads this file.
+foreach ($agentSandboxId in $script:AgentSandboxAgents.Keys) {
+    $agentSandboxRow = $script:AgentSandboxAgents[$agentSandboxId]
+    Remove-Item "function:$agentSandboxId-local" -ErrorAction SilentlyContinue
+    if (-not (Test-AgentSandboxChosen $agentSandboxId)) {
+        Remove-Item "function:$agentSandboxId" -ErrorAction SilentlyContinue
+        continue
+    }
+    if ($agentSandboxRow.Defines) {
+        Set-Item "function:$agentSandboxId" ([scriptblock]::Create("Invoke-AgentSandboxCommand '$agentSandboxId' `$args"))
+    }
+    if (Get-Command $agentSandboxRow.Host -CommandType Application -ErrorAction SilentlyContinue) {
+        Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create(
+            "`$real = Get-Command '$($agentSandboxRow.Host)' -CommandType Application -ErrorAction Stop | Select-Object -First 1; & `$real.Source @args"))
+    }
+}
+Remove-Variable agentSandboxId, agentSandboxRow -ErrorAction SilentlyContinue

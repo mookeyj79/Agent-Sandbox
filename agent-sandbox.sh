@@ -1,12 +1,17 @@
 # shellcheck shell=bash
-# Runs `claude` inside a throwaway Docker Sandbox (sbx) instead of directly on the host.
+# Runs a coding agent inside a throwaway Docker Sandbox (sbx) instead of directly on the host.
 # Works in Linux/macOS bash or zsh, and Git Bash on Windows.
 #
 # Install: add this line to ~/.bashrc (or ~/.zshrc):
 #     source /path/to/agent-sandbox.sh
 #
-# Usage is unchanged: cd into a project and run `claude`, `claude --resume`, `claude "fix the bug"`, ...
-#   - Every run gets a fresh sandbox that is deleted when Claude exits.
+# Usage: agent-sandbox --agent <id> [args...]   runs agent <id> (any in the table below), passing
+#        every later argument to it unchanged. Nothing may come before --agent: that place is
+#        kept for wrapper flags.
+#   <id> [args...]                     the same, for each chosen agent: the ids in
+#                                      AGENT_SANDBOX_AGENTS (comma-separated; unset means claude)
+#   So with Claude chosen, cd into a project and run `claude`, `claude --resume`, `claude "fix the bug"`, ...
+#   - Every run gets a fresh sandbox that is deleted when the agent exits.
 #   - Session history is saved on the host and restored into the next sandbox, so --resume works.
 #   - Several windows (same or different folders) each get their own sandbox.
 #   - On Windows, Git Bash and PowerShell share the same history store.
@@ -15,13 +20,13 @@
 # AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to "" or
 # "unset" to keep the sandbox's own setting. Their old CLAUDE_SANDBOX_* names still work for now.
 #
-# Earlier sessions from every project are mounted read-only so Claude can look things up in them.
+# Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   AGENT_SANDBOX_SHARE_HISTORY=0   keep them out (this folder's own sessions are still restored)
 #
 # Escape hatches:
-#   claude-local ...          run the real Claude Code on the host (defined only if one is installed)
+#   <id>-local ...            run the agent on the host (defined only if it is installed there)
 #   command claude ...        the same, even when claude-local isn't defined
-#   CLAUDE_NO_SANDBOX=1       make `claude` use the host
+#   CLAUDE_NO_SANDBOX=1       make `<id>` use the host
 #
 # Git Bash note: run it inside Windows Terminal (the old mintty window has no real console).
 
@@ -56,6 +61,22 @@ _agent_sandbox_renamed_settings() {
         _AGENT_SANDBOX_WARNED="${_AGENT_SANDBOX_WARNED-} $old"
         echo "$_AGENT_SANDBOX_TAG: WARNING: $old is now $new. The old name still works for now; to keep it working, rename it where you set it." >&2
     done
+}
+
+# ---- Agent table --------------------------------------------------------------------------
+# Every agent the wrapper can run, by sbx agent id: its host binary, whether it defines a plain
+# `<id>` command (no for IDE launchers), how it gets skills (kit: sbx mounts them; copy: prepare
+# copies them in), and the user settings passed to sandbox/setup.sh. tests/agents.tsv holds the
+# same table, which the PowerShell wrapper must match too.
+_agent_sandbox_agent_ids() { printf '%s' "claude"; }   # table order
+
+# One agent's row after its id, tab-separated; fails for an id not in the table.
+_agent_sandbox_agent() {
+    case "$1" in
+        claude) printf '%s\t%s\t%s\t%s' claude yes kit \
+                    "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
+        *) return 1 ;;
+    esac
 }
 
 _agent_sandbox_is_windows() {
@@ -114,15 +135,28 @@ _agent_sandbox_new_name() {
     printf '%s-%s-%s' "$1" "$2" "$(head -c 512 /dev/urandom | LC_ALL=C tr -dc 'a-z0-9' | head -c 4)"
 }
 
-# The history store folder a sandbox saves to; fails if the sandbox isn't one of ours.
+# The agent a sandbox runs, from its name; fails if the sandbox isn't one of ours. Every id in the
+# table is tried, longest first, so an id that starts another one can't take its sandboxes.
 # Sandboxes from the wrappers before the rename were claude-<leaf>-<hash>[-<rand>]: the same
-# shape, so a leftover one saves to history/claude/<key> too. (Names without the random part come
-# from older versions still.)
+# shape, so a leftover one is claude's too. (Names without the random part come from older
+# versions still.)
+_agent_sandbox_agent_of() {
+    local id
+    for id in $(_agent_sandbox_agent_ids | tr ' ' '\n' | awk '{ print length, $0 }' | sort -rn | cut -d' ' -f2); do
+        printf '%s' "$1" | grep -Eq "^$id-.+-[0-9a-f]{8}(-[a-z0-9]{4})?\$" || continue
+        printf '%s' "$id"
+        return 0
+    done
+    return 1
+}
+
+# The history store folder a sandbox saves to, history/<agent>/<key>; fails if the sandbox isn't
+# one of ours.
 _agent_sandbox_store_of() {
-    local key
-    printf '%s' "$1" | grep -Eq '^claude-.+-[0-9a-f]{8}(-[a-z0-9]{4})?$' || return 1
-    key="$(printf '%s' "$1" | sed -E 's/^claude-(.+-[0-9a-f]{8})(-[a-z0-9]{4})?$/\1/')"
-    printf '%s/claude/%s' "$(_agent_sandbox_store_root)" "$key"
+    local id key
+    id="$(_agent_sandbox_agent_of "$1")" || return 1
+    key="$(printf '%s' "${1#"$id"-}" | sed -E 's/^(.+-[0-9a-f]{8})(-[a-z0-9]{4})?$/\1/')"
+    printf '%s/%s/%s' "$(_agent_sandbox_store_root)" "$id" "$key"
 }
 
 # ---- Moving Claude-Sandbox's data (removed with the claude-sandbox.sh shim) ---------------
@@ -193,50 +227,51 @@ _agent_sandbox_migrate_state() {
 # sandbox/setup.sh finds everything relative to itself, so this is the one path both sides share.
 _AGENT_SANDBOX_STAGE=/tmp/agent-sandbox
 
-# One user setting for sandbox/setup.sh: "-" if the variable isn't set, else "=<value>" (so
-# "set but empty" survives as "="). Written per variable, not with ${!name}, which zsh lacks.
-_agent_sandbox_setting() { if [ "$1" = set ]; then printf '=%s' "$2"; else printf -- -; fi; }
+# One user setting for sandbox/setup.sh: "NAME-" if the variable isn't set, else "NAME=<value>"
+# (so "set but empty" survives as "NAME="). Unexported shell variables count. eval, not ${!name},
+# which zsh lacks; the names come from the agent table.
+_agent_sandbox_setting() {
+    if eval "[ -n \"\${$1+x}\" ]"; then eval "printf '%s=%s' \"\$1\" \"\${$1}\""; else printf '%s-' "$1"; fi
+}
 
-# Prepare a new sandbox: copy in sandbox/ and the project's history, then run setup once.
-# Fails, having said why, if any step did; Claude shouldn't start in a half-prepared sandbox.
+# Prepare a new sandbox: copy in sandbox/ and the project's history, then run setup once with
+# the agent's settings. Fails, having said why, if any step did; the agent shouldn't start in a
+# half-prepared sandbox.
 _agent_sandbox_prepare() {
-    local name="$1" store
+    local name="$1" id store row v
+    id="$(_agent_sandbox_agent_of "$name")"
     store="$(_agent_sandbox_store_of "$name")"
     mkdir -p "$store"
     # sandbox/ first: copied to a path that doesn't exist yet, it lands as the folder itself.
     if ! sbx cp "$(_agent_sandbox_hostpath "$_AGENT_SANDBOX_DIR/sandbox")" "$name:$_AGENT_SANDBOX_STAGE" >/dev/null 2>&1 ||
        ! sbx cp "$(_agent_sandbox_hostpath "$store")" "$name:$_AGENT_SANDBOX_STAGE/history" >/dev/null 2>&1; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't copy setup files and history into $name, so Claude wasn't started. Run claude again to retry." >&2
+        echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't copy setup files and history into $name, so $id wasn't started. Run it again to retry." >&2
         return 1
     fi
-    if ! sbx exec "$name" bash "$_AGENT_SANDBOX_STAGE/setup.sh" \
-            "$(_agent_sandbox_setting "${AGENT_SANDBOX_CLAUDE_MODEL+set}" "${AGENT_SANDBOX_CLAUDE_MODEL-}")" \
-            "$(_agent_sandbox_setting "${AGENT_SANDBOX_CLAUDE_EFFORT+set}" "${AGENT_SANDBOX_CLAUDE_EFFORT-}")" \
-            "$(_agent_sandbox_setting "${AGENT_SANDBOX_CLAUDE_PERMISSION_MODE+set}" "${AGENT_SANDBOX_CLAUDE_PERMISSION_MODE-}")"; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: setting up $name failed (see above), so Claude wasn't started. Run claude again to retry." >&2
+    row="$(_agent_sandbox_agent "$id")"
+    local settings=()
+    # Split by $(...), not a bare ${...}, which zsh doesn't split.
+    # shellcheck disable=SC2046
+    for v in $(printf '%s' "${row##*$'\t'}"); do settings+=("$(_agent_sandbox_setting "$v")"); done
+    if ! sbx exec "$name" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" ${settings[@]+"${settings[@]}"}; then
+        echo "$_AGENT_SANDBOX_TAG: ERROR: setting up $name failed (see above), so $id wasn't started. Run it again to retry." >&2
         return 1
     fi
 }
 
-# Copy a sandbox's session history into the store for its project.
-# Fails if anything went wrong. A missing projects/ folder counts as a failure: sandbox/setup.sh
-# always creates it, so missing means the copy didn't work.
+# Save a sandbox's history into the store for its project: the agent's save step writes it to the
+# staging out/ (sandbox/setup.sh --save), which is then merged into the store. Fails if the save
+# step or the copy did.
 _agent_sandbox_save_history() {
-    local sandbox="$1" store tmp failed=0
-    store="$(_agent_sandbox_store_of "$sandbox")" || return 1
+    local sandbox="$1" id store tmp failed=0
+    id="$(_agent_sandbox_agent_of "$sandbox")" || return 1
+    store="$(_agent_sandbox_store_of "$sandbox")"
+    sbx exec "$sandbox" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" --save </dev/null >/dev/null 2>&1 || return 1
     tmp="$(mktemp -d)" || return 1
-    mkdir -p "$store/projects"
-    sbx cp "$sandbox:/home/agent/.claude/projects" "$(_agent_sandbox_hostpath "$tmp")/projects" >/dev/null 2>&1 || failed=1
-    # Not checked: history.jsonl doesn't exist until the first prompt is typed.
-    sbx cp "$sandbox:/home/agent/.claude/history.jsonl" "$(_agent_sandbox_hostpath "$tmp")/history.jsonl" >/dev/null 2>&1
-    rm -rf "$tmp/projects/lost+found"
-    if [ -d "$tmp/projects" ]; then
-        cp -r "$tmp/projects/." "$store/projects/" || failed=1
+    if sbx cp "$sandbox:$_AGENT_SANDBOX_STAGE/out" "$(_agent_sandbox_hostpath "$tmp")/out" >/dev/null 2>&1 && [ -d "$tmp/out" ]; then
+        mkdir -p "$store" && cp -R "$tmp/out/." "$store/" || failed=1
     else
         failed=1
-    fi
-    if [ -f "$tmp/history.jsonl" ]; then
-        cp "$tmp/history.jsonl" "$store/history.jsonl" || failed=1
     fi
     rm -rf "$tmp"
     return "$failed"
@@ -249,7 +284,7 @@ _agent_sandbox_close() {
         sbx rm --force "$1" >/dev/null 2>&1
     else
         sbx stop "$1" >/dev/null 2>&1
-        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't save history from $1, so the sandbox was kept. The next claude run will retry. To give up on it and delete it: sbx rm --force $1" >&2
+        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't save history from $1, so the sandbox was kept. The next launch will retry. To give up on it and delete it: sbx rm --force $1" >&2
         return 1
     fi
 }
@@ -263,7 +298,7 @@ _agent_sandbox_sweep() {
     # but it comes later. So the status is the 3rd or 4th word. (No --json here: that needs jq,
     # which isn't on stock macOS or Git Bash.)
     sbx ls 2>/dev/null | awk '$3 == "stopped" || $4 == "stopped" { print $1 }' | while read -r name; do
-        _agent_sandbox_store_of "$name" >/dev/null || continue
+        _agent_sandbox_agent_of "$name" >/dev/null || continue
         echo "agent-sandbox: cleaning up leftover sandbox $name" >&2
         _agent_sandbox_close "$name" || :   # kept and reported; retried next run
     done
@@ -411,6 +446,8 @@ _agent_sandbox_unused_images() {
 _agent_sandbox_main() {
     export MSYS_NO_PATHCONV=1   # Git Bash: don't rewrite "name:/tmp/..." arguments
     _AGENT_SANDBOX_TAG="agent-sandbox ($(git -C "$_AGENT_SANDBOX_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown))"
+    local id="$1"
+    shift
 
     _agent_sandbox_migrate
     _agent_sandbox_sync_skills "$_AGENT_SANDBOX_DIR"
@@ -418,7 +455,7 @@ _agent_sandbox_main() {
 
     local here name out
     if _agent_sandbox_is_windows; then here="$(pwd -W)"; else here="$PWD"; fi
-    name="$(_agent_sandbox_new_name claude "$(_agent_sandbox_project_key "$here")")"
+    name="$(_agent_sandbox_new_name "$id" "$(_agent_sandbox_project_key "$here")")"
 
     # Read-only views of earlier sessions. sandbox/setup.sh tells Claude where they are.
     local mounts=()
@@ -431,10 +468,10 @@ _agent_sandbox_main() {
     fi
 
     echo "$_AGENT_SANDBOX_TAG: starting $name" >&2
-    if ! out="$(sbx create --no-input --name "$name" claude "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
+    if ! out="$(sbx create --no-input --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
         # sbx refuses a workspace that holds its own state: the home folder or anything above it.
         if [[ "$out" == *"overlaps Sandboxes configuration"* ]]; then
-            echo "$_AGENT_SANDBOX_TAG: ERROR: $here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run claude from a project folder, or claude-local to run Claude on the host." >&2
+            echo "$_AGENT_SANDBOX_TAG: ERROR: $here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $id from a project folder, or $id-local to run it on the host." >&2
             return 1
         fi
         # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
@@ -442,7 +479,7 @@ _agent_sandbox_main() {
         echo "$_AGENT_SANDBOX_TAG: couldn't mount earlier sessions, starting without them: $out" >&2
         echo "agent-sandbox: these mounts need sbx 0.51.0 or newer. Check with: sbx version" >&2
         sbx rm --force "$name" >/dev/null 2>&1
-        if ! out="$(sbx create --no-input --name "$name" claude "$(_agent_sandbox_hostpath "$PWD")" 2>&1)"; then
+        if ! out="$(sbx create --no-input --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" 2>&1)"; then
             echo "$out" >&2
             return 1
         fi
@@ -459,28 +496,78 @@ _agent_sandbox_main() {
     # the permission mode set in settings.json. exec runs exactly the command we give it.
     local tty=-i
     [ -t 0 ] && [ -t 1 ] && tty=-it
-    sbx exec "$tty" "$name" claude "$@"
+    sbx exec "$tty" "$name" bash "$_AGENT_SANDBOX_STAGE/launch.sh" --agent "$id" "$@"
 }
 
-claude() {
-    if [ "${CLAUDE_NO_SANDBOX:-}" = "1" ]; then
-        command claude "$@"
-        return
+# Whether an agent is chosen: in AGENT_SANDBOX_AGENTS (ids separated by commas or spaces), which
+# install writes. Unset means claude only.
+_agent_sandbox_chosen() {
+    local chosen="${AGENT_SANDBOX_AGENTS-claude}"
+    case " ${chosen//,/ } " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# The entry point: agent-sandbox --agent <id> [args...]. Every argument after the id goes to the
+# agent unchanged. Nothing may come before --agent yet: that place is kept for wrapper flags.
+agent-sandbox() {
+    local a id ids=""
+    for id in $(_agent_sandbox_agent_ids); do ids="${ids:+$ids, }$id"; done
+    if [ "${1-}" != --agent ]; then
+        for a in "$@"; do
+            [ "$a" = --agent ] || continue
+            echo "$_AGENT_SANDBOX_TAG: ERROR: '$1' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]" >&2
+            return 2
+        done
+        {
+            echo "$_AGENT_SANDBOX_TAG: ERROR: missing --agent. Run: agent-sandbox --agent <id> [args...]"
+            echo "Agents (* = chosen, with their own <id> command):"
+            for id in $(_agent_sandbox_agent_ids); do
+                if _agent_sandbox_chosen "$id"; then echo "  * $id"; else echo "    $id"; fi
+            done
+        } >&2
+        return 2
     fi
+    id="${2-}"
+    if [ -z "$id" ] || ! _agent_sandbox_agent "$id" >/dev/null; then
+        echo "$_AGENT_SANDBOX_TAG: ERROR: unknown agent '$id'. Valid ids: $ids" >&2
+        return 2
+    fi
+    shift 2
     if ! command -v sbx >/dev/null 2>&1; then
-        echo "agent-sandbox: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/ (or use: command claude)" >&2
+        echo "agent-sandbox: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/ (or use: $id-local)" >&2
         return 127
     fi
     _agent_sandbox_renamed_settings warn
     # Subshell so the cleanup trap fires on exit / Ctrl+C without touching your shell.
-    ( _agent_sandbox_renamed_settings adopt; _agent_sandbox_main "$@" )
+    ( _agent_sandbox_renamed_settings adopt; _agent_sandbox_main "$id" "$@" )
 }
 
-# `claude-local`: the real Claude Code on the host, with the same arguments as `claude`. Defined
-# only if one is installed, checked when this file is sourced, so open a new terminal after
-# installing it. The subshell drops the `claude` function, so `command -v` finds only a real one.
-if (unset -f claude; command -v claude) >/dev/null 2>&1; then
-    claude-local() { command claude "$@"; }
-else
-    unset -f claude-local 2>/dev/null
-fi
+# `<id>` for each chosen agent whose row defines it: the same as agent-sandbox --agent <id>.
+# `<id>-local` for each chosen agent: its host binary with the same arguments, defined only if one
+# is installed, checked when this file is sourced, so open a new terminal after installing it.
+# An agent that isn't chosen keeps its plain command as the host binary. eval, as the names come
+# from the table.
+_agent_sandbox_define_commands() {
+    local id row host defines
+    for id in $(_agent_sandbox_agent_ids); do
+        row="$(_agent_sandbox_agent "$id")"
+        host=${row%%$'\t'*} defines=${row#*$'\t'} defines=${defines%%$'\t'*}
+        unset -f "$id-local" 2>/dev/null
+        if ! _agent_sandbox_chosen "$id"; then
+            unset -f "$id" 2>/dev/null
+            continue
+        fi
+        if [ "$defines" = yes ]; then
+            # CLAUDE_NO_SANDBOX=1: the host binary instead.
+            eval "$id() {
+                if [ \"\${CLAUDE_NO_SANDBOX:-}\" = 1 ]; then command $host \"\$@\"; return; fi
+                agent-sandbox --agent $id \"\$@\"
+            }"
+        fi
+        # The subshell drops the `<id>` function, so `command -v` finds only a real binary.
+        if (unset -f "$id" "$host"; command -v "$host") >/dev/null 2>&1; then
+            eval "$id-local() { command $host \"\$@\"; }"
+        fi
+    done
+}
+_agent_sandbox_define_commands

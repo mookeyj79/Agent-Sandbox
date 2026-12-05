@@ -1,0 +1,106 @@
+#!/usr/bin/env bats
+# The agent table and the entry point: `agent-sandbox --agent <id> [args...]`, and the `<id>` /
+# `<id>-local` commands for the chosen agents. tests/agents.Tests.ps1 checks the PowerShell
+# wrapper against the same agents.tsv.
+
+load helpers
+
+setup() {
+    setup_fake_sbx
+}
+
+# The ids in agents.tsv, in table order.
+tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
+
+@test "the agent table matches the shared agents.tsv" {
+    local id want bad=0
+    while IFS= read -r want; do
+        case "$want" in '#'*|'') continue ;; esac
+        id=${want%%$'\t'*}
+        got="$id"$'\t'"$(_agent_sandbox_agent "$id")"
+        [ "$got" = "$want" ] || { echo "got:  $got"; echo "want: $want"; bad=1; }
+    done < "$REPO_ROOT/tests/agents.tsv"
+    [ "$bad" -eq 0 ]
+    [ "$(_agent_sandbox_agent_ids)" = "$(tsv_ids | tr '\n' ' ' | sed 's/ $//')" ]
+}
+
+@test "no --agent: fails, listing the table with the chosen agents marked" {
+    AGENT_SANDBOX_AGENTS=claude run agent-sandbox
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ERROR: missing --agent"*"agent-sandbox --agent <id>"* ]]
+    for id in $(tsv_ids); do [[ "$output" == *"$id"* ]]; done
+    [[ "$output" == *"* claude"* ]]
+    AGENT_SANDBOX_AGENTS= run agent-sandbox
+    [[ "$output" != *"* claude"* ]]
+    [[ "$output" == *"  claude"* ]]
+    [ -z "$(sbx_calls)" ]
+}
+
+@test "an unknown agent id fails with the valid ids" {
+    run agent-sandbox --agent claud --resume
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ERROR: unknown agent 'claud'"* ]]
+    [[ "$output" == *"$(tsv_ids | tr '\n' ' ' | sed 's/ $//' | sed 's/ /, /g')"* ]]
+    [ -z "$(sbx_calls)" ]
+    run agent-sandbox --agent
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ERROR: unknown agent ''"* ]]
+}
+
+@test "anything before --agent is refused as reserved" {
+    run agent-sandbox --name x --agent claude
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"ERROR: '--name' before --agent is reserved"* ]]
+    [ -z "$(sbx_calls)" ]
+}
+
+# A host binary for each agent in the table that says what it was given, on PATH.
+host_binaries() {
+    local id host rest
+    mkdir -p "$BATS_TEST_TMPDIR/hostbin"
+    while IFS=$'\t' read -r id host rest; do
+        case "$id" in '#'*|'') continue ;; esac
+        printf '#!/bin/sh\necho "host %s $*"\n' "$host" > "$BATS_TEST_TMPDIR/hostbin/$host"
+        chmod +x "$BATS_TEST_TMPDIR/hostbin/$host"
+    done < "$REPO_ROOT/tests/agents.tsv"
+    PATH="$BATS_TEST_TMPDIR/hostbin:$PATH"
+}
+
+@test "chosen agents get <id> (when their row defines it) and <id>-local; unset means claude" {
+    host_binaries
+    local id host defines rest
+    while IFS=$'\t' read -r id host defines rest; do
+        case "$id" in '#'*|'') continue ;; esac
+        AGENT_SANDBOX_AGENTS="other,$id"
+        source "$REPO_ROOT/agent-sandbox.sh"
+        if [ "$defines" = yes ]; then
+            : > "$FAKE_SBX_DIR/calls"
+            run "$id" --version
+            [ "$status" -eq 0 ]
+            [[ "$(sbx_calls | grep '^create ')" == "create --no-input --name $id-"*" $id "* ]]
+        else
+            [ "$(type -t "$id")" != function ]
+        fi
+        run "$id-local" -p hi
+        [ "$output" = "host $host -p hi" ]
+    done < "$REPO_ROOT/tests/agents.tsv"
+    unset AGENT_SANDBOX_AGENTS
+    source "$REPO_ROOT/agent-sandbox.sh"
+    [ "$(type -t claude)" = function ]
+    [ "$(type -t claude-local)" = function ]
+}
+
+@test "an agent that isn't chosen keeps its plain command as the host binary, and has no <id>-local" {
+    host_binaries
+    AGENT_SANDBOX_AGENTS=
+    source "$REPO_ROOT/agent-sandbox.sh"
+    local id host rest
+    while IFS=$'\t' read -r id host rest; do
+        case "$id" in '#'*|'') continue ;; esac
+        [ "$(type -t "$id")" != function ]
+        [ "$(type -t "$id-local")" != function ]
+    done < "$REPO_ROOT/tests/agents.tsv"
+    run claude -p hi
+    [ "$output" = "host claude -p hi" ]
+    [ -z "$(sbx_calls)" ]
+}

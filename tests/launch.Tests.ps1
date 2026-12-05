@@ -1,10 +1,16 @@
-# The whole `claude` function, end to end against the fake sbx.
+# The whole launch, end to end against the fake sbx: `agent-sandbox --agent <id>` and `claude`.
+# Agent-neutral cases run once per row of tests/agents.tsv.
+
+BeforeDiscovery {
+    $rows = @(Get-Content (Join-Path $PSScriptRoot 'agents.tsv') | Where-Object { $_ -and -not $_.StartsWith('#') } |
+        ForEach-Object { $f = $_ -split "`t"; @{ Id = $f[0]; Settings = @($f[4] -split ' ' | Where-Object { $_ }) } })
+}
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
 }
 
-Describe 'claude' {
+Describe 'launch' {
     BeforeEach {
         $savedPath = $env:PATH
         $root = Initialize-FakeSbx
@@ -36,34 +42,67 @@ Describe 'claude' {
         Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    It 'runs claude in a new sandbox, then saves history and deletes it' {
-        New-Item -ItemType Directory -Force (Join-Path $store 'projects/p') | Out-Null
-        claude --resume 6>$null
+    It 'runs <Id> in a new sandbox, then saves its history and deletes it' -ForEach $rows {
+        $s = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history' | Join-Path -ChildPath $Id |
+            Join-Path -ChildPath $key
+        Set-FakeFile (Join-Path $s 'old') 'kept'
+        # What the agent's save step writes to out/.
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save/sub/new') 'new'
+        agent-sandbox --agent $Id --resume 'two words' 6>$null
         $calls = Get-SbxCall
-        ($calls -like 'create --no-input --name *')[0] | Should -BeLike "create --no-input --name claude-$key-???? claude $project *"
-        $calls -like 'exec * bash /tmp/agent-sandbox/setup.sh - - -' | Should -Not -BeNullOrEmpty
-        $calls -like 'exec * claude --resume' | Should -Not -BeNullOrEmpty
-        $calls -like "cp *sandbox claude-$key-????:/tmp/agent-sandbox" | Should -Not -BeNullOrEmpty
-        $calls -like "cp *claude?$key claude-$key-????:/tmp/agent-sandbox/history" | Should -Not -BeNullOrEmpty
-        $calls -like "rm --force claude-$key-*" | Should -Not -BeNullOrEmpty
+        $create = ($calls -like 'create --no-input --name *')[0]
+        $create | Should -BeLike "create --no-input --name $Id-$key-???? $Id $project *"
+        $box = ($create -split ' ')[3]
+        $calls -like "cp *sandbox ${box}:/tmp/agent-sandbox" | Should -Not -BeNullOrEmpty
+        $calls -like "cp *$Id?$key ${box}:/tmp/agent-sandbox/history" | Should -Not -BeNullOrEmpty
+        $calls -like "exec $box bash /tmp/agent-sandbox/setup.sh --agent $Id *" | Should -Not -BeNullOrEmpty
+        $calls -like "exec -i* $box bash /tmp/agent-sandbox/launch.sh --agent $Id --resume two words" | Should -Not -BeNullOrEmpty
+        $calls -ceq "exec $box bash /tmp/agent-sandbox/setup.sh --agent $Id --save" | Should -Not -BeNullOrEmpty
+        $calls -like "cp ${box}:/tmp/agent-sandbox/out *" | Should -Not -BeNullOrEmpty
+        $calls -ceq "rm --force $box" | Should -Not -BeNullOrEmpty
+        Get-Content -Raw (Join-Path $s 'old') | Should -Be 'kept'
+        Get-Content -Raw (Join-Path $s 'sub/new') | Should -Be 'new'
         @(Get-ChildItem $boxes) | Should -HaveCount 0
     }
 
-    It 'passes model, effort and permission mode on as set, set-but-empty, or not set' {
-        $env:AGENT_SANDBOX_CLAUDE_MODEL = 'sonnet'
-        $env:AGENT_SANDBOX_CLAUDE_EFFORT = ''
-        claude 6>$null
-        # Setting '' deletes the variable before PowerShell 7.5 (effort: not set, '-') and keeps
-        # it empty from 7.5 on ('='). Either way three arguments arrive, in order.
-        Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh*' } |
-            Should -Match 'setup\.sh =sonnet (-|=) -$'
+    It 'runs Claude Code from claude as before: agent-sandbox --agent claude' {
+        claude --resume 6>$null
+        $calls = Get-SbxCall
+        ($calls -like 'create --no-input --name *')[0] | Should -BeLike "create --no-input --name claude-$key-???? claude $project *"
+        $calls -like 'exec * bash /tmp/agent-sandbox/launch.sh --agent claude --resume' | Should -Not -BeNullOrEmpty
     }
 
-    It "doesn't start Claude in a sandbox whose setup failed" {
+    It "passes <Id>'s settings on by name, as set, set-but-empty, or not set" -ForEach $rows {
+        # The first setting set, the second set to '' (deleted before PowerShell 7.5, so not set;
+        # kept empty from 7.5 on), the rest not set.
+        $want = for ($i = 0; $i -lt $Settings.Count; $i++) {
+            $v = $Settings[$i]
+            switch ($i) {
+                0 { Set-Item "env:$v" 'x1'; "$v=x1" }
+                1 { Set-Item "env:$v" ''; "$v(-|=)" }
+                default { Remove-Item "env:$v" -ErrorAction SilentlyContinue; "$v-" }
+            }
+        }
+        agent-sandbox --agent $Id 6>$null
+        foreach ($v in $Settings) { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
+        Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent *' -and $_ -notlike '* --save' } |
+            Should -Match ("setup\.sh --agent $Id" + (($want | ForEach-Object { " $_" }) -join '') + '$')
+    }
+
+    It "doesn't start <Id> in a sandbox whose setup failed" -ForEach $rows {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'setup-fails') | Out-Null
-        $out = (claude 6>&1) -join "`n"
-        $out | Should -Match "ERROR: setting up claude-$key-.*failed \(see above\), so Claude wasn't started"
-        Get-SbxCall | Where-Object { $_ -like 'exec * claude' } | Should -BeNullOrEmpty
+        $out = (agent-sandbox --agent $Id 6>&1) -join "`n"
+        $out | Should -Match "ERROR: setting up $Id-$key-.*failed \(see above\), so $Id wasn't started"
+        Get-SbxCall | Where-Object { $_ -like '*launch.sh*' } | Should -BeNullOrEmpty
+    }
+
+    It "keeps <Id>'s sandbox, stopped, when its history can't be saved" -ForEach $rows {
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'save-fails') | Out-Null
+        $out = (agent-sandbox --agent $Id 6>&1) -join "`n"
+        $out | Should -Match "WARNING: couldn't save history from $Id-$key-.*, so the sandbox was kept"
+        $name = @(Get-ChildItem $boxes -Name)[0]
+        Get-Content -Raw (Join-Path $boxes "$name/status") | Should -Be 'stopped'
+        Get-SbxCall | Where-Object { $_ -ceq "rm --force $name" } | Should -BeNullOrEmpty
     }
 
     It 'mounts earlier sessions read-only unless turned off' {
@@ -88,7 +127,7 @@ Describe 'claude' {
         $out = (claude 6>&1) -join "`n"
         $out | Should -Match "couldn't mount earlier sessions, starting without them"
         @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 2
-        Get-SbxCall | Where-Object { $_ -like 'exec * claude' } | Should -Not -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -like 'exec *launch.sh --agent claude' } | Should -Not -BeNullOrEmpty
     }
 
     It "stops at once with a plain message when the folder can't be a workspace" {
@@ -101,12 +140,17 @@ Describe 'claude' {
         Get-SbxCall | Where-Object { $_ -like 'exec *' } | Should -BeNullOrEmpty
     }
 
-    It 'cleans up a leftover sandbox from an earlier window before starting' {
-        New-FakeSandbox "claude-$key-old1" stopped
-        Set-FakeSandboxFile "claude-$key-old1" /home/agent/.claude/projects/p/s1.jsonl 's'
+    It "cleans up <Id>'s leftover sandbox from an earlier window before starting" -ForEach $rows {
+        New-FakeSandbox "$Id-$key-old1" stopped
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save/from-old1') $Id
         $out = (claude 6>&1) -join "`n"
-        $out | Should -Match "cleaning up leftover sandbox claude-$key-old1"
-        Join-Path $store 'projects/p/s1.jsonl' | Should -Exist
+        $out | Should -Match "cleaning up leftover sandbox $Id-$key-old1"
+        Get-SbxCall | Where-Object { $_ -ceq "exec $Id-$key-old1 bash /tmp/agent-sandbox/setup.sh --agent $Id --save" } |
+            Should -Not -BeNullOrEmpty
+        $s = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history' | Join-Path -ChildPath $Id |
+            Join-Path -ChildPath $key
+        Get-Content -Raw (Join-Path $s 'from-old1') | Should -Be $Id
+        Join-Path $boxes "$Id-$key-old1" | Should -Not -Exist
     }
 
     It 'defines claude-local to run the host claude, if there is one' {
@@ -171,7 +215,7 @@ Describe 'claude' {
         $out = ((claude 6>&1) + (claude 6>&1)) -join "`n"
         ([regex]::Matches($out, 'CLAUDE_SANDBOX_MODEL is now AGENT_SANDBOX_CLAUDE_MODEL')).Count | Should -Be 1
         ([regex]::Matches($out, 'CLAUDE_SANDBOX_PERMISSION_MODE is now AGENT_SANDBOX_CLAUDE_PERMISSION_MODE')).Count | Should -Be 1
-        @(Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh =opus - =auto' }) | Should -HaveCount 2
+        @(Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=opus AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE=auto' }) | Should -HaveCount 2
     }
 
     It 'reads an old CLAUDE_SANDBOX_SHARE_HISTORY=0 to keep earlier sessions out' {
@@ -185,7 +229,7 @@ Describe 'claude' {
         $env:CLAUDE_SANDBOX_MODEL = 'opus'
         $env:AGENT_SANDBOX_CLAUDE_MODEL = 'sonnet'
         $out = (claude 6>&1) -join "`n"
-        Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh*' } | Should -Match 'setup\.sh =sonnet - -$'
+        Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent claude AGENT*' } | Should -Match 'setup\.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=sonnet AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE-$'
         $out | Should -Not -Match 'CLAUDE_SANDBOX_MODEL'
     }
     # ---- Moving Claude-Sandbox's history store and state files (removed with the shims) -------
@@ -239,7 +283,7 @@ Describe 'claude' {
         $out | Should -Match ([regex]::Escape("WARNING: couldn't move saved history from $src to "))
         $out | Should -Match 'next start will retry'
         $out | Should -Match 'To move it by hand: '
-        Get-SbxCall | Where-Object { $_ -like 'exec * claude' } | Should -Not -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -like 'exec *launch.sh --agent claude' } | Should -Not -BeNullOrEmpty
         Get-Content -Raw (Join-Path $src 'projects/q/s9.jsonl') | Should -Be 's9'
         Remove-Item $dst
         $out = (claude 6>&1) -join "`n"

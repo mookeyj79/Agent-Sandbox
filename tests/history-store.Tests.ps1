@@ -1,4 +1,9 @@
-# History store, close and sweep.
+# History store, close and sweep. Agent-neutral cases run once per row of tests/agents.tsv.
+
+BeforeDiscovery {
+    $rows = @(Get-Content (Join-Path $PSScriptRoot 'agents.tsv') | Where-Object { $_ -and -not $_.StartsWith('#') } |
+        ForEach-Object { @{ Id = ($_ -split "`t")[0] } })
+}
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Helpers.ps1')
@@ -38,12 +43,14 @@ Describe 'History store' {
         $new | Should -Exist
     }
 
-    It 'gives new names that carry the agent and are unique per window, but trace back to the store' {
-        $a = Get-AgentSandboxNewName claude $key
-        $b = Get-AgentSandboxNewName claude $key
+    It "gives <Id> new names that are unique per window, but trace back to its store" -ForEach $rows {
+        $a = Get-AgentSandboxNewName $Id $key
+        $b = Get-AgentSandboxNewName $Id $key
         $a | Should -Not -Be $b
-        $a | Should -Match "^claude-$key-[a-z0-9]{4}$"
-        Get-AgentSandboxStore $a | Should -Be $store
+        $a | Should -Match "^$Id-$key-[a-z0-9]{4}$"
+        Get-AgentSandboxStore $a | Should -Be (Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history' |
+            Join-Path -ChildPath $Id | Join-Path -ChildPath $key)
+        Get-AgentSandboxAgent $a | Should -Be $Id
     }
 
     It 'accepts names from older wrappers and rejects others' {
@@ -51,6 +58,7 @@ Describe 'History store' {
         # the same shape, so a leftover one still saves to history/claude/<key>.
         Get-AgentSandboxStore "claude-$key" | Should -Be $store
         Get-AgentSandboxStore 'my-own-sandbox' | Should -BeNullOrEmpty
+        Get-AgentSandboxStore "nobody-$key-x1y2" | Should -BeNullOrEmpty
     }
 
     It "copies sandbox/ and the project's store into the sandbox on prepare" {
@@ -60,65 +68,70 @@ Describe 'History store' {
         Initialize-AgentSandbox $box 6>$null | Should -BeTrue
         Get-Content -Raw (Join-Path $boxes "$box/fs/tmp/agent-sandbox/history/projects/p/s1.jsonl") | Should -Be 's1'
         Join-Path $boxes "$box/fs/tmp/agent-sandbox/setup.sh" | Should -Exist
+        Join-Path $boxes "$box/fs/tmp/agent-sandbox/launch.sh" | Should -Exist
     }
 
-    It 'merges sessions and copies prompt history on save' {
-        New-Item -ItemType Directory -Force (Join-Path $store "projects/p") | Out-Null
-        Set-Content -NoNewline -Path (Join-Path $store "projects/p/s0.jsonl") -Value 'old'
-        New-FakeSandbox $box stopped
-        Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 'new'
-        Set-FakeSandboxFile $box /home/agent/.claude/projects/lost+found/junk 'x'
-        Set-FakeSandboxFile $box /home/agent/.claude/history.jsonl 'prompts'
-        Save-AgentSandboxHistory $box | Should -BeTrue
-        Get-Content -Raw (Join-Path $store "projects/p/s0.jsonl") | Should -Be 'old'
-        Get-Content -Raw (Join-Path $store "projects/p/s1.jsonl") | Should -Be 'new'
-        Join-Path $store "projects/lost+found" | Should -Not -Exist
-        Get-Content -Raw (Join-Path $store "history.jsonl") | Should -Be 'prompts'
+    It "closes <Id>'s sandbox: runs the save step, merges out/ into its store, then deletes it" -ForEach $rows {
+        $b = "$Id-$key-x1y2"
+        $s = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history' | Join-Path -ChildPath $Id |
+            Join-Path -ChildPath $key
+        Set-FakeFile (Join-Path $s 'projects/p/s0.jsonl') 'old'
+        Set-FakeFile (Join-Path $s 'history.jsonl') 'old'
+        New-FakeSandbox $b running
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save/projects/p/s1.jsonl') 'new'
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save/history.jsonl') 'new'
+        Close-AgentSandbox $b | Should -BeTrue
+        Get-SbxCall | Where-Object { $_ -ceq "exec $b bash /tmp/agent-sandbox/setup.sh --agent $Id --save" } | Should -Not -BeNullOrEmpty
+        Get-Content -Raw (Join-Path $s 'projects/p/s0.jsonl') | Should -Be 'old'
+        Get-Content -Raw (Join-Path $s 'projects/p/s1.jsonl') | Should -Be 'new'
+        Get-Content -Raw (Join-Path $s 'history.jsonl') | Should -Be 'new'
+        Join-Path $boxes $b | Should -Not -Exist
     }
 
-    It 'fails the save when the sandbox has no projects folder' {
-        New-FakeSandbox $box stopped
-        Save-AgentSandboxHistory $box | Should -BeFalse
+    It "keeps <Id>'s sandbox, stopped, when the save step fails" -ForEach $rows {
+        $b = "$Id-$key-x1y2"
+        New-FakeSandbox $b running
+        New-Item -ItemType File (Join-Path $boxes "$b/fail-save") | Out-Null
+        $out = Close-AgentSandbox $b 6>&1
+        $out | Where-Object { $_ -is [bool] } | Should -BeFalse
+        ($out -join "`n") | Should -Match "couldn't save history from $b, so the sandbox was kept"
+        Get-Content -Raw (Join-Path $boxes "$b/status") | Should -Be 'stopped'
     }
 
-    It 'deletes the sandbox on close once history is saved' {
+    It "keeps the sandbox, stopped, when out/ can't be copied" {
         New-FakeSandbox $box running
-        Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
-        Close-AgentSandbox $box | Should -BeTrue
-        Join-Path $boxes $box | Should -Not -Exist
-        Join-Path $store "projects/p/s1.jsonl" | Should -Exist
-    }
-
-    It 'keeps the sandbox, stopped, when the save fails' {
-        New-FakeSandbox $box running
-        Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
         New-Item -ItemType File (Join-Path $boxes "$box/fail-cp") | Out-Null
         $out = Close-AgentSandbox $box 6>&1
         $out | Where-Object { $_ -is [bool] } | Should -BeFalse
-        ($out -join "`n") | Should -Match "couldn't save history from $box, so the sandbox was kept"
         Get-Content -Raw (Join-Path $boxes "$box/status") | Should -Be 'stopped'
     }
 
-    It 'sweeps our stopped sandboxes and leaves everything else' {
-        New-FakeSandbox $box stopped
-        Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
-        New-FakeSandbox "claude-$key-busy" running
+    It "sweeps every agent's stopped sandboxes and leaves everything else" {
+        $ids = @(Get-AgentRow | ForEach-Object { ($_ -split "`t")[0] })
+        foreach ($id in $ids) {
+            New-FakeSandbox "$id-$key-x1y2" stopped
+            New-FakeSandbox "$id-$key-busy" running
+        }
         New-FakeSandbox 'someone-elses' stopped
+        New-FakeSandbox "nobody-$key-x1y2" stopped
         $out = (Invoke-AgentSandboxSweep 6>&1) -join "`n"
-        $out | Should -Match "cleaning up leftover sandbox $box"
-        Join-Path $boxes $box | Should -Not -Exist
-        Join-Path $boxes "claude-$key-busy" | Should -Exist
+        foreach ($id in $ids) {
+            $out | Should -Match "cleaning up leftover sandbox $id-$key-x1y2"
+            Get-SbxCall | Where-Object { $_ -ceq "exec $id-$key-x1y2 bash /tmp/agent-sandbox/setup.sh --agent $id --save" } |
+                Should -Not -BeNullOrEmpty
+            Join-Path $boxes "$id-$key-x1y2" | Should -Not -Exist
+            Join-Path $boxes "$id-$key-busy" | Should -Exist
+        }
         Join-Path $boxes 'someone-elses' | Should -Exist
-        Join-Path $store "projects/p/s1.jsonl" | Should -Exist
+        Join-Path $boxes "nobody-$key-x1y2" | Should -Exist
     }
 
     It 'retries a sandbox whose save failed last time' {
         New-FakeSandbox $box stopped
-        New-Item -ItemType File (Join-Path $boxes "$box/fail-cp") | Out-Null
+        New-Item -ItemType File (Join-Path $boxes "$box/fail-save") | Out-Null
         Invoke-AgentSandboxSweep 6>$null
         Join-Path $boxes $box | Should -Exist
-        Remove-Item (Join-Path $boxes "$box/fail-cp")
-        Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
+        Remove-Item (Join-Path $boxes "$box/fail-save")
         Invoke-AgentSandboxSweep 6>$null
         Join-Path $boxes $box | Should -Not -Exist
     }
