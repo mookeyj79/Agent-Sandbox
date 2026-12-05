@@ -209,6 +209,34 @@ Describe 'launch' {
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
+    It 'AGENT_SANDBOX_NO_SANDBOX runs the host claude; its old name still works, with one warning per shell' {
+        $bin = Join-Path $root 'hostbin'
+        New-Item -ItemType Directory -Force $bin | Out-Null
+        if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+            Set-Content (Join-Path $bin 'claude.cmd') '@echo host claude %*'
+        } else {
+            Set-Content (Join-Path $bin 'claude') "#!/bin/sh`necho host claude `"`$*`""
+            chmod +x (Join-Path $bin 'claude')
+        }
+        $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        $env:AGENT_SANDBOX_NO_SANDBOX = '1'
+        try { claude -p hi 6>&1 | Should -Be 'host claude -p hi' } finally { Remove-Item env:AGENT_SANDBOX_NO_SANDBOX }
+        $env:CLAUDE_NO_SANDBOX = '1'
+        try { $out = @((claude -p hi 6>&1) + (claude -p again 6>&1)) } finally { Remove-Item env:CLAUDE_NO_SANDBOX }
+        @($out | Where-Object { "$_" -like 'host claude*' }) | Should -Be @('host claude -p hi', 'host claude -p again')
+        @($out | Where-Object { "$_" -match 'CLAUDE_NO_SANDBOX is now AGENT_SANDBOX_NO_SANDBOX' }) | Should -HaveCount 1
+        Get-SbxCall | Should -BeNullOrEmpty
+    }
+
+    It 'lets AGENT_SANDBOX_NO_SANDBOX win over its old name, silently' {
+        $env:CLAUDE_NO_SANDBOX = '1'
+        $env:AGENT_SANDBOX_NO_SANDBOX = '0'
+        try { $out = (claude 6>&1) -join "`n" } finally { Remove-Item env:CLAUDE_NO_SANDBOX, env:AGENT_SANDBOX_NO_SANDBOX }
+        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeNullOrEmpty
+        $out | Should -Not -Match 'CLAUDE_NO_SANDBOX'
+    }
+
     It "doesn't define claude-local when there's no host claude" {
         # A fresh shell, with every folder holding a claude taken off PATH.
         $sep = [IO.Path]::PathSeparator

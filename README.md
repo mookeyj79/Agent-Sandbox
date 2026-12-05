@@ -160,7 +160,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 | `agent-sandbox --agent <id> ...` | The same as `<id> ...`, for scripts, and for any agent, chosen or not: every argument after the agent id goes to the agent unchanged. Without `--agent` it lists the agents, with the chosen ones marked. |
 | `<id>-local ...` | Run the agent installed on the host, with the same arguments. Only there if that agent is on your `PATH` when the terminal opens. |
 | `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, even when `claude-local` isn't there. |
-| `$env:CLAUDE_NO_SANDBOX='1'` / `export CLAUDE_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |
+| `$env:AGENT_SANDBOX_NO_SANDBOX='1'` / `export AGENT_SANDBOX_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |
 
 ## Settings
 
@@ -176,7 +176,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OPENCODE_PERMISSION_MODE` | `auto` | OpenCode's [approval mode](#opencodes-approval-mode): `auto` or `allow`. |
 | `AGENT_SANDBOX_OLLAMA` | unset | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](#ollama) server's `host:port`, such as `localhost:11434`, whose models the agent can use. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
-| `CLAUDE_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
+| `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Claude-Sandbox.git` | Install only: the repo to clone. |
 
@@ -338,7 +338,7 @@ Each run of an agent:
 An install from before the rename keeps working, and moves itself over:
 
 - **Your shell profile:** a line that loads `claude-sandbox.sh` or `claude-sandbox.ps1` still works, through a shim that prints a one-line notice per terminal with the line to use instead. Re-running the install replaces its old `# >>> claude-sandbox >>>` block with the new one, and warns about a line you wrote yourself rather than editing it.
-- **Settings:** the old `CLAUDE_SANDBOX_*` names still work when the new `AGENT_SANDBOX_*` name isn't set, with one warning per terminal naming the new one. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`.
+- **Settings:** the old `CLAUDE_SANDBOX_*` names still work when the new `AGENT_SANDBOX_*` name isn't set, with one warning per terminal naming the new one. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`, and `CLAUDE_NO_SANDBOX` is now `AGENT_SANDBOX_NO_SANDBOX`.
 - **History:** saved history under `claude-sandbox/history/` is moved to `agent-sandbox/history/claude/` at the next start, and again whenever a window still running the old wrapper saves there. If a move fails, the warning gives the command to finish it by hand, and the agent starts anyway. Stopped sandboxes from the old wrapper are saved and cleaned up as usual.
 - **The clone:** the install reuses an existing `~/Claude-Sandbox` when there's no `~/Agent-Sandbox`, and leaves it where it is. Its `origin` moves to the new repo URL only when it's exactly the old one, so a fork keeps its remote. The Nowhere bookmark `goto cs` becomes `goto as`.
 

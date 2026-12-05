@@ -130,11 +130,11 @@ host_binaries() {
     [ "$(type -t cursor-local)" != function ]
 }
 
-@test "CLAUDE_NO_SANDBOX runs the first host binary found" {
+@test "AGENT_SANDBOX_NO_SANDBOX runs the first host binary found" {
     host_binary docker
     AGENT_SANDBOX_AGENTS=docker-agent
     source "$REPO_ROOT/agent-sandbox.sh"
-    CLAUDE_NO_SANDBOX=1 run docker-agent run x
+    AGENT_SANDBOX_NO_SANDBOX=1 run docker-agent run x
     [ "$output" = "host docker agent run x" ]
     [ -z "$(sbx_calls)" ]
 }

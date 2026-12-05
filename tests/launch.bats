@@ -229,11 +229,27 @@ host_claude() {
     done < <(agent_rows)
 }
 
-@test "CLAUDE_NO_SANDBOX runs the host claude" {
+@test "AGENT_SANDBOX_NO_SANDBOX runs the host claude" {
     host_claude
-    CLAUDE_NO_SANDBOX=1 run claude -p hi
+    AGENT_SANDBOX_NO_SANDBOX=1 run claude -p hi
     [ "$output" = "host claude -p hi" ]
     [ -z "$(sbx_calls)" ]
+}
+
+@test "an old CLAUDE_NO_SANDBOX still runs the host, with one warning per shell naming the new one" {
+    host_claude
+    CLAUDE_NO_SANDBOX=1
+    { claude -p hi; claude -p again; } >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
+    [ "$(cat "$BATS_TEST_TMPDIR/out")" = "host claude -p hi
+host claude -p again" ]
+    [ "$(grep -c 'CLAUDE_NO_SANDBOX is now AGENT_SANDBOX_NO_SANDBOX' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
+    [ -z "$(sbx_calls)" ]
+}
+
+@test "AGENT_SANDBOX_NO_SANDBOX wins over its old name, silently" {
+    CLAUDE_NO_SANDBOX=1 AGENT_SANDBOX_NO_SANDBOX=0 run claude
+    [ -n "$(calls_matching '^create ')" ]
+    [[ "$output" != *"CLAUDE_NO_SANDBOX"* ]]
 }
 
 @test "claude-local runs the host claude, if there is one" {

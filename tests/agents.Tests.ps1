@@ -155,15 +155,15 @@ Describe '<id> and <id>-local' {
         Get-Command cursor-local -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
     }
 
-    It 'CLAUDE_NO_SANDBOX runs the first host binary found' {
+    It 'AGENT_SANDBOX_NO_SANDBOX runs the first host binary found' {
         $env:PATH = $savedPath
         $alt = Join-Path $root 'altbin'
         Set-HostBin $alt 'docker'
         $env:PATH = $alt + [IO.Path]::PathSeparator + $env:PATH
         $env:AGENT_SANDBOX_AGENTS = 'docker-agent'
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
-        $env:CLAUDE_NO_SANDBOX = '1'
-        try { & docker-agent run x | Should -Be 'host docker agent run x' } finally { Remove-Item env:CLAUDE_NO_SANDBOX }
+        $env:AGENT_SANDBOX_NO_SANDBOX = '1'
+        try { & docker-agent run x | Should -Be 'host docker agent run x' } finally { Remove-Item env:AGENT_SANDBOX_NO_SANDBOX }
         Get-SbxCall | Should -BeNullOrEmpty
     }
 }

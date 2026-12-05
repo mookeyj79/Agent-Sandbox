@@ -34,7 +34,7 @@
 # Escape hatches:
 #   <id>-local ...            run the agent on the host (defined only if it is installed there)
 #   command claude ...        the same, even when claude-local isn't defined
-#   CLAUDE_NO_SANDBOX=1       make `<id>` use the host
+#   AGENT_SANDBOX_NO_SANDBOX=1   make `<id>` use the host (its old name CLAUDE_NO_SANDBOX still works for now)
 #
 # Git Bash note: run it inside Windows Terminal (the old mintty window has no real console).
 
@@ -50,6 +50,7 @@ _AGENT_SANDBOX_RENAMED=(
     CLAUDE_SANDBOX_EFFORT=AGENT_SANDBOX_CLAUDE_EFFORT
     CLAUDE_SANDBOX_PERMISSION_MODE=AGENT_SANDBOX_CLAUDE_PERMISSION_MODE
     CLAUDE_SANDBOX_SHARE_HISTORY=AGENT_SANDBOX_SHARE_HISTORY
+    CLAUDE_NO_SANDBOX=AGENT_SANDBOX_NO_SANDBOX
 )
 
 # For each old setting that is set while its new name isn't: with "warn", say so once per shell
@@ -674,6 +675,13 @@ agent-sandbox() {
     ( _agent_sandbox_renamed_settings adopt; _agent_sandbox_main "$id" "$@" )
 }
 
+# Whether AGENT_SANDBOX_NO_SANDBOX=1 (or its old name CLAUDE_NO_SANDBOX=1) sends `<id>` to the
+# host. Runs in the user's shell, so an old name is warned about once per shell.
+_agent_sandbox_no_sandbox() {
+    _agent_sandbox_renamed_settings warn
+    [ "${AGENT_SANDBOX_NO_SANDBOX-${CLAUDE_NO_SANDBOX-}}" = 1 ]
+}
+
 # `<id>` for each chosen agent whose row defines it: the same as agent-sandbox --agent <id>.
 # `<id>-local` for each chosen agent: its host binary with the same arguments, defined only if one
 # is installed, checked when this file is sourced, so open a new terminal after installing it.
@@ -690,10 +698,10 @@ _agent_sandbox_define_commands() {
             continue
         fi
         if [ "$defines" = yes ]; then
-            # CLAUDE_NO_SANDBOX=1: the host binary instead. Split by $(...), as the host command
-            # may carry arguments.
+            # AGENT_SANDBOX_NO_SANDBOX=1: the host binary instead. Split by $(...), as the host
+            # command may carry arguments.
             eval "$id() {
-                if [ \"\${CLAUDE_NO_SANDBOX:-}\" = 1 ]; then
+                if _agent_sandbox_no_sandbox; then
                     command \$(_agent_sandbox_host_command $id || echo $id) \"\$@\"
                     return
                 fi

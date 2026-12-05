@@ -31,7 +31,8 @@
 # Escape hatches:
 #   <id>-local ...                  run the agent on the host (defined only if it is installed there)
 #   claude.exe ...                  the same, even when claude-local isn't defined
-#   $env:CLAUDE_NO_SANDBOX = '1'    make `<id>` use the host for this shell session
+#   $env:AGENT_SANDBOX_NO_SANDBOX = '1'   make `<id>` use the host for this shell session (its old
+#                                         name CLAUDE_NO_SANDBOX still works for now)
 
 $script:AgentSandboxDir   = $PSScriptRoot
 # Prefix for the lines users paste back when something goes wrong. Each launch adds the
@@ -75,6 +76,7 @@ $script:AgentSandboxRenamed = [ordered]@{
     AGENT_SANDBOX_CLAUDE_EFFORT          = 'CLAUDE_SANDBOX_EFFORT'
     AGENT_SANDBOX_CLAUDE_PERMISSION_MODE = 'CLAUDE_SANDBOX_PERMISSION_MODE'
     AGENT_SANDBOX_SHARE_HISTORY          = 'CLAUDE_SANDBOX_SHARE_HISTORY'
+    AGENT_SANDBOX_NO_SANDBOX             = 'CLAUDE_NO_SANDBOX'
 }
 # Old names already warned about in this shell. Kept when this file is loaded again.
 if (-not $script:AgentSandboxWarned) { $script:AgentSandboxWarned = @{} }
@@ -702,10 +704,11 @@ function Invoke-AgentSandboxHost {
 }
 
 function Invoke-AgentSandboxCommand {
-    # What `<id>` runs: the same as agent-sandbox --agent <id>, or with $env:CLAUDE_NO_SANDBOX = '1' the host
-    # binary.
+    # What `<id>` runs: the same as agent-sandbox --agent <id>, or with
+    # $env:AGENT_SANDBOX_NO_SANDBOX = '1' (or its old name CLAUDE_NO_SANDBOX) the host binary.
     param([string]$Agent, [object[]]$AgentArgs)
-    if ($env:CLAUDE_NO_SANDBOX -eq '1') {
+    Write-AgentSandboxRenamedWarning
+    if ((Get-AgentSandboxSetting AGENT_SANDBOX_NO_SANDBOX).Value -eq '1') {
         Invoke-AgentSandboxHost $Agent $AgentArgs
         return
     }
