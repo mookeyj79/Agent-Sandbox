@@ -297,6 +297,14 @@ The wrappers run `sbx create --no-input --name <name> claude <workspace> [<host>
 
 **A missing mount folder:** sbx asks before creating it, as above. The wrappers hide `create`'s output, so without `--no-input` that question was invisible and the first `claude` on a new machine waited forever. The wrappers now create the history folder first, and pass `--no-input` so any other question fails at once. What `--no-input` prints for this question isn't captured; the fake sbx uses the generic message from [`sbx skills add`](#sbx-skills-add).
 
+**A workspace that holds sbx's own state:** sbx refuses it. On Windows that state is under `%LOCALAPPDATA%\DockerSandboxes\`, so the home folder or anything above it can't be a workspace. Real output from sbx 0.55.0 on Windows:
+
+```
+error: mount "C:\\Users\\<user>" overlaps Sandboxes configuration, data, state or credentials; choose a narrower host source or explicitly enable mounts.allowSensitiveState
+```
+
+The wrappers match `overlaps Sandboxes configuration` and stop with their own message, without the retry below. They don't enable `mounts.allowSensitiveState`: it would hand the sandbox sbx's credentials. Not captured: which folders count on macOS and Linux, and where that setting lives.
+
 ## `sbx exec` on a stopped sandbox
 
 `sbx exec` starts a stopped sandbox first, then runs the command. The sandbox stays running afterwards. There is no `sbx start`. `sbx rm --force` removes the sandbox whether it is running or stopped. Captured in PowerShell, where `$?` is `True` when the exit code is 0:

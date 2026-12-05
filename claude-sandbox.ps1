@@ -343,6 +343,11 @@ function claude {
 
     Write-Host "$($script:ClaudeSandboxTag): starting $name" -ForegroundColor DarkGray
     $out = & sbx create --no-input --name $name claude $path @mounts 2>&1
+    # sbx refuses a workspace that holds its own state: the home folder or anything above it.
+    if ($LASTEXITCODE -ne 0 -and ($out | Out-String) -match 'overlaps Sandboxes configuration') {
+        Write-Host "$($script:ClaudeSandboxTag): ERROR: $path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run claude from a project folder, or claude-local to run Claude on the host." -ForegroundColor Red
+        return
+    }
     if ($LASTEXITCODE -ne 0 -and $mounts.Count -gt 0) {
         # Earlier sessions are a convenience: a bad mount shouldn't stop Claude from starting.
         Write-Host "$($script:ClaudeSandboxTag): couldn't mount earlier sessions, starting without them: $out" -ForegroundColor Yellow

@@ -16,6 +16,8 @@ All state lives under $FAKE_SBX_DIR:
                                the real "is not installed" message
   skill-<owner>__<repo>      the same, for `sbx skills add <owner>/<repo>` without --skill
   create-fails-with-mounts   if present, `sbx create` with extra mounts fails
+  workspace-sensitive        if present, `sbx create` refuses the workspace, as real sbx does when it
+                               holds sbx's own state (the home folder or above)
                              `sbx create` also fails, as the real one does with no one to answer, when
                              a folder to mount doesn't exist: real sbx asks before creating it
   setup-fails                if present, running sandbox/setup.sh fails (and creates nothing)
@@ -239,6 +241,11 @@ def main(argv):
     if cmd == "create":
         name = args[args.index("--name") + 1]
         extra = args[args.index("--name") + 4:]   # after: --name <name> claude <workspace>
+        if os.path.exists(os.path.join(STATE, "workspace-sensitive")):   # the real message
+            workspace = json.dumps(args[args.index("--name") + 3])
+            print(f"error: mount {workspace} overlaps Sandboxes configuration, data, state or credentials; "
+                  "choose a narrower host source or explicitly enable mounts.allowSensitiveState", file=sys.stderr)
+            return 1
         if extra and os.path.exists(os.path.join(STATE, "create-fails-with-mounts")):
             print("invalid mount", file=sys.stderr)
             return 1

@@ -85,6 +85,16 @@ Describe 'claude' {
         Get-SbxCall | Where-Object { $_ -like 'exec * claude' } | Should -Not -BeNullOrEmpty
     }
 
+    It "stops at once with a plain message when the folder can't be a workspace" {
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'workspace-sensitive') | Out-Null
+        $out = (claude 6>&1) -join "`n"
+        $out | Should -Match "ERROR: .*can't be a sandbox workspace"
+        $out | Should -Not -Match "couldn't mount earlier sessions"
+        $out | Should -Not -Match 'sbx version'
+        @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 1
+        Get-SbxCall | Where-Object { $_ -like 'exec *' } | Should -BeNullOrEmpty
+    }
+
     It 'cleans up a leftover sandbox from an earlier window before starting' {
         New-FakeSandbox "$key-old1" stopped
         Set-FakeSandboxFile "$key-old1" /home/agent/.claude/projects/p/s1.jsonl 's'
