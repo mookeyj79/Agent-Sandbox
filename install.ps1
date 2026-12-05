@@ -8,7 +8,7 @@
 #
 #    1. Windows Hypervisor Platform must be on; when it isn't, says how and stops
 #    2. tools with winget: PowerShell 7, Git, the GitHub CLI and sbx
-#    3. the clone: the one this script runs from, else CLAUDE_SANDBOX_DIR
+#    3. the clone: the one this script runs from, else AGENT_SANDBOX_DIR
 #       (default ~\Claude-Sandbox), cloned when absent, fast-forwarded when not
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
@@ -23,18 +23,33 @@
 #  do is listed at the end, with the commands to run. Anything else that fails
 #  stops it with an error, without closing the window.
 #
-#  CLAUDE_SANDBOX_REPO points it at another remote. The tests move the home
-#  folder and PowerShell 7's profile with CLAUDE_SANDBOX_HOME and
-#  CLAUDE_SANDBOX_PROFILE. Keep this file ASCII: 5.1 reads it as ANSI.
+#  AGENT_SANDBOX_REPO points it at another remote. The tests move the home
+#  folder and PowerShell 7's profile with AGENT_SANDBOX_HOME and
+#  AGENT_SANDBOX_PROFILE. Keep this file ASCII: 5.1 reads it as ANSI.
 # =============================================================================
 [CmdletBinding()]
 param()
 
 $ErrorActionPreference = 'Stop'
 
-$Tag = 'claude-sandbox install'
-$Repo = if ($env:CLAUDE_SANDBOX_REPO) { $env:CLAUDE_SANDBOX_REPO } else { 'https://github.com/mookeyj79/Claude-Sandbox.git' }
-$InstallHome = if ($env:CLAUDE_SANDBOX_HOME) { $env:CLAUDE_SANDBOX_HOME } else { $HOME }
+$Tag = 'agent-sandbox install'
+# Settings renamed from Claude-Sandbox: the old CLAUDE_SANDBOX_<name> is read when
+# AGENT_SANDBOX_<name> isn't set, with a warning. Removed with the claude-sandbox.ps1 shim.
+$Warned = @{}
+function Get-InstallSetting([string]$Name) {
+    $new = [Environment]::GetEnvironmentVariable("AGENT_SANDBOX_$Name")
+    if ($new) { return $new }
+    $old = [Environment]::GetEnvironmentVariable("CLAUDE_SANDBOX_$Name")
+    if ($old -and -not $Warned.ContainsKey($Name)) {
+        $Warned[$Name] = $true
+        Write-Host "${Tag}: WARNING: CLAUDE_SANDBOX_$Name is now AGENT_SANDBOX_$Name. The old name still works for now; to keep it working, rename it where you set it." -ForegroundColor Yellow
+    }
+    $old
+}
+$Repo = Get-InstallSetting REPO
+if (-not $Repo) { $Repo = 'https://github.com/mookeyj79/Claude-Sandbox.git' }
+$InstallHome = Get-InstallSetting HOME
+if (-not $InstallHome) { $InstallHome = $HOME }
 $BeginMark = '# >>> claude-sandbox >>>'
 $EndMark = '# <<< claude-sandbox <<<'
 $SbxMin = [version]'0.51.0'
@@ -106,28 +121,29 @@ if ($sbxVersion -match '(\d+\.\d+\.\d+)' -and [version]$Matches[1] -lt $SbxMin) 
 $self = $null
 if ($PSCommandPath) {
     $here = Split-Path -Parent $PSCommandPath
-    if (Test-Path -LiteralPath (Join-Path $here 'claude-sandbox.ps1')) { $self = $here }
+    if (Test-Path -LiteralPath (Join-Path $here 'agent-sandbox.ps1')) { $self = $here }
 }
 if ($self) {
     $Dir = $self
     Write-Step "using the clone at $Dir"
 } else {
-    $Dir = if ($env:CLAUDE_SANDBOX_DIR) { $env:CLAUDE_SANDBOX_DIR } else { Join-Path $InstallHome 'Claude-Sandbox' }
+    $Dir = Get-InstallSetting DIR
+    if (-not $Dir) { $Dir = Join-Path $InstallHome 'Claude-Sandbox' }
     if (Test-Path -LiteralPath (Join-Path $Dir '.git')) {
         Write-Step "updating $Dir"
         $r = Invoke-Quiet { git -C $Dir pull --ff-only }
         if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install "couldn't fast-forward $Dir; sort it out by hand, then re-run" }
     } elseif (Test-Path -LiteralPath $Dir) {
-        Exit-Install "$Dir exists and isn't a git clone; move it or set CLAUDE_SANDBOX_DIR, then re-run"
+        Exit-Install "$Dir exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
     } else {
-        Write-Step "cloning Claude-Sandbox into $Dir"
+        Write-Step "cloning Agent-Sandbox into $Dir"
         $r = Invoke-Quiet { git clone $Repo $Dir }
         if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install 'git clone failed; fix the error above and re-run' }
     }
     $Dir = (Resolve-Path -LiteralPath $Dir).ProviderPath
 }
-$Wrapper = Join-Path $Dir 'claude-sandbox.ps1'
-if (-not (Test-Path -LiteralPath $Wrapper)) { Exit-Install "$Dir has no claude-sandbox.ps1; is it a Claude-Sandbox clone?" }
+$Wrapper = Join-Path $Dir 'agent-sandbox.ps1'
+if (-not (Test-Path -LiteralPath $Wrapper)) { Exit-Install "$Dir has no agent-sandbox.ps1; is it an Agent-Sandbox clone?" }
 
 # --- 4. Sign-ins ----------------------------------------------------------------------
 if ((Invoke-Quiet { gh auth status }).ExitCode -eq 0) {
@@ -183,8 +199,9 @@ if ($diagnosis -notmatch $authPattern) {
 
 # --- 6. The wrapper in new shells -----------------------------------------------------
 $nowhereLocal = Join-Path $InstallHome '.config/nowhere/local.ps1'
-$pwshProfile = if ($env:CLAUDE_SANDBOX_PROFILE) { $env:CLAUDE_SANDBOX_PROFILE } else {
-    Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Microsoft.PowerShell_profile.ps1'
+$pwshProfile = Get-InstallSetting PROFILE
+if (-not $pwshProfile) {
+    $pwshProfile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Microsoft.PowerShell_profile.ps1'
 }
 function Test-Nowhere {
     if (-not (Test-Path -LiteralPath $nowhereLocal)) { return $false }
@@ -244,10 +261,10 @@ function Test-SameClone([string]$Path) {
 $loaded = $false
 foreach ($f in $files) {
     foreach ($line in (Get-OutsideBlock (Read-TextFile $f).Lines)) {
-        if ($line.Text -notmatch '^\s*\.\s+(.*claude-sandbox\.ps1)\S*\s*(#.*)?$') { continue }
+        if ($line.Text -notmatch '^\s*\.\s+(.*(agent|claude)-sandbox\.ps1)\S*\s*(#.*)?$') { continue }
         $path = $Matches[1].Trim().Trim("'", '"')
         if (-not (Test-SameClone $path)) {
-            Exit-Install "$f already loads a wrapper from another clone ($path, line $($line.Number)). Remove that line, or re-run with CLAUDE_SANDBOX_DIR set to that clone."
+            Exit-Install "$f already loads a wrapper from another clone ($path, line $($line.Number)). Remove that line, or re-run with AGENT_SANDBOX_DIR set to that clone."
         }
         if ($f -eq $target) {
             $loaded = $true
@@ -270,7 +287,7 @@ if ($nowhere) {
 }
 $block = @()
 if ($body.Count) {
-    $block = @($BeginMark, "# Written by Claude-Sandbox's install.ps1; re-running it rewrites this block.") + $body + @($EndMark)
+    $block = @($BeginMark, "# Written by Agent-Sandbox's install.ps1; re-running it rewrites this block.") + $body + @($EndMark)
 }
 
 # Replace our block in the file with $block (or drop it when $block is empty), keeping the rest.
@@ -293,7 +310,7 @@ if ($new -ceq $file.Text) {
 
 # --- Done -----------------------------------------------------------------------------
 Write-Host ''
-Write-Step "Claude-Sandbox installed in $Dir"
+Write-Step "Agent-Sandbox installed in $Dir"
 if ($Left.Count) {
     Write-Host 'Still to do, in a terminal:'
     foreach ($c in $Left) { Write-Host "    $c" }

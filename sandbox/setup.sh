@@ -2,7 +2,7 @@
 # Prepares a fresh sandbox before Claude starts. Everything in this folder (sandbox/) runs inside
 # the sandbox; the wrappers copy the folder in, copy the project's history to history/ beside
 # it, and run this script once. It finds those files next to itself, so only the wrappers' one
-# staging path (/tmp/claude-sandbox) is shared between host and sandbox.
+# staging path (/tmp/agent-sandbox) is shared between host and sandbox.
 #
 # Usage: bash setup.sh <model> <effort> <permission-mode>
 #   Each setting is one of:  -        not set by the user: use the default below
@@ -14,7 +14,7 @@
 # Exits non-zero if the sandbox isn't fit to start Claude in (history not restored, settings not
 # written); the wrappers then stop. A failed tooling install only warns.
 #
-# Paths tests can point elsewhere: HOME, and CLAUDE_SANDBOX_MOUNT_ROOT (default /), under which
+# Paths tests can point elsewhere: HOME, and AGENT_SANDBOX_MOUNT_ROOT (default /), under which
 # the wrappers' read-only earlier-session mounts appear.
 set -u
 
@@ -25,7 +25,7 @@ DEFAULT_PERMISSION_MODE=auto
 stage="$(cd "$(dirname "$0")" && pwd)"
 c="$HOME/.claude"
 # Files copied in by `sbx cp` arrive owned by root, so anything setup writes goes here instead.
-work="$HOME/.cache/claude-sandbox"
+work="$HOME/.cache/agent-sandbox"
 mkdir -p "$work"
 tools_log="$work/tools.log"
 
@@ -98,8 +98,8 @@ disclose_sbx_guidance() {
 
 # Tell Claude about the read-only earlier-session mounts the wrapper added, if any.
 note_earlier_sessions() {
-    local sandbox_history="${CLAUDE_SANDBOX_MOUNT_ROOT:-}/claude-history-sandbox"
-    local host_history="${CLAUDE_SANDBOX_MOUNT_ROOT:-}/claude-history-host"
+    local sandbox_history="${AGENT_SANDBOX_MOUNT_ROOT:-}/claude-history-sandbox"
+    local host_history="${AGENT_SANDBOX_MOUNT_ROOT:-}/claude-history-host"
     [ -d "$sandbox_history" ] || [ -d "$host_history" ] || return 0
     {
         echo '# Earlier Claude sessions'
@@ -151,7 +151,7 @@ set_git_identity() {
     fi
     IFS=$'\t' read -r id login name <<< "$user"
     if [ -z "$id" ] || [ -z "$login" ]; then
-        echo "claude-sandbox: WARNING: couldn't read the GitHub account, so git has no identity. Set it by hand: git config --global user.name <name>; git config --global user.email <id>+<login>@users.noreply.github.com" >&2
+        echo "agent-sandbox: WARNING: couldn't read the GitHub account, so git has no identity. Set it by hand: git config --global user.name <name>; git config --global user.email <id>+<login>@users.noreply.github.com" >&2
         return 0
     fi
     git config --global user.name "$name" &&
@@ -169,7 +169,7 @@ ignore_sbx_files() {
     # The image's file has no newline at the end.
     [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ] && line=$'\n'"$line"
     mkdir -p "$(dirname "$f")" && printf '%s\n' "$line" >> "$f" ||
-        echo "claude-sandbox: WARNING: couldn't add shim-start.lock to git's global ignore file $f" >&2
+        echo "agent-sandbox: WARNING: couldn't add shim-start.lock to git's global ignore file $f" >&2
 }
 
 # ---- Tooling ------------------------------------------------------------------------------
@@ -232,7 +232,7 @@ start_tools() {
         command -v "$t" >/dev/null 2>&1 || break
         [ "$t" = pre-commit ] && return 0
     done
-    echo "claude-sandbox: install tooling" >&2
+    echo "agent-sandbox: install tooling" >&2
     install_tools > "$tools_log" 2>&1 &
     tools_pid=$!
 }
@@ -243,14 +243,14 @@ finish_tools() {
     [ -n "$tools_pid" ] || return 0
     wait "$tools_pid"
     [ "$(tail -n 1 "$tools_log")" = "exit status 0" ] && return 0
-    echo "claude-sandbox: WARNING: $(tail -n 1 "$tools_log" | sed 's/^exit status 1: //'). Log: $tools_log. To retry: bash $stage/setup.sh --install-tools" >&2
+    echo "agent-sandbox: WARNING: $(tail -n 1 "$tools_log" | sed 's/^exit status 1: //'). Log: $tools_log. To retry: bash $stage/setup.sh --install-tools" >&2
 }
 
 # Update Claude Code now, so the session starts on the latest version instead of updating in the
 # background and asking for a /restart. A failed update just leaves the image's version in place.
 update_claude() {
-    echo "claude-sandbox: updating Claude Code" >&2
-    timeout 180 claude update >/dev/null 2>&1 || echo "claude-sandbox: update failed, continuing with $(claude --version)" >&2
+    echo "agent-sandbox: updating Claude Code" >&2
+    timeout 180 claude update >/dev/null 2>&1 || echo "agent-sandbox: update failed, continuing with $(claude --version)" >&2
 }
 
 # ---- Settings -----------------------------------------------------------------------------
@@ -260,7 +260,7 @@ resolve_setting() {
         -)        printf '%s' "$2" ;;
         =|=unset) ;;
         =*)       printf '%s' "${1#=}" ;;
-        *)        echo "claude-sandbox: bad setting '$1' from the wrapper; expected -, = or =value" >&2; return 1 ;;
+        *)        echo "agent-sandbox: bad setting '$1' from the wrapper; expected -, = or =value" >&2; return 1 ;;
     esac
 }
 
@@ -305,7 +305,7 @@ if [ "${1:-}" = --install-tools ]; then
     exit 0
 fi
 
-restore_history || { echo "claude-sandbox: couldn't restore session history from $stage/history" >&2; exit 1; }
+restore_history || { echo "agent-sandbox: couldn't restore session history from $stage/history" >&2; exit 1; }
 dedupe_claude_md
 disclose_sbx_guidance
 note_earlier_sessions
@@ -316,5 +316,5 @@ ignore_sbx_files
 start_tools
 update_claude
 finish_tools
-write_settings "$@" || { echo "claude-sandbox: couldn't write $c/settings.json" >&2; exit 1; }
-install_rm_guard || echo "claude-sandbox: WARNING: couldn't install the rm guard hook in $c/settings.json" >&2
+write_settings "$@" || { echo "agent-sandbox: couldn't write $c/settings.json" >&2; exit 1; }
+install_rm_guard || echo "agent-sandbox: WARNING: couldn't install the rm guard hook in $c/settings.json" >&2

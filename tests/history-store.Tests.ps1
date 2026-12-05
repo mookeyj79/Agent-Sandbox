@@ -7,8 +7,8 @@ BeforeAll {
 Describe 'History store' {
     BeforeEach {
         $root = Initialize-FakeSbx
-        . (Join-Path $RepoRoot 'claude-sandbox.ps1')
-        $script:ClaudeSandboxStateDir = Join-Path $root 'home'
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        $script:AgentSandboxStateDir = Join-Path $root 'home'
         $store = Join-Path $env:LOCALAPPDATA 'claude-sandbox\history'
         $key = 'claude-proj-0123abcd'
         $box = "$key-x1y2"
@@ -18,44 +18,44 @@ Describe 'History store' {
 
     It 'moves history saved under the old (full Unicode lowercase) key to the new one' {
         $path = "C:\Users\$([char]0xD6)laf\Projekt"   # O-umlaut; non-ASCII kept out of this file for PowerShell 5.1
-        $old = Join-Path $store (Get-ClaudeSandboxProjectKey $path -Legacy)
-        $new = Join-Path $store (Get-ClaudeSandboxProjectKey $path)
+        $old = Join-Path $store (Get-AgentSandboxProjectKey $path -Legacy)
+        $new = Join-Path $store (Get-AgentSandboxProjectKey $path)
         $old | Should -Not -Be $new
         New-Item -ItemType Directory -Force (Join-Path $old 'projects') | Out-Null
-        Move-ClaudeSandboxLegacyHistory $path
+        Move-AgentSandboxLegacyHistory $path
         Join-Path $new 'projects' | Should -Exist
         $old | Should -Not -Exist
     }
 
     It 'leaves both folders alone when the new key already has history' {
         $path = "C:\Users\$([char]0xD6)laf\Projekt"   # O-umlaut; non-ASCII kept out of this file for PowerShell 5.1
-        $old = Join-Path $store (Get-ClaudeSandboxProjectKey $path -Legacy)
-        $new = Join-Path $store (Get-ClaudeSandboxProjectKey $path)
+        $old = Join-Path $store (Get-AgentSandboxProjectKey $path -Legacy)
+        $new = Join-Path $store (Get-AgentSandboxProjectKey $path)
         New-Item -ItemType Directory -Force $old, $new | Out-Null
-        Move-ClaudeSandboxLegacyHistory $path
+        Move-AgentSandboxLegacyHistory $path
         $old | Should -Exist
         $new | Should -Exist
     }
 
     It 'gives new names that are unique per window but trace back to the project' {
-        $a = Get-ClaudeSandboxNewName $key
-        $b = Get-ClaudeSandboxNewName $key
+        $a = Get-AgentSandboxNewName $key
+        $b = Get-AgentSandboxNewName $key
         $a | Should -Not -Be $b
-        Get-ClaudeSandboxProject $a | Should -Be $key
+        Get-AgentSandboxProject $a | Should -Be $key
     }
 
     It 'accepts old names without the random part and rejects others' {
-        Get-ClaudeSandboxProject $key | Should -Be $key
-        Get-ClaudeSandboxProject 'my-own-sandbox' | Should -BeNullOrEmpty
+        Get-AgentSandboxProject $key | Should -Be $key
+        Get-AgentSandboxProject 'my-own-sandbox' | Should -BeNullOrEmpty
     }
 
     It "copies sandbox/ and the project's store into the sandbox on prepare" {
         New-Item -ItemType Directory -Force (Join-Path $store "$key/projects/p") | Out-Null
         Set-Content -NoNewline -Path (Join-Path $store "$key/projects/p/s1.jsonl") -Value 's1'
         New-FakeSandbox $box running
-        Initialize-ClaudeSandbox $box 6>$null | Should -BeTrue
-        Get-Content -Raw (Join-Path $boxes "$box/fs/tmp/claude-sandbox/history/projects/p/s1.jsonl") | Should -Be 's1'
-        Join-Path $boxes "$box/fs/tmp/claude-sandbox/setup.sh" | Should -Exist
+        Initialize-AgentSandbox $box 6>$null | Should -BeTrue
+        Get-Content -Raw (Join-Path $boxes "$box/fs/tmp/agent-sandbox/history/projects/p/s1.jsonl") | Should -Be 's1'
+        Join-Path $boxes "$box/fs/tmp/agent-sandbox/setup.sh" | Should -Exist
     }
 
     It 'merges sessions and copies prompt history on save' {
@@ -65,7 +65,7 @@ Describe 'History store' {
         Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 'new'
         Set-FakeSandboxFile $box /home/agent/.claude/projects/lost+found/junk 'x'
         Set-FakeSandboxFile $box /home/agent/.claude/history.jsonl 'prompts'
-        Save-ClaudeSandboxHistory $box | Should -BeTrue
+        Save-AgentSandboxHistory $box | Should -BeTrue
         Get-Content -Raw (Join-Path $store "$key/projects/p/s0.jsonl") | Should -Be 'old'
         Get-Content -Raw (Join-Path $store "$key/projects/p/s1.jsonl") | Should -Be 'new'
         Join-Path $store "$key/projects/lost+found" | Should -Not -Exist
@@ -74,13 +74,13 @@ Describe 'History store' {
 
     It 'fails the save when the sandbox has no projects folder' {
         New-FakeSandbox $box stopped
-        Save-ClaudeSandboxHistory $box | Should -BeFalse
+        Save-AgentSandboxHistory $box | Should -BeFalse
     }
 
     It 'deletes the sandbox on close once history is saved' {
         New-FakeSandbox $box running
         Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
-        Close-ClaudeSandbox $box | Should -BeTrue
+        Close-AgentSandbox $box | Should -BeTrue
         Join-Path $boxes $box | Should -Not -Exist
         Join-Path $store "$key/projects/p/s1.jsonl" | Should -Exist
     }
@@ -89,7 +89,7 @@ Describe 'History store' {
         New-FakeSandbox $box running
         Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
         New-Item -ItemType File (Join-Path $boxes "$box/fail-cp") | Out-Null
-        $out = Close-ClaudeSandbox $box 6>&1
+        $out = Close-AgentSandbox $box 6>&1
         $out | Where-Object { $_ -is [bool] } | Should -BeFalse
         ($out -join "`n") | Should -Match "couldn't save history from $box, so the sandbox was kept"
         Get-Content -Raw (Join-Path $boxes "$box/status") | Should -Be 'stopped'
@@ -100,7 +100,7 @@ Describe 'History store' {
         Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
         New-FakeSandbox "$key-busy" running
         New-FakeSandbox 'someone-elses' stopped
-        $out = (Invoke-ClaudeSandboxSweep 6>&1) -join "`n"
+        $out = (Invoke-AgentSandboxSweep 6>&1) -join "`n"
         $out | Should -Match "cleaning up leftover sandbox $box"
         Join-Path $boxes $box | Should -Not -Exist
         Join-Path $boxes "$key-busy" | Should -Exist
@@ -111,11 +111,11 @@ Describe 'History store' {
     It 'retries a sandbox whose save failed last time' {
         New-FakeSandbox $box stopped
         New-Item -ItemType File (Join-Path $boxes "$box/fail-cp") | Out-Null
-        Invoke-ClaudeSandboxSweep 6>$null
+        Invoke-AgentSandboxSweep 6>$null
         Join-Path $boxes $box | Should -Exist
         Remove-Item (Join-Path $boxes "$box/fail-cp")
         Set-FakeSandboxFile $box /home/agent/.claude/projects/p/s1.jsonl 's'
-        Invoke-ClaudeSandboxSweep 6>$null
+        Invoke-AgentSandboxSweep 6>$null
         Join-Path $boxes $box | Should -Not -Exist
     }
 }

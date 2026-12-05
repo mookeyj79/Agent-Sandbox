@@ -1,11 +1,11 @@
 # Shared setup for the PowerShell wrapper tests (Pester 5): a fake sbx on PATH and throwaway
 # state folders. Dot-source in BeforeAll; in BeforeEach call Initialize-FakeSbx, then dot-source
-# claude-sandbox.ps1 so it picks up the test's LOCALAPPDATA.
+# agent-sandbox.ps1 so it picks up the test's LOCALAPPDATA.
 
 $script:RepoRoot = Split-Path $PSScriptRoot -Parent
 
 function Initialize-FakeSbx {
-    $root = Join-Path ([IO.Path]::GetTempPath()) ("claude-sandbox-test-" + [guid]::NewGuid())
+    $root = Join-Path ([IO.Path]::GetTempPath()) ("agent-sandbox-test-" + [guid]::NewGuid())
     $env:FAKE_SBX_DIR = Join-Path $root 'sbx'
     $env:LOCALAPPDATA = Join-Path $root 'localappdata'
     New-Item -ItemType Directory -Force -Path $env:FAKE_SBX_DIR, $env:LOCALAPPDATA, (Join-Path $root 'home') | Out-Null
@@ -14,8 +14,8 @@ function Initialize-FakeSbx {
     if (-not ($env:PATH -split [IO.Path]::PathSeparator -contains $fake)) {
         $env:PATH = $fake + [IO.Path]::PathSeparator + $env:PATH
     }
-    # The caller dot-sources claude-sandbox.ps1 next (doing it here would define its functions
-    # in this function's scope only), then sets $script:ClaudeSandboxStateDir to "$root/home".
+    # The caller dot-sources agent-sandbox.ps1 next (doing it here would define its functions
+    # in this function's scope only), then sets $script:AgentSandboxStateDir to "$root/home".
     $root
 }
 

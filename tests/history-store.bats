@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# History store, close and sweep: _claude_sandbox_{project_key,new_name,project_of,push_history,
+# History store, close and sweep: _agent_sandbox_{project_key,new_name,project_of,push_history,
 # save_history,close,sweep}
 
 load helpers
@@ -12,38 +12,38 @@ setup() {
 }
 
 @test "project key: lowercase leaf plus a hash of the full path" {
-    run _claude_sandbox_project_key "/home/me/My Project!"
+    run _agent_sandbox_project_key "/home/me/My Project!"
     [ "$output" = "claude-my-project-$(printf '%s' '/home/me/My Project!' | sha256sum | cut -c1-8)" ]
 }
 
 @test "project key: a folder with no usable name is 'root'" {
-    run _claude_sandbox_project_key "/"
+    run _agent_sandbox_project_key "/"
     [[ "$output" == claude-root-* ]]
 }
 
 @test "new names are unique per window but trace back to the project" {
-    a=$(_claude_sandbox_new_name "$key"); b=$(_claude_sandbox_new_name "$key")
+    a=$(_agent_sandbox_new_name "$key"); b=$(_agent_sandbox_new_name "$key")
     [ "$a" != "$b" ]
-    [ "$(_claude_sandbox_project_of "$a")" = "$key" ]
+    [ "$(_agent_sandbox_project_of "$a")" = "$key" ]
 }
 
 @test "project_of accepts old names without the random part, rejects others" {
-    [ "$(_claude_sandbox_project_of "$key")" = "$key" ]
-    run _claude_sandbox_project_of "my-own-sandbox"
+    [ "$(_agent_sandbox_project_of "$key")" = "$key" ]
+    run _agent_sandbox_project_of "my-own-sandbox"
     [ "$status" -ne 0 ]
 }
 
 @test "prepare copies sandbox/ and the project's store into the sandbox" {
     mkdir -p "$store/$key/projects/p"; echo s1 > "$store/$key/projects/p/s1.jsonl"
     make_sandbox "$box" running
-    _claude_sandbox_prepare "$box"
-    [ "$(cat "$FAKE_SBX_DIR/sandboxes/$box/fs/tmp/claude-sandbox/history/projects/p/s1.jsonl")" = s1 ]
-    [ -f "$FAKE_SBX_DIR/sandboxes/$box/fs/tmp/claude-sandbox/setup.sh" ]
+    _agent_sandbox_prepare "$box"
+    [ "$(cat "$FAKE_SBX_DIR/sandboxes/$box/fs/tmp/agent-sandbox/history/projects/p/s1.jsonl")" = s1 ]
+    [ -f "$FAKE_SBX_DIR/sandboxes/$box/fs/tmp/agent-sandbox/setup.sh" ]
 }
 
 @test "prepare works for a project seen for the first time" {
     make_sandbox "$box" running
-    _claude_sandbox_prepare "$box"
+    _agent_sandbox_prepare "$box"
     [ -d "$store/$key" ]
 }
 
@@ -53,7 +53,7 @@ setup() {
     sandbox_file "$box" /home/agent/.claude/projects/p/s1.jsonl new
     sandbox_file "$box" /home/agent/.claude/projects/lost+found/junk x
     sandbox_file "$box" /home/agent/.claude/history.jsonl prompts
-    _claude_sandbox_save_history "$box"
+    _agent_sandbox_save_history "$box"
     [ "$(cat "$store/$key/projects/p/s0.jsonl")" = old ]
     [ "$(cat "$store/$key/projects/p/s1.jsonl")" = new ]
     [ ! -e "$store/$key/projects/lost+found" ]
@@ -62,14 +62,14 @@ setup() {
 
 @test "save_history fails when the sandbox has no projects folder" {
     make_sandbox "$box" stopped
-    run _claude_sandbox_save_history "$box"
+    run _agent_sandbox_save_history "$box"
     [ "$status" -ne 0 ]
 }
 
 @test "close deletes the sandbox once history is saved" {
     make_sandbox "$box" running
     sandbox_file "$box" /home/agent/.claude/projects/p/s1.jsonl s
-    run _claude_sandbox_close "$box"
+    run _agent_sandbox_close "$box"
     [ "$status" -eq 0 ]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/$box" ]
     [ -f "$store/$key/projects/p/s1.jsonl" ]
@@ -79,7 +79,7 @@ setup() {
     make_sandbox "$box" running
     sandbox_file "$box" /home/agent/.claude/projects/p/s1.jsonl s
     touch "$FAKE_SBX_DIR/sandboxes/$box/fail-cp"
-    run _claude_sandbox_close "$box"
+    run _agent_sandbox_close "$box"
     [ "$status" -ne 0 ]
     [[ "$output" == *"couldn't save history from $box, so the sandbox was kept"* ]]
     [ "$(cat "$FAKE_SBX_DIR/sandboxes/$box/status")" = stopped ]
@@ -90,7 +90,7 @@ setup() {
     sandbox_file "$box" /home/agent/.claude/projects/p/s1.jsonl s
     make_sandbox "$key-busy" running
     make_sandbox "someone-elses" stopped
-    run _claude_sandbox_sweep
+    run _agent_sandbox_sweep
     [[ "$output" == *"cleaning up leftover sandbox $box"* ]]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/$box" ]
     [ -d "$FAKE_SBX_DIR/sandboxes/$key-busy" ]
@@ -103,7 +103,7 @@ setup() {
     sandbox_file "$box" /home/agent/.claude/projects/p/s1.jsonl s
     make_sandbox "$key-busy" running
     touch "$FAKE_SBX_DIR/ls-plain"
-    _claude_sandbox_sweep 2>/dev/null
+    _agent_sandbox_sweep 2>/dev/null
     [ ! -d "$FAKE_SBX_DIR/sandboxes/$box" ]
     [ -d "$FAKE_SBX_DIR/sandboxes/$key-busy" ]
 }
@@ -111,10 +111,10 @@ setup() {
 @test "sweep retries a sandbox whose save failed last time" {
     make_sandbox "$box" stopped
     touch "$FAKE_SBX_DIR/sandboxes/$box/fail-cp"
-    _claude_sandbox_sweep 2>/dev/null
+    _agent_sandbox_sweep 2>/dev/null
     [ -d "$FAKE_SBX_DIR/sandboxes/$box" ]
     rm "$FAKE_SBX_DIR/sandboxes/$box/fail-cp"
     sandbox_file "$box" /home/agent/.claude/projects/p/s1.jsonl s
-    _claude_sandbox_sweep 2>/dev/null
+    _agent_sandbox_sweep 2>/dev/null
     [ ! -d "$FAKE_SBX_DIR/sandboxes/$box" ]
 }

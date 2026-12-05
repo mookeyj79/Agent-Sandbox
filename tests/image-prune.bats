@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Image cleanup: _claude_sandbox_prune_images
+# Image cleanup: _agent_sandbox_prune_images
 
 load helpers
 
@@ -19,34 +19,34 @@ ROWS
 removals() { sbx_calls | grep '^template rm' || true; }
 
 @test "removes each image no sandbox uses, once, and keeps the ones in use" {
-    run _claude_sandbox_prune_images
+    run _agent_sandbox_prune_images
     [ "$status" -eq 0 ]
     [[ "$output" == *"removing 2 unused sandbox images"* ]]
     [ "$(removals)" = $'template rm --force --no-input 55dabccee96c\ntemplate rm --force --no-input 01b847e74f7a' ]
 }
 
 @test "runs at most once a day" {
-    _claude_sandbox_prune_images 2>/dev/null
+    _agent_sandbox_prune_images 2>/dev/null
     : > "$FAKE_SBX_DIR/calls"
-    run _claude_sandbox_prune_images
+    run _agent_sandbox_prune_images
     [ "$output" = "" ]
     [ "$(sbx_calls)" = "" ]
 
-    touch -t 202001010000 "$HOME/.claude-sandbox-images-pruned"
-    _claude_sandbox_prune_images 2>/dev/null
+    touch -t 202001010000 "$HOME/.agent-sandbox-images-pruned"
+    _agent_sandbox_prune_images 2>/dev/null
     [ -n "$(removals)" ]
 }
 
 @test "says nothing when every image is in use" {
     printf '%s\n' 'docker.io/sbx/claude <none> 6925fc818508 1' > "$FAKE_SBX_DIR/images"
-    run _claude_sandbox_prune_images
+    run _agent_sandbox_prune_images
     [ "$output" = "" ]
     [ "$(removals)" = "" ]
 }
 
 @test "a failed removal is reported with the command, and the rest still go" {
     echo fail > "$FAKE_SBX_DIR/image-55dabccee96c"
-    run _claude_sandbox_prune_images
+    run _agent_sandbox_prune_images
     [ "$status" -eq 0 ]
     [[ "$output" == *"couldn't remove image 55dabccee96c. To try now: sbx template rm 55dabccee96c"* ]]
     [[ "$(removals)" == *"01b847e74f7a" ]]

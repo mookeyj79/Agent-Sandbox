@@ -7,7 +7,7 @@ setup() {
     export HOME="$BATS_TEST_TMPDIR/home"
     unset XDG_CONFIG_HOME   # CI runners set it; git and setup must use the fake HOME
     # Earlier-session mounts appear under here; none unless a test makes them.
-    export CLAUDE_SANDBOX_MOUNT_ROOT="$BATS_TEST_TMPDIR/mounts"
+    export AGENT_SANDBOX_MOUNT_ROOT="$BATS_TEST_TMPDIR/mounts"
     stage="$BATS_TEST_TMPDIR/stage"
     cp -r "$REPO_ROOT/sandbox" "$stage"
     mkdir -p "$HOME/.claude" "$BATS_TEST_TMPDIR/bin" "$stage/history"
@@ -150,7 +150,7 @@ SH
     chmod +x "$BATS_TEST_TMPDIR/bin/sudo" "$BATS_TEST_TMPDIR/bin/apt-cache" "$BATS_TEST_TMPDIR/bin/curl"
 }
 
-tools_result() { tail -n 1 "$HOME/.cache/claude-sandbox/tools.log"; }
+tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
 
 @test "installs Chromium, ShellCheck, PowerShell and prek before returning" {
     stub_installer
@@ -202,7 +202,7 @@ tools_result() { tail -n 1 "$HOME/.cache/claude-sandbox/tools.log"; }
 
 @test "skips the install when all are already there" {
     run_setup = = = 2>/dev/null
-    [ ! -e "$HOME/.cache/claude-sandbox/tools.log" ]
+    [ ! -e "$HOME/.cache/agent-sandbox/tools.log" ]
 }
 
 @test "not set: the defaults, opus, medium and auto" {
@@ -259,10 +259,10 @@ tools_result() { tail -n 1 "$HOME/.cache/claude-sandbox/tools.log"; }
 }
 
 @test "tells Claude about whichever earlier-session mounts exist" {
-    mkdir -p "$CLAUDE_SANDBOX_MOUNT_ROOT/claude-history-sandbox"
+    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-sandbox"
     run_setup = = = 2>/dev/null
     grep -q '^# Earlier Claude sessions$' "$HOME/.claude/CLAUDE.md"
-    grep -q "$CLAUDE_SANDBOX_MOUNT_ROOT/claude-history-sandbox/<project>" "$HOME/.claude/CLAUDE.md"
+    grep -q "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-sandbox/<project>" "$HOME/.claude/CLAUDE.md"
     ! grep -q 'claude-history-host' "$HOME/.claude/CLAUDE.md"
 }
 

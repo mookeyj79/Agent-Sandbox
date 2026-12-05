@@ -65,7 +65,7 @@ BeforeAll {
 Describe 'install.ps1' {
     BeforeEach {
         $savedPath = $env:PATH
-        $script:Root = Join-Path ([IO.Path]::GetTempPath()) ("claude-sandbox-install-" + [guid]::NewGuid())
+        $script:Root = Join-Path ([IO.Path]::GetTempPath()) ("agent-sandbox-install-" + [guid]::NewGuid())
         $script:HomeDir = Join-Path $Root 'home'
         $script:SbxBin = Join-Path $Root 'sbxbin'
         $sys = Join-Path $Root 'sys'
@@ -84,18 +84,18 @@ Describe 'install.ps1' {
         # The remote: a repo with the wrapper in it
         $script:Origin = Join-Path $Root 'origin'
         New-Item -ItemType Directory $Origin | Out-Null
-        Set-Content (Join-Path $Origin 'claude-sandbox.ps1') '# wrapper'
+        Set-Content (Join-Path $Origin 'agent-sandbox.ps1') '# wrapper'
         git -C $Origin init -q
-        git -C $Origin add claude-sandbox.ps1
+        git -C $Origin add agent-sandbox.ps1
         git -C $Origin -c user.name=t -c user.email=t@example.com commit -qm init
 
-        $env:CLAUDE_SANDBOX_REPO = $Origin
-        $env:CLAUDE_SANDBOX_HOME = $HomeDir
+        $env:AGENT_SANDBOX_REPO = $Origin
+        $env:AGENT_SANDBOX_HOME = $HomeDir
         $script:ProfilePath = Join-Path $HomeDir 'Documents/PowerShell/Microsoft.PowerShell_profile.ps1'
-        $env:CLAUDE_SANDBOX_PROFILE = $ProfilePath
+        $env:AGENT_SANDBOX_PROFILE = $ProfilePath
         $script:LocalPath = Join-Path $HomeDir '.config/nowhere/local.ps1'
         $script:Clone = Join-Path $HomeDir 'Claude-Sandbox'
-        foreach ($v in 'CLAUDE_SANDBOX_DIR', 'NOWHERE_ROLE', 'NOWHERE_DIR') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
+        foreach ($v in 'AGENT_SANDBOX_DIR', 'NOWHERE_ROLE', 'NOWHERE_DIR') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
 
         $global:FakeCalls = New-Object System.Collections.Generic.List[string]
         $global:FakeState = @{ Hypervisor = 1; GhSignedIn = $false; GhLoginFails = $false; WingetFails = $false }
@@ -113,7 +113,7 @@ Describe 'install.ps1' {
     AfterEach {
         $env:PATH = $savedPath
         foreach ($f in 'gh', 'winget', 'Get-CimInstance') { Remove-Item "Function:\$f" -ErrorAction SilentlyContinue }
-        foreach ($v in 'CLAUDE_SANDBOX_REPO', 'CLAUDE_SANDBOX_HOME', 'CLAUDE_SANDBOX_PROFILE', 'CLAUDE_SANDBOX_DIR', 'NOWHERE_DIR') {
+        foreach ($v in 'AGENT_SANDBOX_REPO', 'AGENT_SANDBOX_HOME', 'AGENT_SANDBOX_PROFILE', 'AGENT_SANDBOX_DIR', 'NOWHERE_DIR') {
             Remove-Item "env:$v" -ErrorAction SilentlyContinue
         }
         Remove-Item $Root -Recurse -Force -ErrorAction SilentlyContinue
@@ -125,13 +125,13 @@ Describe 'install.ps1' {
         Get-ToolCall 'winget install --id GitHub.cli --exact *' | Should -HaveCount 1
         Get-ToolCall 'winget install --id Docker.sbx --exact *' | Should -HaveCount 1
         Get-ToolCall 'winget install --id Git.Git *' | Should -HaveCount 0   # already there
-        Join-Path $Clone 'claude-sandbox.ps1' | Should -Exist
+        Join-Path $Clone 'agent-sandbox.ps1' | Should -Exist
         Get-ToolCall 'gh auth login' | Should -HaveCount 1
         Get-SbxCallLike 'login' | Should -HaveCount 1
         Get-SbxCallLike 'policy init balanced --no-input' | Should -HaveCount 1
         Get-SbxCallLike 'secret set github --command gh auth token -f --no-input' | Should -HaveCount 1
         Get-Content (Join-Path $env:FAKE_SBX_DIR 'secret-github') | Should -Be 'gh auth token'
-        Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $Clone 'claude-sandbox.ps1')'"
+        Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
         Get-BlockCount $ProfilePath | Should -Be 1
         Get-Content $ProfilePath -Raw | Should -Not -Match 'NowhereGotoBookmarks'
         $Output | Should -Not -Match 'Still to do'
@@ -177,14 +177,31 @@ Describe 'install.ps1' {
 
     It 'a clone that moved: the block is rewritten, not added again' {
         Set-Ready
-        $env:CLAUDE_SANDBOX_DIR = Join-Path $Root 'a'
+        $env:AGENT_SANDBOX_DIR = Join-Path $Root 'a'
         Invoke-Install
-        $env:CLAUDE_SANDBOX_DIR = Join-Path $Root 'b'
+        $env:AGENT_SANDBOX_DIR = Join-Path $Root 'b'
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
         Get-BlockCount $ProfilePath | Should -Be 1
         Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'b')))
         Get-Content $ProfilePath -Raw | Should -Not -Match ([regex]::Escape((Join-Path $Root 'a')))
+    }
+
+    It 'an old CLAUDE_SANDBOX_DIR still picks the clone, with a warning naming AGENT_SANDBOX_DIR' {
+        Set-Ready
+        $env:CLAUDE_SANDBOX_DIR = Join-Path $Root 'old'
+        try {
+            Invoke-Install 6>$null; $out = $Output
+            $Failure | Should -BeNullOrEmpty
+            Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'old')))
+            ([regex]::Matches($out, 'CLAUDE_SANDBOX_DIR is now AGENT_SANDBOX_DIR')).Count | Should -Be 1
+            $env:AGENT_SANDBOX_DIR = Join-Path $Root 'new'
+            Invoke-Install 6>$null; $out = $Output
+            Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'new')))
+            $out | Should -Not -Match 'CLAUDE_SANDBOX_DIR'
+        } finally {
+            Remove-Item env:CLAUDE_SANDBOX_DIR -ErrorAction SilentlyContinue
+        }
     }
 
     It "Nowhere: the block goes in its local override, with a goto bookmark" {
@@ -195,7 +212,7 @@ Describe 'install.ps1' {
         $Failure | Should -BeNullOrEmpty
         $local = Get-Content $LocalPath
         $local[0..1] | Should -Be @('# my settings', '$NowhereGotoBookmarks = @{ src = ''C:\src'' }')
-        $local | Should -Contain ". '$(Join-Path $Clone 'claude-sandbox.ps1')'"
+        $local | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
         $local | Should -Contain "`$NowhereGotoBookmarks['cs'] = '$Clone'"
         Get-Content $ProfilePath -Raw | Should -BeExactly $stub
     }
@@ -232,7 +249,7 @@ Describe 'install.ps1' {
         Set-Ready
         git clone -q $Origin $Clone
         New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
-        Set-Content $ProfilePath ". $(Join-Path $Clone 'claude-sandbox.ps1')"
+        Set-Content $ProfilePath ". $(Join-Path $Clone 'agent-sandbox.ps1')"
         $before = Get-Content $ProfilePath -Raw
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
@@ -244,11 +261,11 @@ Describe 'install.ps1' {
         Set-Ready
         Set-Nowhere
         git clone -q $Origin $Clone
-        Add-Content $ProfilePath ". ~/Claude-Sandbox/claude-sandbox.ps1"
+        Add-Content $ProfilePath ". ~/Claude-Sandbox/agent-sandbox.ps1"
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
         $Output | Should -Match ([regex]::Escape("$ProfilePath also loads the wrapper (line 3)") + '.*remove that line')
-        Get-Content $LocalPath | Should -Contain ". '$(Join-Path $Clone 'claude-sandbox.ps1')'"
+        Get-Content $LocalPath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
     }
 
     It 'a wrapper loaded from another clone stops the install' {
@@ -256,10 +273,10 @@ Describe 'install.ps1' {
         $other = Join-Path $Root 'other'
         git clone -q $Origin $other
         New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
-        Set-Content $ProfilePath ". '$(Join-Path $other 'claude-sandbox.ps1')'"
+        Set-Content $ProfilePath ". '$(Join-Path $other 'agent-sandbox.ps1')'"
         $before = Get-Content $ProfilePath -Raw
         Invoke-Install
-        $Failure | Should -BeLike "claude-sandbox install: $ProfilePath already loads a wrapper from another clone*CLAUDE_SANDBOX_DIR*"
+        $Failure | Should -BeLike "agent-sandbox install: $ProfilePath already loads a wrapper from another clone*AGENT_SANDBOX_DIR*"
         Get-Content $ProfilePath -Raw | Should -BeExactly $before
     }
 
@@ -280,7 +297,7 @@ Describe 'install.ps1' {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'secret-fails') | Out-Null
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
-        $Output | Should -Match "claude-sandbox install: couldn't store the github secret"
+        $Output | Should -Match "agent-sandbox install: couldn't store the github secret"
         $Output | Should -Match "(?s)Still to do.*sbx secret set github --command 'gh auth token' -f"
         Get-BlockCount $ProfilePath | Should -Be 1
     }
@@ -291,7 +308,7 @@ Describe 'install.ps1' {
         $Failure | Should -BeNullOrEmpty
         $Output | Should -Match ([regex]::Escape("using the clone at $RepoRoot"))
         $Clone | Should -Not -Exist
-        Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $RepoRoot 'claude-sandbox.ps1')'"
+        Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $RepoRoot 'agent-sandbox.ps1')'"
     }
 
     It "a folder in the clone's place that isn't a clone stops the install" {
@@ -311,7 +328,7 @@ Describe 'install.ps1' {
     It 'no winget stops before anything else' {
         Remove-Item Function:\winget
         Invoke-Install
-        $Failure | Should -BeLike 'claude-sandbox install: winget not found*'
+        $Failure | Should -BeLike 'agent-sandbox install: winget not found*'
     }
 
     It 'a failed winget install stops the install' {
