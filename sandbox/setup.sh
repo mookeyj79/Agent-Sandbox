@@ -624,11 +624,13 @@ save_opencode() {
 
 # ---- OpenCode -----------------------------------------------------------------------------
 # OpenCode's rm guard: the guard-rm plugin, whose execute.before hook passes each shell call to
-# guard-rm.py (one folder up from the plugin) and fails closed without python3.
+# guard-rm.py (one folder up from the plugin) and fails closed without python3. The project it
+# guards is recorded beside guard-rm.py: the folder sbx exec starts in, the project's mount.
 install_rm_guard_plugin() {
     local d="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
     [ -f "$stage/guard-rm.ts" ] || return 0
-    mkdir -p "$d/plugins" && cp "$stage/guard-rm.py" "$d/guard-rm.py" && cp "$stage/guard-rm.ts" "$d/plugins/guard-rm.ts"
+    mkdir -p "$d/plugins" && cp "$stage/guard-rm.py" "$d/guard-rm.py" && cp "$stage/guard-rm.ts" "$d/plugins/guard-rm.ts" &&
+        printf '%s\n' "$PWD" > "$d/agent-sandbox-project"
 }
 
 # OpenCode's plan-usage plugin: a folder (server part, TUI part and their shared code) whose TUI

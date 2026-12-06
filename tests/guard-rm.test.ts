@@ -101,3 +101,43 @@ describe("guard-rm plugin", () => {
     await withoutPython(() => expect(shell("rm -f notes.txt && ls -r")).resolves.toBeUndefined())
   })
 })
+
+// OpenCode's shared service can hand a plugin instance another folder it served sessions in
+// (host check #103 saw ctx.location.directory = /tmp), so setup records the sandbox's project
+// in agent-sandbox-project beside guard-rm.py, and the plugin takes that first.
+describe("guard-rm plugin: which project it guards", () => {
+  // Installs the plugin in a fresh layout, with the project file holding `recorded` (none if
+  // null), and returns its execute.before hook as set up with ctx.location.directory `located`.
+  async function install(recorded: string | null, located: string | undefined) {
+    const config = mkdtempSync(join(root, "layout-"))
+    mkdirSync(join(config, "plugins"))
+    copyFileSync(join(repo, "sandbox", "guard-rm.ts"), join(config, "plugins", "guard-rm.ts"))
+    copyFileSync(join(repo, "sandbox", "guard-rm.py"), join(config, "guard-rm.py"))
+    if (recorded !== null) writeFileSync(join(config, "agent-sandbox-project"), `${recorded}\n`)
+    const plugin = (await import(join(config, "plugins", "guard-rm.ts"))).default
+    let fn: (event: any) => Promise<void> = async () => {}
+    await plugin.setup({
+      location: located === undefined ? undefined : { directory: located },
+      tool: { hook: async (name: string, f: any) => { if (name === "execute.before") fn = f } },
+    })
+    return (command: string) => fn({ tool: "shell", input: { command }, sessionID: "ses_1", agent: "build" })
+  }
+
+  test("the recorded project wins over ctx.location.directory", async () => {
+    const elsewhere = mkdtempSync(join(root, "elsewhere-"))
+    mkdirSync(join(elsewhere, "free"))
+    const run = await install(project, elsewhere)
+    await expect(run(`rm -rf ${project}/sub`)).rejects.toThrow(`a project folder or a repo in ${project}.`)
+    await expect(run(`rm -rf ${elsewhere}/free`)).resolves.toBeUndefined()
+  })
+
+  test("without a recorded project, ctx.location.directory is the project", async () => {
+    const run = await install(null, project)
+    await expect(run(`rm -rf ${project}/sub`)).rejects.toThrow(`a repo in ${project}.`)
+  })
+
+  test("an empty recorded project counts as none", async () => {
+    const run = await install("", project)
+    await expect(run(`rm -rf ${project}/sub`)).rejects.toThrow(`a repo in ${project}.`)
+  })
+})

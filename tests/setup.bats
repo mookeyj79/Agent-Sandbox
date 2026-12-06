@@ -551,10 +551,14 @@ shared_rules_of() { rules_of "$1" | grep -v -e 'pkill -f' -e '`rm -r`'; }
     ! grep -q 'Earlier sessions' "$oc/AGENTS.md"
 }
 
-@test "OpenCode prepare places the rm guard plugin, with guard-rm.py beside its folder" {
+@test "OpenCode prepare places the rm guard plugin, with guard-rm.py and the project folder it guards beside its folder" {
+    mkdir -p "$BATS_TEST_TMPDIR/project"
+    cd "$BATS_TEST_TMPDIR/project"
     bash "$stage/setup.sh" --agent opencode 2>/dev/null
     cmp "$REPO_ROOT/sandbox/guard-rm.ts" "$oc/plugins/guard-rm.ts"
     cmp "$REPO_ROOT/sandbox/guard-rm.py" "$oc/guard-rm.py"
+    # sbx exec starts setup in the project's mount, as it starts OpenCode.
+    [ "$(cat "$oc/agent-sandbox-project")" = "$BATS_TEST_TMPDIR/project" ]
 }
 
 @test "OpenCode's permission mode auto, or not set, places the approval plugin" {

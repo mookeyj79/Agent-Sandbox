@@ -1,5 +1,6 @@
 // OpenCode's rm guard: the same check as Claude's PreToolUse hook, run before each shell call.
-// setup.sh puts this file in ~/.config/opencode/plugins/ and guard-rm.py one folder up. Each
+// setup.sh puts this file in ~/.config/opencode/plugins/, and guard-rm.py and agent-sandbox-project
+// (the sandbox's project folder) one folder up. Each
 // shell call goes to guard-rm.py as JSON in Claude's shape; its exit 2 rejects the call, with
 // the script's message for the agent, and its exit 0 lets it run. When the script can't give an
 // answer (no python3, a timeout, killed, or any other exit) nothing has checked the targets, so
@@ -8,10 +9,12 @@
 // No import of @opencode/plugin: the kit has no node or npm to install it, and Plugin.define
 // only returns its argument. OpenCode reloads plugins between runs, so this keeps no state.
 import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const script = join(dirname(fileURLToPath(import.meta.url)), "..", "guard-rm.py")
+const config = join(dirname(fileURLToPath(import.meta.url)), "..")
+const script = join(config, "guard-rm.py")
 const TIMEOUT_MS = 10_000
 
 type Result = { code: number | null; stderr: string; missing: boolean }
@@ -52,6 +55,17 @@ function recursiveRm(command: string): boolean {
   return false
 }
 
+// The project folder setup recorded, or "". OpenCode's shared service can give an instance a
+// folder it served other sessions in as ctx.location.directory (/tmp in host check #103), so
+// that is only the fallback.
+function recordedProject(): string {
+  try {
+    return readFileSync(join(config, "agent-sandbox-project"), "utf8").trim()
+  } catch {
+    return ""
+  }
+}
+
 export default {
   id: "guard-rm",
   async setup(ctx: any) {
@@ -59,7 +73,7 @@ export default {
       if (event?.tool !== "shell") return
       const command = String(event.input?.command ?? "")
       if (!command) return
-      const project = ctx.location?.directory ?? process.cwd()
+      const project = recordedProject() || ctx.location?.directory || process.cwd()
       const cwd = event.input?.workdir ? resolve(project, event.input.workdir) : project
       const r = await check({ tool_name: "Bash", tool_input: { command }, cwd }, project)
       if (r.code === 0) return
