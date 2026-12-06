@@ -682,7 +682,9 @@ set_opencode_permission_mode() {
 update_opencode() {
     local meta v now
     echo "agent-sandbox: updating OpenCode" >&2
+    # It prints "opencode v2.4.5" (docs/sbx-cli.md); only the number is compared.
     now="$(opencode --version 2>/dev/null)"
+    now="${now##* }" && now="${now#v}"
     meta="$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.npm.install-v1+json' \
         https://registry.npmjs.org/@opencode/cli 2>/dev/null)" &&
         v="$(jq -r '[.versions | keys[] | select(test("^2\\.[0-9]+\\.[0-9]+$"))]

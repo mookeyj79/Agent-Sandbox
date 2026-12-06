@@ -803,7 +803,7 @@ upgrades() { grep '^opencode \[upgrade\]' "$FAKE_TOOLS_DIR/calls" || true; }
 @test "leaves OpenCode alone when it is already the newest 2.x" {
     installer_up
     npm_versions 2.4.4 3.0.0
-    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    echo "opencode v2.4.4" > "$FAKE_TOOLS_DIR/opencode-version"
     run bash "$stage/setup.sh" --agent opencode
     [ "$status" -eq 0 ]
     [ -z "$(upgrades)" ]
@@ -815,7 +815,7 @@ upgrades() { grep '^opencode \[upgrade\]' "$FAKE_TOOLS_DIR/calls" || true; }
     local code
     for code in 1 124; do
         echo "$code" > "$FAKE_TOOLS_DIR/opencode-exit"
-        echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+        echo "opencode v2.4.4" > "$FAKE_TOOLS_DIR/opencode-version"
         run bash "$stage/setup.sh" --agent opencode
         [ "$status" -eq 0 ]
         [[ "$output" == *"WARNING: couldn't update OpenCode to 2.5.0, continuing with 2.4.4. To retry: opencode upgrade 2.5.0"* ]]
@@ -857,7 +857,7 @@ npm_binary() {
 @test "a failed npm fallback only warns, keeping the kit's OpenCode" {
     echo opencode.ai > "$FAKE_TOOLS_DIR/down"
     npm_versions 2.4.4 2.5.0
-    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    echo "opencode v2.4.4" > "$FAKE_TOOLS_DIR/opencode-version"
     run bash "$stage/setup.sh" --agent opencode
     [ "$status" -eq 0 ]
     [[ "$output" == *"WARNING: couldn't update OpenCode to 2.5.0, continuing with 2.4.4"* ]]
@@ -915,7 +915,7 @@ fake_ollama() {
     [ $# -gt 0 ] && printf '%s' "$1" > "$FAKE_TOOLS_DIR/ollama-status"
     [ $# -gt 1 ] && printf '%s' "$2" > "$FAKE_TOOLS_DIR/ollama-body"
     npm_versions 2.4.4
-    echo 2.4.4 > "$FAKE_TOOLS_DIR/opencode-version"
+    echo "opencode v2.4.4" > "$FAKE_TOOLS_DIR/opencode-version"
     mv "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/curl-web"
     cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
 #!/usr/bin/env bash
