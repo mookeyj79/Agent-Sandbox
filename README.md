@@ -11,8 +11,8 @@
 [Glossary](GLOSSARY.md) ·
 [Licence](LICENSE)
 
-[![Lint](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/lint.yml/badge.svg)](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/lint.yml)
-[![Test](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml/badge.svg)](https://github.com/mookeyj79/Claude-Sandbox/actions/workflows/test.yml)
+[![Lint](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/lint.yml/badge.svg)](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/lint.yml)
+[![Test](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/test.yml/badge.svg)](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Coding agents install packages, run scripts and start processes as they work. Agent Sandbox gives every run of an agent its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when the agent exits. Your project folder is mounted in, the same skills, tools and working rules are there every time, and nothing the agent installs touches your machine. It runs [Claude Code](https://claude.com/claude-code), [OpenCode](https://opencode.ai), Codex, GitHub Copilot CLI, Devin and Droid; you choose which at install.
@@ -26,13 +26,13 @@ You need Windows 11 with Windows Hypervisor Platform turned on, or Linux with KV
 **Windows** (Windows PowerShell 5.1 or PowerShell 7):
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/install.ps1)))
 ```
 
 **Ubuntu 24.04+ or Debian 13+**, or a distro built on them such as Linux Mint 22+:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/install.sh | bash
 ```
 
 The install does every step in [Setup](docs/setup.md) for you:
@@ -45,11 +45,11 @@ The install does every step in [Setup](docs/setup.md) for you:
 To choose the agents without being asked, pass them, separated by commas:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.ps1))) -Agents claude,opencode
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/install.ps1))) -Agents claude,opencode
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.sh | bash -s -- --agents claude,opencode
+curl -fsSL https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/install.sh | bash -s -- --agents claude,opencode
 ```
 
 The list replaces your current choice. With no terminal to ask in and no list, the install keeps your current choice (Claude on a first install).
@@ -119,7 +119,7 @@ The install signs you in to no agent. Each agent signs in once, and sbx keeps th
 | Droid | On the host: `sbx secret set droid` with a Factory API key, or sign in when Droid asks in the first sandbox. |
 | Kiro | A device sign-in inside the sandbox (`kiro-cli login`). sbx keeps no Kiro sign-in, and the sandbox is deleted on exit, so expect to sign in at every start. |
 
-The Codex, Copilot, Cursor, Devin, Docker Agent, Droid and Kiro sign-ins haven't been tried on a real install yet. If one doesn't work as described, please [open an issue](https://github.com/mookeyj79/Claude-Sandbox/issues).
+The Codex, Copilot, Cursor, Devin, Docker Agent, Droid and Kiro sign-ins haven't been tried on a real install yet. If one doesn't work as described, please [open an issue](https://github.com/mookeyj79/Agent-Sandbox/issues).
 
 ### Choosing agents
 
@@ -178,7 +178,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
-| `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Claude-Sandbox.git` | Install only: the repo to clone. |
+| `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Agent-Sandbox.git` | Install only: the repo to clone. |
 
 ### Claude's defaults
 
@@ -388,11 +388,11 @@ The shims and the old names go away in a later release.
 
 Keep these files and `skills/` together, as the clone leaves them: the wrappers look for the others next to themselves.
 
-Run `tests/check.sh` before committing: it runs ShellCheck, the text checks, the bats tests and, when Bun is installed, the OpenCode plugin tests, as CI does. PowerShell is tested only in CI. [CODING_STANDARDS.md](CODING_STANDARDS.md) lists what a review checks beyond the linters. Report bugs and requests in [GitHub Issues](https://github.com/mookeyj79/Claude-Sandbox/issues).
+Run `tests/check.sh` before committing: it runs ShellCheck, the text checks, the bats tests and, when Bun is installed, the OpenCode plugin tests, as CI does. PowerShell is tested only in CI. [CODING_STANDARDS.md](CODING_STANDARDS.md) lists what a review checks beyond the linters. Report bugs and requests in [GitHub Issues](https://github.com/mookeyj79/Agent-Sandbox/issues).
 
 ---
 
-[Setup by hand](docs/setup.md) · [Troubleshooting](docs/troubleshooting.md) · [Network policy](NETWORK-POLICY.md) · [Glossary](GLOSSARY.md) · [`sbx` reference](docs/sbx-cli.md) · [Issues](https://github.com/mookeyj79/Claude-Sandbox/issues)
+[Setup by hand](docs/setup.md) · [Troubleshooting](docs/troubleshooting.md) · [Network policy](NETWORK-POLICY.md) · [Glossary](GLOSSARY.md) · [`sbx` reference](docs/sbx-cli.md) · [Issues](https://github.com/mookeyj79/Agent-Sandbox/issues)
 
 ## License
 

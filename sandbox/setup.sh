@@ -189,7 +189,7 @@ note_sandbox_rules() {
 - Only the project folder is mounted, and its parent is read-only. Create worktrees directly in the session scratchpad (moving one there fails across devices), and remove them before the session ends.
 - The scratchpad, `/tmp`, Docker volumes and installed tools are gone when the sandbox is recreated. Keep signing keys and other state you can't rebuild in the mounted project folder from the first build, and put venvs under `$HOME`. Paths written to `/etc/sandbox-persistent.sh` or into repo files point at a lasting location, never the scratchpad.
 - On a Windows drive mount, symlinks fail (so venvs do too), and git can fail to update refs. When it does, commit in a clone outside the mount and bring the result back as patches.
-- A non-HTTP connection the proxy blocks still opens, then returns nothing. On an empty reply from a host or port, run `curl -si http://<host>:<port>/` and read the 403 body. If it says `Blocked by local rule` for `host.docker.internal`, an old deny rule is beating the allow: point the user at https://github.com/mookeyj79/Claude-Sandbox/blob/main/NETWORK-POLICY.md.
+- A non-HTTP connection the proxy blocks still opens, then returns nothing. On an empty reply from a host or port, run `curl -si http://<host>:<port>/` and read the 403 body. If it says `Blocked by local rule` for `host.docker.internal`, an old deny rule is beating the allow: point the user at https://github.com/mookeyj79/Agent-Sandbox/blob/main/NETWORK-POLICY.md.
 - `prek` is installed, and `pre-commit` runs it: use `prek` for a repo's `.pre-commit-config.yaml` (`prek run --all-files`, `prek install`) instead of installing `pre-commit`.
 RULES
         case "$agent" in

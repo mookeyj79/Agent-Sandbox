@@ -1,7 +1,7 @@
 # =============================================================================
 #  install.ps1: the install for Windows (see GLOSSARY.md).
 #
-#    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.ps1)))
+#    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/install.ps1)))
 #
 #  or from a clone: powershell -ExecutionPolicy Bypass -File install.ps1
 #  Runs in Windows PowerShell 5.1 or PowerShell 7.
@@ -60,7 +60,7 @@ function Get-InstallSetting([string]$Name) {
     $old
 }
 $Repo = Get-InstallSetting REPO
-if (-not $Repo) { $Repo = 'https://github.com/mookeyj79/Claude-Sandbox.git' }
+if (-not $Repo) { $Repo = 'https://github.com/mookeyj79/Agent-Sandbox.git' }
 $InstallHome = Get-InstallSetting HOME
 if (-not $InstallHome) { $InstallHome = $HOME }
 $BeginMark = '# >>> agent-sandbox >>>'

@@ -22,15 +22,15 @@ Describe 'Sync-AgentSandboxSkill' {
         Sync-AgentSandboxSkill $repo 6>&1 | Should -BeNullOrEmpty
         Get-Content $added | Should -Be @('alpha', 'beta', 'mattpocock/skills')
         Get-SbxCall | Should -Be @(
-            'skills add mookeyj79/Claude-Sandbox --skill alpha --no-input',
-            'skills add mookeyj79/Claude-Sandbox --skill beta --no-input',
+            'skills add mookeyj79/Agent-Sandbox --skill alpha --no-input',
+            'skills add mookeyj79/Agent-Sandbox --skill beta --no-input',
             'skills add mattpocock/skills --no-input')
     }
 
     It 'skips skills already recorded' {
         Set-Content $added 'alpha', 'mattpocock/skills'
         Sync-AgentSandboxSkill $repo
-        Get-SbxCall | Should -Be @('skills add mookeyj79/Claude-Sandbox --skill beta --no-input')
+        Get-SbxCall | Should -Be @('skills add mookeyj79/Agent-Sandbox --skill beta --no-input')
         Get-Content $added | Should -Be @('alpha', 'mattpocock/skills', 'beta')
     }
 

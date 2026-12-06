@@ -3,7 +3,7 @@
 #  install.sh: the install for Debian 13+ and Ubuntu 24.04+, and distros built on
 #  them such as Linux Mint 22+ (see GLOSSARY.md).
 #
-#    curl -fsSL https://raw.githubusercontent.com/mookeyj79/Claude-Sandbox/main/install.sh | bash
+#    curl -fsSL https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/install.sh | bash
 #
 #  or from a clone: bash install.sh
 #
@@ -48,7 +48,7 @@ for _name in DIR REPO OS_RELEASE KVM APT_DIR TTY; do
     fi
 done
 unset _name _old _new
-REPO=${AGENT_SANDBOX_REPO:-https://github.com/mookeyj79/Claude-Sandbox.git}
+REPO=${AGENT_SANDBOX_REPO:-https://github.com/mookeyj79/Agent-Sandbox.git}
 OS_RELEASE=${AGENT_SANDBOX_OS_RELEASE:-/etc/os-release}
 KVM=${AGENT_SANDBOX_KVM:-/dev/kvm}
 APT_DIR=${AGENT_SANDBOX_APT_DIR:-/etc/apt}

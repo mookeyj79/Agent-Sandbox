@@ -498,7 +498,7 @@ _agent_sandbox_sync_skills() {
         skill=$(basename "$skill")
         [ "$skill" = "*" ] && continue
         grep -qxF "$skill" "$added" 2>/dev/null && continue
-        _agent_sandbox_add_skill "$added" "$skill" mookeyj79/Claude-Sandbox --skill "$skill"
+        _agent_sandbox_add_skill "$added" "$skill" mookeyj79/Agent-Sandbox --skill "$skill"
     done
     for src in "${_AGENT_SANDBOX_SKILL_REPOS[@]}"; do
         grep -qxF "$src" "$added" 2>/dev/null && continue

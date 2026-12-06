@@ -532,7 +532,7 @@ What the `claude` kit's credentials file and variables hold wasn't captured (tha
 
 ## A host service through `host.docker.internal` (Ollama)
 
-Captured with sbx 0.55 on Windows, Ollama 0.40.19 on the host at `localhost:11434` ([#91](https://github.com/mookeyj79/Claude-Sandbox/issues/91)). From every kit, with no policy change, `curl http://host.docker.internal:11434/api/tags` answers HTTP 200 in under 0.1 s with Ollama's `{"models":[{"name":"qwen3:8b",...}]}`.
+Captured with sbx 0.55 on Windows, Ollama 0.40.19 on the host at `localhost:11434` ([#91](https://github.com/mookeyj79/Agent-Sandbox/issues/91)). From every kit, with no policy change, `curl http://host.docker.internal:11434/api/tags` answers HTTP 200 in under 0.1 s with Ollama's `{"models":[{"name":"qwen3:8b",...}]}`.
 
 **With the server stopped, the sbx proxy answers itself**, with HTTP 502, and curl exits 0:
 

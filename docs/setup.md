@@ -23,7 +23,7 @@ sbx policy init balanced                     # network policy
 sbx secret set github --command 'gh auth token'  # lets sandboxes git push and use gh
 
 # 4. Get the scripts and load the wrapper in every new terminal
-git clone https://github.com/mookeyj79/Claude-Sandbox.git Agent-Sandbox
+git clone https://github.com/mookeyj79/Agent-Sandbox.git Agent-Sandbox
 if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force | Out-Null }
 Add-Content $PROFILE "`n. $PWD\Agent-Sandbox\agent-sandbox.ps1"
 ```
@@ -84,7 +84,7 @@ sbx policy init balanced                     # network policy
 sbx secret set github --command 'gh auth token'  # lets sandboxes git push and use gh
 
 # 5. Get the scripts and load the wrapper in every new terminal
-git clone https://github.com/mookeyj79/Claude-Sandbox.git Agent-Sandbox
+git clone https://github.com/mookeyj79/Agent-Sandbox.git Agent-Sandbox
 echo "source $PWD/Agent-Sandbox/agent-sandbox.sh" >> ~/.bashrc   # or ~/.zshrc
 ```
 
@@ -216,7 +216,7 @@ This tells `sbx` to get your GitHub token by running `gh auth token` on your mac
 Clone this repo anywhere you like. The next step points at that folder.
 
 ```
-git clone https://github.com/mookeyj79/Claude-Sandbox.git Agent-Sandbox
+git clone https://github.com/mookeyj79/Agent-Sandbox.git Agent-Sandbox
 ```
 
 ## 7. Load the wrapper

@@ -120,7 +120,7 @@ function Sync-AgentSandboxSkill {
     $missing = @(Get-ChildItem -Directory (Join-Path $RepoDir 'skills') -ErrorAction SilentlyContinue |
         ForEach-Object Name | Where-Object { $have -notcontains $_ })
     foreach ($skill in $missing) {
-        Add-AgentSandboxSkill $sbx $added $skill @('mookeyj79/Claude-Sandbox', '--skill', $skill)
+        Add-AgentSandboxSkill $sbx $added $skill @('mookeyj79/Agent-Sandbox', '--skill', $skill)
     }
     foreach ($src in $script:AgentSandboxSkillRepos) {
         if ($have -notcontains $src) { Add-AgentSandboxSkill $sbx $added $src @($src) }

@@ -18,13 +18,13 @@ installed() { cat "$HOME/.agent-sandbox-skills-added" 2>/dev/null; }
     [ "$status" -eq 0 ]
     [ "$output" = "" ]
     [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
-    [ "$(sbx_calls)" = $'skills add mookeyj79/Claude-Sandbox --skill alpha --no-input\nskills add mookeyj79/Claude-Sandbox --skill beta --no-input\nskills add mattpocock/skills --no-input' ]
+    [ "$(sbx_calls)" = $'skills add mookeyj79/Agent-Sandbox --skill alpha --no-input\nskills add mookeyj79/Agent-Sandbox --skill beta --no-input\nskills add mattpocock/skills --no-input' ]
 }
 
 @test "skips skills already recorded" {
     printf '%s\n' alpha mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
     _agent_sandbox_sync_skills "$repo"
-    [ "$(sbx_calls)" = "skills add mookeyj79/Claude-Sandbox --skill beta --no-input" ]
+    [ "$(sbx_calls)" = "skills add mookeyj79/Agent-Sandbox --skill beta --no-input" ]
     [ "$(installed)" = $'alpha\nmattpocock/skills\nbeta' ]
 }
 
