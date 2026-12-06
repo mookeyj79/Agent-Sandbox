@@ -75,7 +75,8 @@ host_claude() {
         done
         run agent-sandbox --agent "$id"
         for v in $settings; do unset "$v"; done
-        [[ "$(calls_matching '^exec ')" == *"setup.sh --agent $id$want"$'\n'* ]]
+        # The wrapper's own SBX_SECRETS (opencode only) comes after the user's settings.
+        [[ "$(calls_matching '^exec ' | sed 's/ SBX_SECRETS=[^ ]*$//')" == *"setup.sh --agent $id$want"$'\n'* ]]
     done < <(agent_rows)
 }
 
@@ -436,6 +437,35 @@ old_root() { printf '%s' "$XDG_DATA_HOME/claude-sandbox/history"; }
     [ ! -e "$HOME/.claude-sandbox-skills-added" ]
     [ ! -e "$HOME/.claude-sandbox-skills-updated" ]
     [ -z "$(calls_matching '^skills add')" ]
+}
+
+# --- The host's sbx secrets, for OpenCode's providers -----------------------------------------
+
+@test "OpenCode's setup gets the host's sbx secrets: the global ones and this sandbox's, OAuth ones marked" {
+    cat > "$FAKE_SBX_DIR/secrets" <<'TXT'
+(global)                                service   github      (stored)
+claude-other-c0a307ea-fry4              service   groq        (stored)
+(global)                                service   anthropic   (oauth configured)
+{sandbox}                               service   mistral     (stored)
+(global)                                service   openai      (oauth configured)
+TXT
+    run agent-sandbox --agent opencode
+    [ "$status" -eq 0 ]
+    [[ "$(calls_matching '^exec .*setup\.sh --agent opencode AGENT')" == *" SBX_SECRETS=github,anthropic:oauth,mistral,openai:oauth" ]]
+    # Only OpenCode uses them.
+    : > "$FAKE_SBX_DIR/calls"
+    run agent-sandbox --agent claude
+    [ -z "$(calls_matching 'SBX_SECRETS')" ]
+}
+
+@test "OpenCode's setup gets an empty SBX_SECRETS with no secrets, and none when sbx can't list them" {
+    run agent-sandbox --agent opencode
+    [[ "$(calls_matching '^exec .*setup\.sh --agent opencode AGENT')" == *" SBX_SECRETS=" ]]
+    : > "$FAKE_SBX_DIR/calls"
+    touch "$FAKE_SBX_DIR/secret-ls-fails"
+    run agent-sandbox --agent opencode
+    [ "$status" -eq 0 ]
+    [ -z "$(calls_matching 'SBX_SECRETS')" ]
 }
 
 # --- Claude subscription in OpenCode --------------------------------------------------------

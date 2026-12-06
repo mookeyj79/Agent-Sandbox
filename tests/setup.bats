@@ -645,6 +645,113 @@ opencode [session] [import] [$stage/history/ses_b.json] [--directory] [$p]" ]
     [ -z "$(ls -A "$stage/out")" ]
 }
 
+# ---- OpenCode providers and default model ---------------------------------------------------
+
+# `opencode auth list` in the kit, as host check #103 printed it: env stand-ins for six
+# providers, and OAuth OpenCode stores itself for OpenAI and GitHub Copilot.
+kit_auth_list() {
+    cat > "$FAKE_TOOLS_DIR/auth-list" <<'TXT'
+Anthropic       ANTHROPIC_API_KEY           environment
+GitHub Copilot  OAuth                       stored
+Google          GOOGLE_GENERATIVE_AI_API_KEYenvironment
+Groq            GROQ_API_KEY                environment
+OpenAI          OAuth                       stored
+OpenAI          OPENAI_API_KEY              environment
+OpenRouter      OPENROUTER_API_KEY          environment
+xAI             XAI_API_KEY                 environment
+TXT
+}
+# What `opencode models` lists: $@, one per line.
+models() { printf '%s\n' "$@" > "$FAKE_TOOLS_DIR/models"; }
+disabled() { jq -r '.disabled_providers // [] | sort | join(" ")' "$oc/opencode.json"; }
+model() { jq -r '.model // "none"' "$oc/opencode.json"; }
+# setup.sh --agent opencode in a project folder, with the wrapper's SBX_SECRETS as $1 (- for not
+# passed: sbx secret ls failed), then any other arguments.
+run_providers() {
+    local secrets="$1"; shift
+    mkdir -p "$BATS_TEST_TMPDIR/project"
+    cd "$BATS_TEST_TMPDIR/project"
+    if [ "$secrets" = - ]; then
+        bash "$stage/setup.sh" --agent opencode "$@"
+    else
+        bash "$stage/setup.sh" --agent opencode "SBX_SECRETS=$secrets" "$@"
+    fi
+}
+
+@test "OpenCode: providers whose only key is the kit's stand-in are disabled; an Anthropic OAuth secret doesn't count" {
+    kit_opencode_json
+    kit_auth_list
+    # The host's secrets in host check #103.
+    run run_providers github,anthropic:oauth,openai:oauth
+    [ "$status" -eq 0 ]
+    [ "$(disabled)" = "anthropic google groq openrouter xai" ]
+    # The kit's own settings stay.
+    [ "$(jq -r .provider.kit.name "$oc/opencode.json")" = Kit ]
+}
+
+@test "OpenCode: a provider with a stored key stays, and so does one OpenCode holds its own login for" {
+    kit_auth_list
+    run run_providers anthropic,groq
+    [ "$status" -eq 0 ]
+    # openai has no secret, but OpenCode stores an OAuth login for it.
+    [ "$(disabled)" = "google openrouter xai" ]
+}
+
+@test "OpenCode: providers the user's own config uses are never disabled, and its disabled list is kept" {
+    kit_auth_list
+    mkdir -p "$oc" "$BATS_TEST_TMPDIR/project/.opencode"
+    echo '{"disabled_providers":["mistral"]}' > "$oc/opencode.json"
+    echo '{"provider":{"xai":{"options":{}}},"small_model":"groq/allam-2-7b"}' > "$BATS_TEST_TMPDIR/project/opencode.json"
+    echo '{"model":"google/gemini-2.5-flash"}' > "$BATS_TEST_TMPDIR/project/.opencode/opencode.json"
+    run run_providers ""
+    [ "$status" -eq 0 ]
+    [ "$(disabled)" = "anthropic mistral openrouter" ]
+    [ "$(model)" = none ]
+}
+
+@test "OpenCode: when sbx couldn't list the secrets, no provider is disabled" {
+    kit_opencode_json
+    kit_auth_list
+    run run_providers -
+    [ "$status" -eq 0 ]
+    [ "$(disabled)" = "" ]
+}
+
+@test "OpenCode: AGENT_SANDBOX_OPENCODE_MODEL is the default model; set but empty or 'unset' leaves the sandbox's" {
+    kit_opencode_json
+    models opencode/deepseek-v4.1-flash-free
+    run_providers "" AGENT_SANDBOX_OPENCODE_MODEL=xai/grok-4 2>/dev/null
+    [ "$(model)" = xai/grok-4 ]
+    for s in = =unset; do
+        kit_opencode_json
+        run_providers "" "AGENT_SANDBOX_OPENCODE_MODEL$s" 2>/dev/null
+        [ "$(model)" = none ]
+    done
+}
+
+@test "OpenCode: not set, the default model is an OpenAI one when openai has a secret, else a free opencode one" {
+    kit_auth_list
+    models anthropic/claude-sonnet-5-5 openai/gpt-5.6-luna-fast openai/gpt-5.6-luna opencode/big-pickle opencode/deepseek-v4.1-flash-free
+    run_providers openai:oauth AGENT_SANDBOX_OPENCODE_MODEL- 2>/dev/null
+    [ "$(model)" = openai/gpt-5.6-luna ]
+    # Without that one listed, the first OpenAI model.
+    models openai/gpt-5.6-luna-fast opencode/deepseek-v4.1-flash-free
+    run_providers openai 2>/dev/null
+    [ "$(model)" = openai/gpt-5.6-luna-fast ]
+    # No openai secret: a free model, which needs no sign-in.
+    rm "$oc/opencode.json"
+    models openai/gpt-5.6-luna opencode/big-pickle opencode/deepseek-v4.1-flash-free
+    run_providers anthropic:oauth 2>/dev/null
+    [ "$(model)" = opencode/deepseek-v4.1-flash-free ]
+}
+
+@test "OpenCode: with no model it can pick, the default is left as it was" {
+    kit_opencode_json
+    models anthropic/claude-sonnet-5-5
+    run_providers "" 2>/dev/null
+    [ "$(model)" = none ]
+}
+
 # --- Claude subscription in OpenCode --------------------------------------------------------
 
 sub_bin="$BATS_TEST_TMPDIR/usr-local-bin"
@@ -698,7 +805,7 @@ run_opencode() {
     [ ! -e "$sub_bin/claude" ]
 }
 
-@test "Claude subscription on: claude is copied in, the key-stripping wrapper is OpenCode's claude, claude-agent is connected and the default" {
+@test "Claude subscription on: claude is copied in, the key-stripping wrapper is OpenCode's claude, and claude-agent is connected" {
     mkdir -p "$oc"
     echo '{"theme":"keep-me"}' > "$oc/opencode.json"
     cached_claude
@@ -715,15 +822,18 @@ run_opencode() {
     # The service is restarted after its environment changes, and before connecting.
     [ "$(grep -n 'opencode \[service\] \[set\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" -lt "$(grep -n 'opencode \[service\] \[restart\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" ]
     [ "$(grep -n 'opencode \[service\] \[restart\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" -lt "$(grep -n 'opencode \[auth\]' "$FAKE_TOOLS_DIR/calls" | cut -d: -f1)" ]
-    [ "$(jq -r .model "$oc/opencode.json")" = claude-agent/sonnet ]
+    # Not logged in, so claude-agent isn't the default model.
+    [ "$(jq -r '.model // "none"' "$oc/opencode.json")" = none ]
     [ "$(jq -r .theme "$oc/opencode.json")" = keep-me ]
     grep -qx 'claude update' "$FAKE_TOOLS_DIR/calls"
 }
 
-@test "Claude subscription: the saved login is restored, so nothing asks for one" {
+@test "Claude subscription: the saved login is restored, so nothing asks for one, and claude-agent is the default model" {
     cached_claude
     saved_login 3600 tok1
+    models openai/gpt-5.6-luna opencode/deepseek-v4.1-flash-free
     run_opencode =1 > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
+    [ "$(jq -r .model "$oc/opencode.json")" = claude-agent/sonnet ]
     [ "$(jq -r .claudeAiOauth.accessToken "$HOME/.claude/.credentials.json")" = tok1 ]
     [ "$(stat -c %a "$HOME/.claude/.credentials.json" 2>/dev/null || stat -f %Lp "$HOME/.claude/.credentials.json")" = 600 ]
     ! grep -q claude-login-needed "$BATS_TEST_TMPDIR/stdout"

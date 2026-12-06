@@ -12,7 +12,8 @@
 #                            NAME=        set but empty: leave the sandbox's own setting
 #                            NAME=unset   the same (an empty variable can't exist in older PowerShell)
 #                            NAME=value   use value
-#   A setting not passed counts as not set.
+#   A setting not passed counts as not set. The wrapper also passes SBX_SECRETS=<name>[:oauth],...
+#   to opencode: the host's sbx secrets (see sbx_secrets).
 #        bash setup.sh --agent <id> --save     write the agent's history to out/ beside this
 #                                              script, for the wrapper to copy to the history
 #                                              store (nothing, for an agent without one)
@@ -650,7 +651,8 @@ install_plan_usage_plugin() {
 
 # OpenCode's own prepare steps. Its guidance goes into the kit's ~/.config/opencode/AGENTS.md,
 # which hides ~/.claude/CLAUDE.md, OpenCode is updated, Ollama is added when it is set, the rm
-# guard and plan-usage plugins go in, and the approval mode is applied.
+# guard and plan-usage plugins go in, the approval mode is applied, providers without a key are
+# disabled and a default model that works is set.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
     restore_opencode_history || { echo "agent-sandbox: couldn't restore OpenCode's sessions from $stage/history" >&2; return 1; }
@@ -665,6 +667,111 @@ prepare_opencode() {
     install_plan_usage_plugin || echo "agent-sandbox: WARNING: couldn't install the plan-usage plugin in $(dirname "$f")/plugins" >&2
     prepare_claude_subscription
     set_opencode_permission_mode
+    disable_unusable_providers
+    set_opencode_model
+}
+
+# ---- OpenCode providers and default model -------------------------------------------------
+# The kit sets an API-key variable for each of these providers, but sbx's proxy puts a real key in
+# only for a secret stored on the host, so the rest look signed in and fail (host check #103).
+# Each line: OpenCode's provider id, sbx's secret name, the name `opencode auth list` shows.
+opencode_standin_providers='anthropic	anthropic	Anthropic
+google	google	Google
+groq	groq	Groq
+openrouter	openrouter	OpenRouter
+xai	xai	xAI
+openai	openai	OpenAI'
+
+# The default model's pick when openai has a secret, if OpenCode lists it; else its first openai/.
+DEFAULT_OPENCODE_OPENAI_MODEL=openai/gpt-5.6-luna
+
+# Set by prepare_claude_subscription when claude-agent can run on the Claude login.
+claude_sub_ready=""
+
+# The host's sbx secrets as the wrapper passed them (SBX_SECRETS=<name>[:oauth],...: the global
+# ones and this sandbox's, :oauth for "(oauth configured)"). Fails if it passed none, as when
+# `sbx secret ls` failed: then nothing is known about them.
+sbx_secrets() {
+    local s
+    for s in ${settings[@]+"${settings[@]}"}; do
+        case "$s" in SBX_SECRETS=*) printf '%s' "${s#SBX_SECRETS=}"; return 0 ;; esac
+    done
+    return 1
+}
+
+# Whether secret list $1 gives OpenCode provider $2 a real key through sbx secret $3. An anthropic
+# OAuth secret doesn't: it works only in a claude sandbox (docs/sbx-cli.md).
+opencode_has_key() {
+    case ",$1," in
+        *",$3,"*) return 0 ;;
+        *",$3:oauth,"*) [ "$2" != anthropic ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# jq filter $1's output for each of the user's own OpenCode config files: the project's, which
+# OpenCode looks for from the folder it starts in up to /. Fails if one can't be read (a .jsonc
+# with comments, say), so nothing is changed that it might have set.
+opencode_user_config() {
+    local dir="$PWD" f r out=""
+    while :; do
+        for f in "$dir/opencode.json" "$dir/opencode.jsonc" "$dir/.opencode/opencode.json" "$dir/.opencode/opencode.jsonc"; do
+            [ -f "$f" ] || continue
+            r="$(jq -r "$1" "$f" 2>/dev/null)" || return 1
+            out="$out$r"$'\n'
+        done
+        { [ "$dir" = / ] || [ -z "$dir" ]; } && break
+        dir="$(dirname "$dir")"
+    done
+    printf '%s' "$out"
+}
+
+# Disable each stand-in provider without a usable secret, in OpenCode's global config, so neither
+# its default model nor a user's pick lands on one that can only fail. Left alone: a provider
+# OpenCode stores its own login for (`opencode auth list`), one the user's own config uses, and
+# everything when the secrets aren't known. Providers already disabled stay disabled.
+disable_unusable_providers() {
+    local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" secrets used stored id secret shown off=()
+    secrets="$(sbx_secrets)" || return 0
+    used="$(opencode_user_config '(.provider // {} | keys[]), ((.model, .small_model) // empty | strings | split("/")[0])')" || return 0
+    stored="$(opencode auth list 2>/dev/null)"
+    while IFS=$'\t' read -r id secret shown; do
+        opencode_has_key "$secrets" "$id" "$secret" && continue
+        grep -qxF "$id" <<< "$used" && continue
+        grep -q "^$shown  .*stored[[:space:]]*\$" <<< "$stored" && continue
+        off+=("$id")
+    done <<< "$opencode_standin_providers"
+    [ ${#off[@]} -gt 0 ] || return 0
+    { mkdir -p "$(dirname "$cfg")" && { [ -s "$cfg" ] || echo '{}' > "$cfg"; } &&
+        jq '.disabled_providers = (((.disabled_providers // []) + $ARGS.positional) | unique)' "$cfg" --args "${off[@]}" > "$cfg.tmp" &&
+        mv "$cfg.tmp" "$cfg"; } ||
+        { rm -f "$cfg.tmp"; echo "agent-sandbox: WARNING: couldn't disable OpenCode's providers without a key (${off[*]}) in $cfg; picking one of their models fails with an invalid key" >&2; }
+}
+
+# OpenCode's default model: AGENT_SANDBOX_OPENCODE_MODEL when set ("" or unset: the sandbox's own).
+# Not set, and not set in the user's own config either, one that works: claude-agent on the Claude
+# subscription when it is logged in, else an OpenAI model when openai has a secret, else a free
+# opencode/ model (no sign-in). Nothing listed to pick from: OpenCode's own choice.
+set_opencode_model() {
+    local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" m own list secrets
+    m="$(resolve_setting AGENT_SANDBOX_OPENCODE_MODEL -)"
+    [ -n "$m" ] || return 0
+    if [ "$m" = - ]; then
+        own="$(opencode_user_config '.model // empty')" && [ -z "$own" ] || return 0
+        list="$(opencode models 2>/dev/null)"
+        m=""
+        if [ -n "$claude_sub_ready" ]; then
+            m=claude-agent/sonnet
+        elif secrets="$(sbx_secrets)" && opencode_has_key "$secrets" openai openai; then
+            if grep -qxF "$DEFAULT_OPENCODE_OPENAI_MODEL" <<< "$list"; then m="$DEFAULT_OPENCODE_OPENAI_MODEL"
+            else m="$(grep -m 1 '^openai/' <<< "$list")"; fi
+        fi
+        [ -n "$m" ] || m="$(grep -m 1 '^opencode/.*-free$' <<< "$list")"
+        [ -n "$m" ] || return 0
+    fi
+    { mkdir -p "$(dirname "$cfg")" && { [ -s "$cfg" ] || echo '{}' > "$cfg"; } &&
+        jq --arg m "$m" '.model = $m' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"; } ||
+        { rm -f "$cfg.tmp"; echo "agent-sandbox: WARNING: couldn't make $m OpenCode's default model in $cfg" >&2; }
 }
 
 # OpenCode's approval mode, from AGENT_SANDBOX_OPENCODE_PERMISSION_MODE: auto puts in the
@@ -795,9 +902,10 @@ write_subscription_wrapper() {
 
 # Every step only warns: OpenCode starts anyway, and its claude-agent models fail until fixed.
 # Prints claude-login-needed on stdout, for the wrapper to say how to log in (it knows the
-# sandbox's name), when claude isn't on the subscription.
+# sandbox's name), when claude isn't on the subscription; when it is, sets claude_sub_ready, so
+# set_opencode_model makes claude-agent the default.
 prepare_claude_subscription() {
-    local bin="${AGENT_SANDBOX_BIN_DIR:-/usr/local/bin}" cfg="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+    local bin="${AGENT_SANDBOX_BIN_DIR:-/usr/local/bin}"
     local saved="$stage/claude-subscription/.credentials.json" update_pid method
     [ "$(resolve_setting AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION "")" = 1 ] || return 0
     touch "$work/claude-subscription-on"
@@ -813,10 +921,6 @@ prepare_claude_subscription() {
         "$HOME/.local/bin/claude" update >/dev/null 2>&1 &
     fi
     update_pid=$!
-    mkdir -p "$(dirname "$cfg")"
-    [ -s "$cfg" ] || echo '{}' > "$cfg"
-    jq '.model = "claude-agent/sonnet"' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg" ||
-        echo "agent-sandbox: WARNING: couldn't make claude-agent/sonnet OpenCode's default model in $cfg" >&2
     { opencode service set env OPENCODE_CLAUDE_PATH "$bin/claude-subscription" &&
         opencode service restart &&
         opencode auth login claude-agent </dev/null; } >/dev/null 2>&1 ||
@@ -827,7 +931,7 @@ prepare_claude_subscription() {
     fi
     wait "$update_pid"
     method="$("$bin/claude-subscription" auth status 2>/dev/null | jq -r '.authMethod // empty' 2>/dev/null)"
-    [ "$method" = claude.ai ] || echo claude-login-needed
+    if [ "$method" = claude.ai ]; then claude_sub_ready=1; else echo claude-login-needed; fi
 }
 
 # For close: the live Claude login and a claude that changed since the cache (the version

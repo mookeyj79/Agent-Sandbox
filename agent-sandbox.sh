@@ -28,6 +28,9 @@
 # AGENT_SANDBOX_OPENCODE_PERMISSION_MODE: auto (default) has a model judge each of OpenCode's
 # actions (allow, ask or deny); allow, "" or "unset" keeps the sandbox's allow-all.
 #
+# AGENT_SANDBOX_OPENCODE_MODEL=<provider>/<model> is OpenCode's default model; not set, setup picks
+# one that works (README: "OpenCode's model and providers"); "" or "unset" keeps OpenCode's own.
+#
 # AGENT_SANDBOX_OLLAMA=<host>:<port> gives OpenCode an ollama provider for that Ollama server
 # (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
 #
@@ -86,7 +89,7 @@ _agent_sandbox_agent() {
         claude) printf '%s\t%s\t%s\t%s' claude yes kit \
                     "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
         opencode) printf '%s\t%s\t%s\t%s' opencode yes kit \
-                    "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION" ;;
+                    "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION AGENT_SANDBOX_OPENCODE_MODEL" ;;
         codex) printf '%s\t%s\t%s\t%s' codex yes kit AGENT_SANDBOX_OLLAMA ;;
         copilot) printf '%s\t%s\t%s\t%s' copilot yes kit AGENT_SANDBOX_OLLAMA ;;
         cursor) printf '%s\t%s\t%s\t%s' "cursor-agent|agent" no kit "" ;;
@@ -309,6 +312,7 @@ _agent_sandbox_prepare() {
     # Split by $(...), not a bare ${...}, which zsh doesn't split.
     # shellcheck disable=SC2046
     for v in $(printf '%s' "${row##*$'\t'}"); do settings+=("$(_agent_sandbox_setting "$v")"); done
+    if [ "$id" = opencode ] && v="$(_agent_sandbox_secrets "$name")"; then settings+=("SBX_SECRETS=$v"); fi
     _agent_sandbox_subscription_in "$name" "$id"
     # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
     local said rc
@@ -334,6 +338,22 @@ _agent_sandbox_copy_skills() {
         on && NF >= 2 { sub(/^[ \t]*[^ \t]+[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }')"
     [ -n "$store" ] || return 0
     sbx cp "$store" "$1:$_AGENT_SANDBOX_STAGE/skills" >/dev/null 2>&1
+}
+
+# The host's sbx secrets that reach sandbox $1, for OpenCode's setup to tell which providers have a
+# real key: the global rows of `sbx secret ls` and those scoped to $1 (docs/sbx-cli.md), as
+# "<name>[:oauth],...", :oauth for "(oauth configured)". Fails if sbx couldn't list them.
+_agent_sandbox_secrets() {
+    local list
+    list="$(sbx secret ls </dev/null 2>/dev/null)" || return 1
+    printf '%s\n' "$list" | tr -d '\r' | awk -v box="$1" '
+        $1 == "SCOPE" && $3 == "NAME" { on = 1; next }
+        on && NF >= 4 && ($1 == "(global)" || $1 == box) {
+            name = $3; sub(/^[ \t]*[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+/, "")
+            if ($0 ~ /^\(oauth configured\)/) name = name ":oauth"
+            if (!(name in seen)) { seen[name] = 1; out = out (n++ ? "," : "") name }
+        }
+        END { printf "%s", out }'
 }
 
 # What sandbox/setup.sh printed on stdout while preparing sandbox $1: claude-login-needed asks for

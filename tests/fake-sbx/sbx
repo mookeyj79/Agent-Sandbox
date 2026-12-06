@@ -44,6 +44,10 @@ All state lives under $FAKE_SBX_DIR:
   secret-github              the github secret's source, as `sbx secret set github --command` stored it
   secret-fails               if present, `sbx secret set` fails its verify step, as when the command
                                does
+  secrets                    the rows `sbx secret ls` prints under its header, as real sbx prints them
+                               (none: header only); a row whose scope is {sandbox} is printed once for
+                               each sandbox there is, scoped to it
+  secret-ls-fails            if present, `sbx secret ls` fails
 """
 import json
 import os
@@ -246,6 +250,17 @@ def cmd_policy(args):
 
 
 def cmd_secret(args):
+    if args[:1] in (["ls"], ["list"]):
+        if os.path.exists(os.path.join(STATE, "secret-ls-fails")):
+            print("error: secret store unavailable", file=sys.stderr)
+            return 1
+        # Layout of the real table (docs/sbx-cli.md).
+        print(f"{'SCOPE':<40}{'TYPE':<10}{'NAME':<12}SECRET")
+        names = sorted(os.listdir(SANDBOXES)) if os.path.isdir(SANDBOXES) else []
+        for row in read(os.path.join(STATE, "secrets")).splitlines():
+            for line in ([row.replace("{sandbox}", n) for n in names] if "{sandbox}" in row else [row]):
+                print(line)
+        return 0
     if args[:2] == ["set", "github"] and "--command" in args:
         if os.path.exists(os.path.join(STATE, "secret-fails")):   # the real message
             print("\n  error: verify command failed (exit_status): command: exit status 1 (use --show-error to "

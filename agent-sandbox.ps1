@@ -25,6 +25,9 @@
 # $env:AGENT_SANDBOX_OPENCODE_PERMISSION_MODE: 'auto' (default) has a model judge each of
 # OpenCode's actions (allow, ask or deny); 'allow' or 'unset' keeps the sandbox's allow-all.
 #
+# $env:AGENT_SANDBOX_OPENCODE_MODEL = '<provider>/<model>' is OpenCode's default model; not set,
+# setup picks one that works (README: "OpenCode's model and providers"); 'unset' keeps OpenCode's own.
+#
 # $env:AGENT_SANDBOX_OLLAMA = '<host>:<port>' gives OpenCode an ollama provider for that Ollama
 # server (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
 #
@@ -59,7 +62,8 @@ $script:AgentSandboxAgents = [ordered]@{
     claude = @{ Host = 'claude'; Defines = $true; Skills = 'kit'
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
     opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'
-                  Settings = @('AGENT_SANDBOX_OPENCODE_PERMISSION_MODE', 'AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') }
+                  Settings = @('AGENT_SANDBOX_OPENCODE_PERMISSION_MODE', 'AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION',
+                               'AGENT_SANDBOX_OPENCODE_MODEL') }
     codex    = @{ Host = 'codex';    Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     copilot  = @{ Host = 'copilot';  Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     cursor   = @{ Host = 'cursor-agent|agent'; Defines = $false; Skills = 'kit'; Settings = @() }
@@ -413,6 +417,10 @@ function Initialize-AgentSandbox {
         return $false
     }
     $settings = @(foreach ($v in $script:AgentSandboxAgents[$id].Settings) { ConvertTo-AgentSandboxSetting $v })
+    if ($id -eq 'opencode') {
+        $secrets = Get-AgentSandboxSecret $Sandbox
+        if ($null -ne $secrets) { $settings += "SBX_SECRETS=$secrets" }
+    }
     Copy-AgentSandboxSubscriptionIn $Sandbox $id
     # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
     $said = @(& sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings)
@@ -423,6 +431,26 @@ function Initialize-AgentSandbox {
         return $false
     }
     return $true
+}
+
+function Get-AgentSandboxSecret {
+    # The host's sbx secrets that reach $Sandbox, for OpenCode's setup to tell which providers have
+    # a real key: the global rows of `sbx secret ls` and those scoped to $Sandbox
+    # (docs/sbx-cli.md), as '<name>[:oauth],...', :oauth for '(oauth configured)'. $null if sbx
+    # couldn't list them.
+    param([string]$Sandbox)
+    $list = @(& sbx secret ls 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $names = [Collections.Generic.List[string]]::new()
+    $on = $false
+    foreach ($line in $list) {
+        $words = @("$line".Trim() -split '\s+', 4)
+        if (-not $on) { $on = $words[0] -eq 'SCOPE' -and $words.Count -ge 3 -and $words[2] -eq 'NAME'; continue }
+        if ($words.Count -lt 4 -or ($words[0] -ne '(global)' -and $words[0] -ne $Sandbox)) { continue }
+        $name = if ($words[3].StartsWith('(oauth configured)')) { "$($words[2]):oauth" } else { $words[2] }
+        if (-not $names.Contains($name)) { $names.Add($name) }
+    }
+    $names -join ','
 }
 
 function Copy-AgentSandboxSkill {

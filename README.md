@@ -110,7 +110,7 @@ The install signs you in to no agent. Each agent signs in once, and sbx keeps th
 | Agent | How it signs in |
 |---|---|
 | Claude Code | Run `/login` inside Claude in the first sandbox. To use an API key instead, run `sbx secret set anthropic` on the host. |
-| OpenCode | On the host, before the first `opencode` run: `sbx secret set openai --oauth` to sign in with ChatGPT, or `sbx secret set openai` for an OpenAI API key. Without it, OpenCode starts signed out. |
+| OpenCode | On the host, before the first `opencode` run: `sbx secret set openai --oauth` to sign in with ChatGPT, or `sbx secret set openai` for an OpenAI API key. Other providers need an API key stored the same way (`sbx secret set anthropic`, `google`, `groq`, `openrouter`, `xai`); a Claude subscription works only [through `claude-agent`](#claude-subscription-in-opencode). Without any, OpenCode starts on its free `opencode/*` models. |
 | Codex | On the host: `sbx secret set openai --oauth` for a ChatGPT plan, or `sbx secret set openai` for an API key. |
 | Copilot | It uses the GitHub sign-in the install stored. Your GitHub account needs Copilot access. |
 | Cursor | On the host: `sbx secret set cursor` with a Cursor API key, or sign in when Cursor asks in the first sandbox. |
@@ -174,6 +174,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_CLAUDE_EFFORT` | `medium` | Claude's effort: `low`, `medium`, `high`, ... |
 | `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE` | `auto` | Claude's permission mode: `auto`, `bypassPermissions`, `default`, `acceptEdits` or `plan`. |
 | `AGENT_SANDBOX_OPENCODE_PERMISSION_MODE` | `auto` | OpenCode's [approval mode](#opencodes-approval-mode): `auto` or `allow`. |
+| `AGENT_SANDBOX_OPENCODE_MODEL` | picked | OpenCode's [default model](#opencodes-model-and-providers), as `provider/model`. |
 | `AGENT_SANDBOX_OLLAMA` | unset | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](#ollama) server's `host:port`, such as `localhost:11434`, whose models the agent can use. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
@@ -224,6 +225,22 @@ $env:AGENT_SANDBOX_OPENCODE_PERMISSION_MODE = 'auto'   # auto | allow   (bash: e
 
 The judge lives in `sandbox/approval-judge.ts`, which setup copies to `~/.config/opencode/plugins/`.
 
+### OpenCode's model and providers
+
+The sbx kit makes every OpenCode provider look signed in, but only a provider with a key stored on the host works; the rest fail with `invalid x-api-key` or the like. So each OpenCode sandbox reads your sbx secrets (`sbx secret ls`) and turns off Anthropic, Google, Groq, OpenRouter, xAI and OpenAI unless one of these gives them a key:
+
+- a secret for it, global or for that sandbox (`sbx secret set <provider>`); an `anthropic` secret counts only as an API key, since sbx's Claude sign-in (`(oauth configured)`) works only in a `claude` sandbox;
+- a sign-in OpenCode keeps itself (`opencode auth list` says `stored`);
+- your project's own `opencode.json`, which configures that provider or picks one of its models.
+
+Free `opencode/*` models, Ollama and `claude-agent` are never turned off.
+
+The default model is `AGENT_SANDBOX_OPENCODE_MODEL` if you set it (`unset` keeps OpenCode's own choice), else the one your project's `opencode.json` picks. Otherwise each sandbox picks one that works: `claude-agent/sonnet` when the [Claude subscription](#claude-subscription-in-opencode) is on and logged in, else an OpenAI model when `openai` has a secret, else a free `opencode/*` model. Switch models with `/models` in OpenCode; `opencode` itself has no `-m` (only `opencode run` does). A model you pick isn't carried to the next sandbox: set `AGENT_SANDBOX_OPENCODE_MODEL` to keep one.
+
+```powershell
+$env:AGENT_SANDBOX_OPENCODE_MODEL = 'openai/gpt-5.6-luna'   # bash: export AGENT_SANDBOX_OPENCODE_MODEL=openai/gpt-5.6-luna
+```
+
 ### Ollama
 
 OpenCode, Codex, Copilot and Docker Agent can use models from an [Ollama](https://ollama.com) server. Point them at the server in your profile:
@@ -270,7 +287,7 @@ OpenCode can run on your Claude subscription instead of an API key, through its 
 $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'    # bash: export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
 ```
 
-Each OpenCode sandbox then gets Claude Code (installed once, about a minute, then reused), connects `claude-agent`, and makes `claude-agent/sonnet` the default model. A project's own `opencode.json` still picks its model. The Claude Code that OpenCode runs never sees the sandbox's Anthropic API key, so a turn uses the subscription or fails; it's never billed to the key.
+Each OpenCode sandbox then gets Claude Code (installed once, about a minute, then reused), connects `claude-agent`, and, once Claude is logged in, makes `claude-agent/sonnet` the default model. A project's own `opencode.json` or `AGENT_SANDBOX_OPENCODE_MODEL` still picks the model. Claude Code updates itself in the sandbox, and the updated version is kept for the next one. The Claude Code that OpenCode runs never sees the sandbox's Anthropic API key, so a turn uses the subscription or fails; it's never billed to the key.
 
 To log in, the first time:
 

@@ -86,7 +86,9 @@ Describe 'launch' {
         }
         agent-sandbox --agent $Id 6>$null
         foreach ($v in $Settings) { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
+        # The wrapper's own SBX_SECRETS (opencode only) comes after the user's settings.
         Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent *' -and $_ -notlike '* --save' } |
+            ForEach-Object { $_ -replace ' SBX_SECRETS=\S*$', '' } |
             Should -Match ("setup\.sh --agent $Id" + (($want | ForEach-Object { " $_" }) -join '') + '$')
     }
 
@@ -416,6 +418,33 @@ Describe 'launch' {
         Join-Path $state '.claude-sandbox-skills-added' | Should -Not -Exist
         Join-Path $state '.claude-sandbox-skills-updated' | Should -Not -Exist
         Get-SbxCall | Where-Object { $_ -like 'skills add*' } | Should -BeNullOrEmpty
+    }
+
+    Context "The host's sbx secrets, for OpenCode's providers" {
+        It "passes OpenCode's setup the global secrets and this sandbox's, OAuth ones marked" {
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'secrets') (@(
+                '(global)                                service   github      (stored)'
+                'claude-other-c0a307ea-fry4              service   groq        (stored)'
+                '(global)                                service   anthropic   (oauth configured)'
+                '{sandbox}                               service   mistral     (stored)'
+                '(global)                                service   openai      (oauth configured)') -join "`n")
+            agent-sandbox --agent opencode 6>$null
+            Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent opencode AGENT*' } |
+                Should -BeLike '* SBX_SECRETS=github,anthropic:oauth,mistral,openai:oauth'
+            # Only OpenCode uses them.
+            Remove-Item (Join-Path $env:FAKE_SBX_DIR 'calls')
+            agent-sandbox --agent claude 6>$null
+            Get-SbxCall | Where-Object { $_ -like '*SBX_SECRETS*' } | Should -BeNullOrEmpty
+        }
+
+        It 'passes an empty SBX_SECRETS with no secrets, and none when sbx cannot list them' {
+            agent-sandbox --agent opencode 6>$null
+            Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent opencode AGENT*' } | Should -BeLike '* SBX_SECRETS='
+            Remove-Item (Join-Path $env:FAKE_SBX_DIR 'calls')
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'secret-ls-fails') ''
+            agent-sandbox --agent opencode 6>$null
+            Get-SbxCall | Where-Object { $_ -like '*SBX_SECRETS*' } | Should -BeNullOrEmpty
+        }
     }
 
     Context 'Claude subscription in OpenCode' {
