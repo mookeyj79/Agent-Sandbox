@@ -457,10 +457,16 @@ ollama_contexts() {
 # before Ollama silently cuts the start of the conversation off; output gets a quarter of it, at
 # most 32k. Only warns if it can't be written: OpenCode works without it.
 add_ollama_opencode() {
-    local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" contexts small
     probe_ollama OpenCode || return 0
+    contexts="$(ollama_contexts)"
+    # OpenCode's compaction fails on a context this small ("Compaction summary did not match the
+    # required template" at 4096, host check #103), so say how to give the server more.
+    small="$(awk -F'\t' '$2 != "" && $2 + 0 < 16384 { printf "%s%s (%s tokens)", (n++ ? ", " : ""), $1, $2 }' <<< "$contexts")"
+    [ -z "$small" ] ||
+        echo "agent-sandbox: WARNING: Ollama runs $small with too small a context for OpenCode, which fails when it compacts a long session. On the Ollama host, set OLLAMA_CONTEXT_LENGTH (e.g. 32768) and restart Ollama, then start a new sandbox." >&2
     { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
-        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$(ollama_contexts)" '
+        jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$contexts" '
             ([$contexts | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
                 | from_entries) as $ctx
           | .provider.ollama = {

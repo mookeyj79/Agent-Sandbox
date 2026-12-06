@@ -236,14 +236,14 @@ Each new sandbox for one of these agents then asks the server for its models and
 
 | Agent | What it gets | Using a model |
 |---|---|---|
-| OpenCode | An `ollama` provider listing the models, beside its other providers | `/models`, or `opencode -m ollama/<model>` |
+| OpenCode | An `ollama` provider listing the models, beside its other providers | `/models` in OpenCode, or `opencode run -m ollama/<model> "<prompt>"` for one prompt (`opencode` itself has no `-m`) |
 | Codex | An `agent-sandbox-ollama` provider in `~/.codex/config.toml` (Codex reserves the name `ollama`), with the models listed in a comment | `codex -c model_provider=agent-sandbox-ollama -m <model>` |
 | Copilot | An `ollama` provider and the models in `~/.copilot/providers.json` | `copilot --model ollama/<model>` |
 | Docker Agent | An agent file, `~/.agents/ollama.yaml`, listing the models; plain `docker-agent` still runs its default agent | `docker-agent /home/agent/.agents/ollama.yaml` (or `agent-sandbox --agent docker-agent /home/agent/.agents/ollama.yaml`) runs that agent file, on the first model the server lists. Give the full path: a `~` would be read on your machine, not in the sandbox |
 
 Otherwise your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If the server doesn't answer, the agent starts anyway, without Ollama, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
 
-**Context:** Ollama's default context (4096 tokens) is too small for a coding agent. Give the server 64k or more, for example by starting it with `OLLAMA_CONTEXT_LENGTH=65536`.
+**Context:** Ollama's default context (4096 tokens) is too small for a coding agent. Give the server 64k or more, for example by starting it with `OLLAMA_CONTEXT_LENGTH=65536`. At 4096, OpenCode fails as soon as it compacts a session (`Compaction summary did not match the required template`), so a new OpenCode sandbox warns about each model it finds running with under 16k: set `OLLAMA_CONTEXT_LENGTH` (32768 or more) on the Ollama host, restart Ollama, and start a new sandbox.
 
 OpenCode is told each model's context, so it compacts the conversation before Ollama silently drops the start of it. It uses the `num_ctx` the model's Modelfile sets, else the context the model is loaded with when the sandbox starts, and otherwise sets no limit. `OLLAMA_CONTEXT_LENGTH` isn't visible to it, so the reliable way is a model with its context built in:
 

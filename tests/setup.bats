@@ -1020,6 +1020,20 @@ kit_opencode_json() {
     [[ "$output" != *WARNING* ]]
 }
 
+@test "Ollama: a model whose context is under 16k gets one warning naming it, with the server setting that fixes it" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072 4096
+    ollama_show gpt-oss:20b 131072 65536
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    # OpenCode's compaction fails at 4096 tokens (host check #103).
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"WARNING: "*"qwen3:8b"*"4096"*"OLLAMA_CONTEXT_LENGTH"*"32768"*"restart"* ]]
+    [[ "$output" != *"gpt-oss:20b"* ]]
+    # The provider is written all the same.
+    [ "$(opencode_limit qwen3:8b)" = "4096 1024" ]
+}
+
 @test "Ollama: 127.0.0.1 is rewritten too, and any other address is used as is" {
     fake_ollama 200 "$tags"
     bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=127.0.0.1:11500 2>/dev/null
