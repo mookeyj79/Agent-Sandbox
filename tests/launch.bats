@@ -485,17 +485,18 @@ token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
     [ "$(token_in "$sub/.credentials.json")" = older ]
 }
 
-@test "Claude subscription: newest is judged by the refresh token's expiry, as restore judges it" {
+@test "Claude subscription: newest is judged by the access token's expiry, which a refresh moves forward" {
     export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
     local sub="$XDG_DATA_HOME/agent-sandbox/claude-subscription"
     mkdir -p "$sub" "$FAKE_SBX_DIR/save-subscription"
-    # The kept login's access token outlives the sandbox's, but its refresh token doesn't.
-    login_file kept 500 100 > "$sub/.credentials.json"
-    login_file sandbox 200 900 > "$FAKE_SBX_DIR/save-subscription/.credentials.json"
+    # As a real refresh left it (docs/sbx-cli.md): expiresAt later, refreshTokenExpiresAt a second
+    # earlier. The kept file's refresh token was rotated away, so the sandbox's login must win.
+    login_file kept 500 900 > "$sub/.credentials.json"
+    login_file sandbox 600 899 > "$FAKE_SBX_DIR/save-subscription/.credentials.json"
     run agent-sandbox --agent opencode
     [ "$(token_in "$sub/.credentials.json")" = sandbox ]
-    # Against one with no refresh expiry, that file's access token expiry counts.
-    login_file kept 1000 > "$sub/.credentials.json"
+    # A kept login whose access token expires later stays.
+    login_file kept 700 100 > "$sub/.credentials.json"
     run agent-sandbox --agent opencode
     [ "$(token_in "$sub/.credentials.json")" = kept ]
 }

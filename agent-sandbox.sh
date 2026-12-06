@@ -374,15 +374,13 @@ _agent_sandbox_subscription_in() {
         echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't copy the saved Claude login into $1; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)." >&2
 }
 
-# When the login in Claude credentials file $1 expires (0 if unknown): its refreshTokenExpiresAt,
-# else its expiresAt, the field sandbox/setup.sh judges a restored login by. grep, not jq, which
-# isn't on stock macOS or Git Bash.
+# When the access token in Claude credentials file $1 expires (0 if unknown), which says which of
+# two saved logins is newer: a refresh moves expiresAt forward but leaves refreshTokenExpiresAt
+# where login set it (docs/sbx-cli.md), and rotates the refresh token, so the older file's no
+# longer works. grep, not jq, which isn't on stock macOS or Git Bash.
 _agent_sandbox_expires_at() {
-    local t field
-    for field in refreshTokenExpiresAt expiresAt; do
-        t="$(grep -o "\"$field\"[[:space:]]*:[[:space:]]*[0-9]*" "$1" 2>/dev/null | head -n 1 | grep -o '[0-9]*$')"
-        [ -n "$t" ] && break
-    done
+    local t
+    t="$(grep -o '"expiresAt"[[:space:]]*:[[:space:]]*[0-9]*' "$1" 2>/dev/null | head -n 1 | grep -o '[0-9]*$')"
     printf '%s' "${t:-0}"
 }
 

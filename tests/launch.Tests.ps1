@@ -461,15 +461,16 @@ Describe 'launch' {
             Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'older'
         }
 
-        It "judges newest by the refresh token's expiry, as restore judges it" {
+        It "judges newest by the access token's expiry, which a refresh moves forward" {
             $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
-            # The kept login's access token outlives the sandbox's, but its refresh token doesn't.
-            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 500 100)
-            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save-subscription/.credentials.json') (Get-LoginFile 'sandbox' 200 900)
+            # As a real refresh left it (docs/sbx-cli.md): expiresAt later, refreshTokenExpiresAt a
+            # second earlier. The kept file's refresh token was rotated away, so the sandbox's wins.
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 500 900)
+            Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'save-subscription/.credentials.json') (Get-LoginFile 'sandbox' 600 899)
             agent-sandbox --agent opencode 6>$null
             Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'sandbox'
-            # Against one with no refresh expiry, that file's access token expiry counts.
-            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 1000)
+            # A kept login whose access token expires later stays.
+            Set-FakeFile (Join-Path $sub '.credentials.json') (Get-LoginFile 'kept' 700 100)
             agent-sandbox --agent opencode 6>$null
             Get-Token (Join-Path $sub '.credentials.json') | Should -Be 'kept'
         }
