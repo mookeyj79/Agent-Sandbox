@@ -581,7 +581,7 @@ From #107: sbx 0.55.0 on Windows, `opencode` kit `sha256:93dcef58…`, `claude` 
 
 **A fresh login is picked up without `opencode service restart`.** The next turn replied `pong`, with `native.rateLimit` set, so on the subscription.
 
-**A refresh rotates both tokens.** With `expiresAt` set a minute in the past, one turn refreshed first: new access and refresh tokens, `expiresAt` 8 hours on. `refreshTokenExpiresAt` didn't move forward: it went from `2027-01-04 09:49:41Z` to `09:49:40Z`, one second earlier. It is fixed at login (about 30 days), so it can't tell a refreshed login from the one it replaced.
+**A refresh rotates both tokens.** With `expiresAt` set a minute in the past, one turn refreshed first: new access and refresh tokens, `expiresAt` 8 hours on. `refreshTokenExpiresAt` didn't move forward: it went from `2027-01-04 09:49:41Z` to `09:49:40Z`, one second earlier. It is fixed at login (about 30 days), so it can't tell a refreshed login from the one it replaced. So the wrappers keep whichever saved login has the later `expiresAt`; the older file's refresh token has been rotated away. "Expired" still means `refreshTokenExpiresAt` has passed.
 
 **A second sandbox restores the saved login and the cached `claude`.** `authMethod` was `claude.ai` and a turn ran on the subscription with no new login. The cached binary is a plain file at `~/.local/bin/claude`, so `claude update` won't replace it:
 
@@ -595,7 +595,7 @@ Fix: If you put a launcher wrapper there on purpose, this is expected — new ve
 Claude Code is up to date (2.1.337)
 ```
 
-It exits 0. Whether a newer version would land only in `versions/` isn't captured: none was out.
+It exits 0. So setup now puts the cached binary in `~/.local/share/claude/versions/<version>` with `~/.local/bin/claude` linked to it, as the native installer does, and close saves the version the link points to. Whether `claude update` then moves the link to a newer version isn't captured: none was out.
 
 **ChatGPT `wham/usage` needs no account id.** OpenCode's `openai` credential is `oauth`, with the 23-character stand-in `oai-oat01-proxy-managed` as access token and no account id in its metadata. The request with that stand-in answers HTTP 200 with and without `ChatGPT-Account-Id`, so the proxy swaps it for the real token. The body's windows: `primary` (`limit_window_seconds` 18000) and `secondary` (604800), each with `used_percent` and `reset_at` in Unix seconds. The plan-usage footer was reported working, with no detail recorded.
 
@@ -632,6 +632,71 @@ Through `claude-agent` (connected with `OPENCODE_CLAUDE_PATH` set to that wrappe
 ```
 
 What the `claude` kit's credentials file and variables hold wasn't captured (that step of the check failed). The small file and the failed refresh suggest it holds a stand-in that sbx's proxy swaps for the real token only in a `claude` sandbox. So in an `opencode` sandbox, `claude` needs its own `claude auth login` (see [Claude in an `opencode` sandbox](#claude-in-an-opencode-sandbox)).
+
+## OpenCode in its kit (#103)
+
+From host check #103: sbx 0.55.0 on Windows, OpenCode 2.4.5 (already the newest 2.x, so setup updated nothing), the wrapper at d875927, with the secrets below. A probe sandbox ran `sandbox/setup.sh` as the wrapper does, then one `opencode run` turn per check.
+
+```
+❯ sbx secret ls
+SCOPE                                   TYPE      NAME        SECRET
+(global)                                service   github      (stored)
+claude-mikewashere-blog-c0a307ea-fry4   service   github      (stored)
+(global)                                service   anthropic   (oauth configured)
+(global)                                service   openai      (oauth configured)
+```
+
+The wrappers pass OpenCode's setup the global rows and the rows scoped to its sandbox, as `SBX_SECRETS=github,anthropic:oauth,openai:oauth`. That a `google`, `groq`, `openrouter` or `xai` secret is named after OpenCode's provider id isn't captured: none was stored.
+
+### Providers: only a stored secret works
+
+The kit sets a stand-in key for six providers, and OpenCode keeps OAuth of its own for two:
+
+```
+❯ opencode auth list
+Anthropic       ANTHROPIC_API_KEY           environment
+GitHub Copilot  OAuth                       stored
+Google          GOOGLE_GENERATIVE_AI_API_KEYenvironment
+Groq            GROQ_API_KEY                environment
+OpenAI          OAuth                       stored
+OpenAI          OPENAI_API_KEY              environment
+OpenRouter      OPENROUTER_API_KEY          environment
+xAI             XAI_API_KEY                 environment
+```
+
+With the subscription on, `Claude Agent  Claude Agent  stored` is listed too. `opencode models` listed 17 anthropic, 18 google, 7 groq, 20 openai, 12 opencode, 335 openrouter and 7 xai models (plus 1 ollama). One `opencode run -m <model> --format json "Reply with the single word: pong"` each:
+
+| Provider | Model | Result |
+|---|---|---|
+| anthropic | `claude-fable-5-2-fast` | `provider.auth` 401 `invalid x-api-key` |
+| google | `gemini-2.5-flash-lite` | 400 `API key not valid. Please pass a valid API key.` |
+| groq | `allam-2-7b` | 401 `Invalid API Key` |
+| openrouter | `aion-labs/aion-3.0-mini` | 401 `Missing Authentication header` |
+| xai | `grok-4.20-0309-non-reasoning` | 400 `Incorrect API key provided.` |
+| openai | `gpt-5.6-luna-fast` | `pong` in 2 s (the `openai` OAuth secret) |
+| opencode | `deepseek-v4.1-flash-free` | `pong` in 1 s (free, no sign-in) |
+
+So the proxy swaps in a real key only for a provider with a secret, and the `anthropic` `(oauth configured)` secret is no key outside a `claude` sandbox (see [sbx's stored Claude sign-in](#sbxs-stored-claude-sign-in-in-an-opencode-sandbox)). The kit's `opencode.json` sets no `model`. A plugin's `generate.text` with no model failed with `Missing Authentication header`, so OpenCode's own default was on one of the broken providers. Setup therefore writes `disabled_providers` for each stand-in provider without a usable secret, and sets a default model (README: "OpenCode's model and providers"). OpenCode's docs mark `disabled_providers` deprecated in favour of `policies` (`provider.use`); that it still hides a provider in 2.4.5 isn't captured. Neither are OpenCode's docs clear on where the TUI keeps the last model picked, so the wrappers carry none to the next sandbox.
+
+The TUI takes no `-m`: `opencode -m <model>` fails with `Unrecognized flag: -m`. Only `opencode run` has it. Switching with `/models` in the TUI works.
+
+### Sessions
+
+`opencode session list --format json` gives `id`, `title` (missing until one is made), `updated` and `created` in milliseconds, `projectId` and `directory`, and lists only the sessions of the folder it runs in (`[]` in `/tmp`). `session export <id>` prints `{info, messages}`, with `info.time.updated` equal to the list's `updated`. `session import <file> --directory <dir>` puts the session in `<dir>` only, prints `Imported session: <id>`, and for a session already there prints `Session already exists` and exits 0, but sets its `updated` to the time of the import. A turn that used the task tool left no child session id in the parent's export.
+
+Through the wrapper, `opencode run` saved one session file on exit, and the user saw save on exit and `opencode -c` resume work in the TUI by hand. A kept sandbox whose save failed (the TUI run in this check) is still being diagnosed.
+
+### Plugins
+
+A local `.ts` plugin in `~/.config/opencode/plugins/` loads under the kit, once per OpenCode instance: 9 loads in one check, each from `cwd` `/home/agent`. `ctx.location` is per instance: `{directory, workspaceID, project: {id, directory, canonical}}`, the project folder for most, but `/tmp` and `/tmp/oc-other` for instances that had served sessions there. So the rm guard reads the project from a file setup writes, `~/.config/opencode/agent-sandbox-project`, before `ctx.location.directory`.
+
+- **rm guard:** `rm -rf victim-guard` (a repo at the project's top) was blocked. The thrown message is the tool's `error`, the model quoted its `! rm -rf <path>` advice, and the user saw the block and ran the advice with `!` in the TUI. Without `python3` a recursive rm was refused with the `python3 is missing` message. The check's "outside the project" turn ran `rm -rf /tmp/oc-free .`, the prompt's closing ` .` included; it was blocked for deleting `.`, the project folder, which is right.
+- **Approval judge:** the `evaluate` hook fires under the kit. On `openai/gpt-5.6-luna-fast` it allowed an edit, asked for `git push` and a global git config change, and denied a force-push to `main` and deleting a remote branch, each in 5 to 8 s. The user saw its approval prompt in the TUI.
+- **Plan usage:** events arrive as `{type, data}` (`session.created`, `session.step.started`, `session.step.ended`). An openai turn has no `data.native.rateLimit`. `integration.connection` for openai is `{type: "credential", method: "oauth"}` and resolves to `{type: "oauth", refresh, access, expires}` with no account id, and `wham/usage` with that stand-in answers HTTP 200. The user saw the footer in the TUI.
+
+### Ollama
+
+The provider setup writes is listed (`ollama/<model>` in `opencode models`). A model the server runs at 4096 tokens fails: OpenCode's compaction ran a `subagent` call to summarize and failed with `compaction.failed: Compaction summary did not match the required template`, and the turn never answered. Setup now warns about any model under 16384. A Windows `netsh interface portproxy` forward listening on IPv4 `127.0.0.1:11435` only is reached as `host.docker.internal:11435` (HTTP 200): the proxy falls back from `[::1]`.
 
 ## A host service through `host.docker.internal` (Ollama)
 
