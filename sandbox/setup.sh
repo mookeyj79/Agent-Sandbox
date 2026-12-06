@@ -758,12 +758,19 @@ install_as_root_if_needed() {
         { sudo mkdir -p "$(dirname "$2")" && sudo install -m 755 "$1" "$2"; }
 }
 
-# claude in ~/.local/bin (where its own installer puts it, so `claude update` can replace it),
-# from the cache, else from the installer (about 50 s), and on PATH through the bin folder.
+# claude in ~/.local/bin, from the cache, else from the installer (about 50 s), and on PATH through
+# the bin folder. The cached binary goes in as the native installer lays it out, a link in
+# ~/.local/bin to ~/.local/share/claude/versions/<version>: `claude update` leaves a plain file
+# there alone (docs/sbx-cli.md), so the cache would never move on.
 install_subscription_claude() {
     local own="$HOME/.local/bin/claude" bin="${AGENT_SANDBOX_BIN_DIR:-/usr/local/bin}"
+    local versions="${XDG_DATA_HOME:-$HOME/.local/share}/claude/versions" v
     if [ -f "$stage/claude-subscription/claude" ]; then
-        mkdir -p "$(dirname "$own")" && rm -f "$own" && cp "$stage/claude-subscription/claude" "$own" && chmod 755 "$own" || return 1
+        v="$("$stage/claude-subscription/claude" --version 2>/dev/null)" && v="${v%% *}"
+        case "$v" in ""|*[!0-9A-Za-z.+-]*) v=cached ;; esac
+        mkdir -p "$(dirname "$own")" "$versions" && rm -f "$own" "$versions/$v" &&
+            cp "$stage/claude-subscription/claude" "$versions/$v" && chmod 755 "$versions/$v" &&
+            ln -s "$versions/$v" "$own" || return 1
     else
         echo "agent-sandbox: installing Claude Code for OpenCode's claude-agent (once; later sandboxes reuse it)" >&2
         curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1
@@ -817,7 +824,8 @@ prepare_claude_subscription() {
     [ "$method" = claude.ai ] || echo claude-login-needed
 }
 
-# For close: the live Claude login and a claude that changed since the cache, in
+# For close: the live Claude login and a claude that changed since the cache (the version
+# ~/.local/bin/claude links to, which `claude update` moves), in
 # claude-subscription-out/ (made even when empty, so the wrapper can tell a failed copy from
 # nothing to keep). Nothing when prepare didn't turn the subscription on.
 save_claude_subscription() {

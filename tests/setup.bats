@@ -703,7 +703,10 @@ run_opencode() {
     echo '{"theme":"keep-me"}' > "$oc/opencode.json"
     cached_claude
     run_opencode =1 > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
-    cmp "$stage/claude-subscription/claude" "$HOME/.local/bin/claude"
+    # Installed as the native installer does, so `claude update` can replace it: a link in
+    # ~/.local/bin to the version under ~/.local/share/claude/versions.
+    [ "$(readlink "$HOME/.local/bin/claude")" = "$HOME/.local/share/claude/versions/2.1.337" ]
+    cmp "$stage/claude-subscription/claude" "$HOME/.local/share/claude/versions/2.1.337"
     [ "$("$sub_bin/claude" --version)" = "2.1.337 (Claude Code)" ]
     # The wrapper drops the kit's key, so claude runs on the login, not the key.
     grep -q 'env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN' "$sub_bin/claude-subscription"
@@ -762,7 +765,10 @@ SH
     [ ! -e "$stage/out/.credentials.json" ]
     # The same claude as the cache isn't copied out again; an updated one is.
     [ ! -e "$stage/claude-subscription-out/claude" ]
-    printf '#!/bin/sh\necho updated\n' > "$HOME/.local/bin/claude"
+    # As `claude update` leaves it: a new version, and the link moved to it.
+    printf '#!/bin/sh\necho updated\n' > "$HOME/.local/share/claude/versions/2.1.400"
+    chmod 755 "$HOME/.local/share/claude/versions/2.1.400"
+    ln -sf "$HOME/.local/share/claude/versions/2.1.400" "$HOME/.local/bin/claude"
     bash "$stage/setup.sh" --agent opencode --save
     [ "$("$stage/claude-subscription-out/claude")" = updated ]
 }
