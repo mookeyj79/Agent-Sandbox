@@ -112,14 +112,14 @@ The install signs you in to no agent. Each agent signs in once, and sbx keeps th
 | Claude Code | Run `/login` inside Claude in the first sandbox. To use an API key instead, run `sbx secret set anthropic` on the host. |
 | OpenCode | On the host, before the first `opencode` run: `sbx secret set openai --oauth` to sign in with ChatGPT, or `sbx secret set openai` for an OpenAI API key. Without it, OpenCode starts signed out. |
 | Codex | On the host: `sbx secret set openai --oauth` for a ChatGPT plan, or `sbx secret set openai` for an API key. |
-| Copilot | It should use the GitHub sign-in the install stored. Your GitHub account needs Copilot access. |
+| Copilot | It uses the GitHub sign-in the install stored. Your GitHub account needs Copilot access. |
 | Cursor | On the host: `sbx secret set cursor` with a Cursor API key, or sign in when Cursor asks in the first sandbox. |
 | Devin | Sign in when Devin asks in the first sandbox, by opening the URL it prints. |
 | Docker Agent | On the host, an API key for the model provider, such as `sbx secret set anthropic` or `sbx secret set openai`. A Claude subscription doesn't work. |
 | Droid | On the host: `sbx secret set droid` with a Factory API key, or sign in when Droid asks in the first sandbox. |
 | Kiro | A device sign-in inside the sandbox (`kiro-cli login`). sbx keeps no Kiro sign-in, and the sandbox is deleted on exit, so expect to sign in at every start. |
 
-The Codex, Copilot, Cursor, Devin, Docker Agent, Droid and Kiro sign-ins haven't been tried on a real install yet. If one doesn't work as described, please [open an issue](https://github.com/mookeyj79/Agent-Sandbox/issues).
+The Cursor, Devin, Docker Agent, Droid and Kiro sign-ins haven't been tried on a real install yet. If one doesn't work as described, please [open an issue](https://github.com/mookeyj79/Agent-Sandbox/issues).
 
 ### Choosing agents
 
