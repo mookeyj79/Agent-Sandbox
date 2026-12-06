@@ -162,9 +162,10 @@ function Invoke-AgentSandboxSkillPrune {
 function Invoke-AgentSandboxImagePrune {
     # Image cleanup: sbx keeps every image it has pulled, and never deletes one, so a new
     # sbx/claude image every few days adds up to tens of GB (docs/sbx-cli.md). Once a day, remove
-    # each image no sandbox uses, running or stopped. Called just after this window's sandbox is
-    # created, so the image it runs on is in use and kept; otherwise a run with no other sandbox
-    # would remove the current image and the next one would download it again.
+    # each image no sandbox uses, running or stopped, unless it is its repository's newest: each
+    # agent's kit (sbx/claude, sbx/opencode, ...) keeps its latest image, so starting another agent
+    # never pulls it again. Called just after this window's sandbox is created, so the image it
+    # runs on is in use and kept.
     # State in $script:AgentSandboxStateDir: .agent-sandbox-images-pruned (time of the last cleanup).
     $stamp = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-images-pruned'
     if ((Test-Path $stamp) -and (Get-Item $stamp -Force).LastWriteTime -gt (Get-Date).AddHours(-24)) { return }
@@ -180,21 +181,49 @@ function Invoke-AgentSandboxImagePrune {
     }
 }
 
+function Get-AgentSandboxImageAge {
+    # Seconds in a CREATED age of `sbx df --verbose`, such as 3h or 2w; 0 (new) if unreadable.
+    param([string]$Created)
+    if ($Created -notmatch '^([0-9]+)(s|m|h|d|w|mo|y)$') { return [long]0 }
+    $unit = @{ s = 1; m = 60; h = 3600; d = 86400; w = 604800; mo = 2592000; y = 31536000 }[$Matches[2]]
+    [long]$Matches[1] * $unit
+}
+
 function Get-AgentSandboxUnusedImage {
-    # Image IDs no sandbox uses, from the Images table of `sbx df --verbose`:
+    # Image IDs to remove, from the Images table of `sbx df --verbose`:
     # REPOSITORY TAG IMAGE-ID CREATED SIZE SHARED-SIZE UNIQUE-SIZE CONTAINERS. One image can show
-    # on several rows (a tag and an untagged one); it's in use if any of them has containers.
+    # on several rows (a tag and an untagged one, as sandbox-kit-assembled and the kit's
+    # sbx/<agent>); it's in use if any of them has containers. An image counts in each of its
+    # repositories but sandbox-kit-assembled, which every agent's kit shares, unless that is its
+    # only one. It is kept if in use, or if no image in one of its repositories is newer by
+    # CREATED. Read the way the bash wrapper reads it.
     $on = $false
     $used = @{}
-    $seen = [Collections.Generic.List[string]]::new()
+    $age = @{}
+    $repos = @{}
+    $kit = @{}
+    $order = [Collections.Generic.List[string]]::new()
     foreach ($line in @(& sbx df --verbose 2>$null)) {
         if ($line -match 'Images space usage') { $on = $true; continue }
         if ($line -match 'space usage') { $on = $false; continue }
         $f = -split $line
         if (-not $on -or $f.Count -lt 8 -or $f[2] -notmatch '^[0-9a-f]+$' -or $f[-1] -notmatch '^[0-9]+$') { continue }
-        if ([int]$f[-1] -gt 0) { $used[$f[2]] = $true } elseif (-not $seen.Contains($f[2])) { $seen.Add($f[2]) }
+        $id = $f[2]
+        if (-not $age.ContainsKey($id)) { $order.Add($id); $age[$id] = Get-AgentSandboxImageAge $f[3]; $repos[$id] = @() }
+        if ([int]$f[-1] -gt 0) { $used[$id] = $true }
+        if ($f[0] -match 'sandbox-kit-assembled$') { $kit[$id] = $f[0] } else { $repos[$id] += $f[0] }
     }
-    $seen | Where-Object { -not $used.ContainsKey($_) }
+    $newest = @{}
+    foreach ($id in $order) {
+        if (-not $repos[$id]) { $repos[$id] = @($kit[$id]) }
+        foreach ($r in $repos[$id]) {
+            if (-not $newest.ContainsKey($r) -or $age[$id] -lt $newest[$r]) { $newest[$r] = $age[$id] }
+        }
+    }
+    foreach ($id in $order) {
+        if ($used.ContainsKey($id)) { continue }
+        if (-not @($repos[$id] | Where-Object { $age[$id] -eq $newest[$_] })) { $id }
+    }
 }
 
 function Add-AgentSandboxSkill {

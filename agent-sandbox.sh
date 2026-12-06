@@ -578,9 +578,10 @@ EOF
 
 # Image cleanup: sbx keeps every image it has pulled, and never deletes one, so a new sbx/claude
 # image every few days adds up to tens of GB (docs/sbx-cli.md). Once a day, remove each image
-# no sandbox uses, running or stopped. Called just after this window's sandbox is created, so the
-# image it runs on is in use and kept; otherwise a run with no other sandbox would remove the
-# current image and the next one would download it again.
+# no sandbox uses, running or stopped, unless it is its repository's newest: each agent's kit
+# (sbx/claude, sbx/opencode, ...) keeps its latest image, so starting another agent never pulls
+# it again. Called just after this window's sandbox is created, so the image it runs on is in use
+# and kept.
 # State in $HOME: .agent-sandbox-images-pruned (time of the last cleanup).
 _agent_sandbox_prune_images() {
     local stamp="$HOME/.agent-sandbox-images-pruned" ids id n
@@ -598,18 +599,52 @@ $ids
 EOF
 }
 
-# Image IDs no sandbox uses, one per line, from the Images table of `sbx df --verbose`:
+# Image IDs to remove, one per line, from the Images table of `sbx df --verbose`:
 # REPOSITORY TAG IMAGE-ID CREATED SIZE SHARED-SIZE UNIQUE-SIZE CONTAINERS. One image can show on
-# several rows (a tag and an untagged one); it's in use if any of them has containers.
+# several rows (a tag and an untagged one, as sandbox-kit-assembled and the kit's sbx/<agent>);
+# it's in use if any of them has containers. An image counts in each of its repositories but
+# sandbox-kit-assembled, which every agent's kit shares, unless that is its only one. It is kept
+# if in use, or if no image in one of its repositories is newer by CREATED (an age such as 3h or
+# 2w; one that can't be read counts as new).
 _agent_sandbox_unused_images() {
     sbx df --verbose </dev/null 2>/dev/null | awk '
+        function age(t,   n, u) {
+            if (!match(t, /^[0-9]+/)) return 0
+            n = substr(t, 1, RLENGTH); u = substr(t, RLENGTH + 1)
+            if (u == "s") return n
+            if (u == "m") return n * 60
+            if (u == "h") return n * 3600
+            if (u == "d") return n * 86400
+            if (u == "w") return n * 604800
+            if (u == "mo") return n * 2592000
+            if (u == "y") return n * 31536000
+            return 0
+        }
         /Images space usage/ { on = 1; next }
         /space usage/        { on = 0 }
         on && NF >= 8 && $3 ~ /^[0-9a-f]+$/ && $NF ~ /^[0-9]+$/ {
-            if ($NF > 0) used[$3] = 1
-            else if (!($3 in seen)) { seen[$3] = 1; order[++n] = $3 }
+            id = $3
+            if (!(id in old)) { order[++n] = id; old[id] = age($4) }
+            if ($NF > 0) used[id] = 1
+            if ($1 ~ /sandbox-kit-assembled$/) kit[id] = $1
+            else repos[id] = repos[id] SUBSEP $1
         }
-        END { for (i = 1; i <= n; i++) if (!(order[i] in used)) print order[i] }'
+        END {
+            for (i = 1; i <= n; i++) {
+                id = order[i]
+                if (!(id in repos)) repos[id] = SUBSEP kit[id]
+                k = split(substr(repos[id], 2), r, SUBSEP)
+                for (j = 1; j <= k; j++) if (!(r[j] in newest) || old[id] < newest[r[j]]) newest[r[j]] = old[id]
+            }
+            for (i = 1; i <= n; i++) {
+                id = order[i]
+                if (id in used) continue
+                keep = 0
+                k = split(substr(repos[id], 2), r, SUBSEP)
+                for (j = 1; j <= k; j++) if (old[id] == newest[r[j]]) keep = 1
+                if (!keep) print id
+            }
+        }'
 }
 
 _agent_sandbox_main() {

@@ -33,7 +33,7 @@ All state lives under $FAKE_SBX_DIR:
   prepare-says               what preparing with sandbox/setup.sh prints on stdout (default: nothing)
   ls-plain                   if present, `sbx ls` prints statuses without the leading dot
   images                     the Images table rows for `sbx df --verbose`, one per line:
-                               <repository> <tag> <image id> <containers>
+                               <repository> <tag> <image id> <containers> [<created>, default 2w]
   image-<id>                 if it says fail, `sbx template rm <id>` fails
   version                    what `sbx version` prints (default: v0.54.1 and a commit)
   signed-in                  if present, sbx diagnose reports you signed in; `sbx login` creates it
@@ -181,8 +181,9 @@ def cmd_df(args):
     print("\n  Images space usage")
     print("  REPOSITORY                                TAG                IMAGE ID       CREATED   SIZE      SHARED SIZE   UNIQUE SIZE   CONTAINERS")
     for line in read(os.path.join(STATE, "images")).splitlines():
-        repo, tag, image, containers = line.split()
-        print(f"  {repo:<41} {tag:<18} {image:<14} 2w        unknown   25.05kB       unknown       {containers}")
+        repo, tag, image, containers, *created = line.split()
+        created = created[0] if created else "2w"
+        print(f"  {repo:<41} {tag:<18} {image:<14} {created:<9} unknown   25.05kB       unknown       {containers}")
     print("\n  Containers space usage")
     print("  CONTAINER ID   IMAGE                                    LOCAL VOLUMES   SIZE      CREATED   STATUS    NAMES")
     print("  26fd3c64ec27   sandbox-kit-assembled:8c076eb8c89a6a0d   1               1.332GB   16m       running   x")

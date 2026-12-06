@@ -166,7 +166,7 @@ Each sandbox has two sparse disk files, sized at their maximum: a 20 GB writable
   Removed template fd56087ae3f3
 ```
 
-Removing the image ID removes all of its rows. Once a day the wrappers remove every image whose rows all show 0 containers, just after creating their own sandbox, so the image it runs on is in use. sbx has no command of its own to prune images.
+Removing the image ID removes all of its rows. Once a day the wrappers remove every image whose rows all show 0 containers and that is not the newest (by CREATED) of one of its repositories, just after creating their own sandbox, so the image it runs on is in use. `sandbox-kit-assembled` is shared by every kit, so it counts only for an image with no other repository. Keeping each kit's newest image matters with several agents: a start whose kit image was removed shows `image — pulling…` and took 5 minutes or more on the host. sbx has no command of its own to prune images.
 
 `sbx prune` removes only **stopped sandboxes**, never images. `--dry-run` lists them, `--force` skips the confirmation, and `--filter until=<RFC 3339 | Unix time | Go duration>` keeps sandboxes stopped more recently. It also deletes secrets scoped to each pruned sandbox.
 
