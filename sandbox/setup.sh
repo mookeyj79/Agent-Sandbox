@@ -21,8 +21,9 @@
 #        bash setup.sh --template               in the wrappers' template sandbox: install the
 #                                              tooling, then delete this staging folder and
 #                                              setup's work folder, so the template saved from
-#                                              the sandbox holds only the tooling. Fails if
-#                                              any tool didn't install.
+#                                              the sandbox holds only the tooling. The
+#                                              install's output goes to stderr. Fails if any
+#                                              tool didn't install.
 #
 # Progress and warnings go to stderr. stdout carries requests to the wrapper, one per line:
 #   claude-login-needed   OpenCode's Claude subscription is on but claude isn't logged in; the
@@ -1006,11 +1007,9 @@ if [ "${1:-}" = --install-tools ]; then
     exit 0
 fi
 if [ "${1:-}" = --template ]; then
-    install_tools > "$tools_log" 2>&1
-    if [ "$(tail -n 1 "$tools_log")" != "exit status 0" ]; then
-        echo "agent-sandbox: $(tail -n 1 "$tools_log" | sed 's/^exit status 1: //'). Log: $tools_log" >&2
-        exit 1
-    fi
+    # The install's output goes to stderr too: the wrapper keeps it, as the sandbox is removed.
+    install_tools 2>&1 | tee "$tools_log" >&2
+    [ "$(tail -n 1 "$tools_log")" = "exit status 0" ] || exit 1
     # Every sandbox made from the template starts with this disk: the wrapper copies sandbox/ to
     # a staging path that must not exist yet, and nothing of setup's should carry over.
     rm -rf "$work"

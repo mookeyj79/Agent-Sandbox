@@ -584,7 +584,7 @@ _agent_sandbox_template_current() {
 }
 
 # Pass on the warning agent $1's last template build left, once.
-_agent_sandbox_template_said() {
+_agent_sandbox_template_warning() {
     local f
     f="$(_agent_sandbox_template_dir)/$1.warning"
     [ -f "$f" ] || return 0
@@ -615,10 +615,11 @@ _agent_sandbox_template_build() {
     local id="$1" kit="$2" dir prep tag out why=""
     dir="$(_agent_sandbox_template_dir)"
     mkdir -p "$dir" || return 1
-    if ! mkdir "$dir/$id.lock" 2>/dev/null; then
-        [ -n "$(find "$dir/$id.lock" -maxdepth 0 -mmin +60 2>/dev/null)" ] || return 0
-        rm -rf "$dir/$id.lock"
-        mkdir "$dir/$id.lock" 2>/dev/null || return 0
+    # The lock is a file made only if it doesn't exist (noclobber), as the PowerShell wrapper's.
+    if ! (set -C; : > "$dir/$id.lock") 2>/dev/null; then
+        [ -n "$(find "$dir/$id.lock" -mmin +60 2>/dev/null)" ] || return 0
+        rm -f "$dir/$id.lock"
+        (set -C; : > "$dir/$id.lock") 2>/dev/null || return 0
     fi
     # Not a session sandbox's name, so the sweep never takes it for one.
     prep="agent-sandbox-template-$id"
@@ -643,22 +644,28 @@ _agent_sandbox_template_build() {
     if [ -z "$why" ]; then
         printf '%s\n' "$tag" > "$dir/$id.tmp" && mv -f "$dir/$id.tmp" "$dir/$id"
         rm -f "$dir/$id.warning"
-        _agent_sandbox_template_remove_old "$id" "$tag"
+        _agent_sandbox_template_prune "$id" "$tag"
     else
         echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't build $id's template ($why failed), so $id sandboxes still install their tooling at each start. The next $id start tries again." > "$dir/$id.warning"
     fi
-    rmdir "$dir/$id.lock" 2>/dev/null
+    rm -f "$dir/$id.lock"
     return 0
 }
 
-# Remove agent $1's templates other than $2 (repository:tag) by image ID, as removing a tag
-# leaves the image behind under sandbox-kit-assembled (docs/sbx-cli.md). An image still in use
-# stays; the daily image prune removes it later, as it isn't its repository's newest.
-_agent_sandbox_template_remove_old() {
+# Remove agent $1's templates other than $2 (repository:tag) that no sandbox uses, from the
+# Images table of `sbx df --verbose` (see _agent_sandbox_unused_images), by image ID, as
+# removing a tag leaves the image behind under sandbox-kit-assembled (docs/sbx-cli.md). One in
+# use stays; the daily image prune removes it later, as it isn't its repository's newest.
+_agent_sandbox_template_prune() {
     local image
-    sbx template ls </dev/null 2>/dev/null | tr -d '\r' | awk -v repo="agent-sandbox-$1" -v keep="${2##*:}" '
-        ($1 == repo || $1 ~ ("/" repo "$")) && NF >= 3 { if ($2 == keep) kept[$3] = 1; else old[$3] = 1 }
-        END { for (i in old) if (!(i in kept)) print i }' |
+    sbx df --verbose </dev/null 2>/dev/null | tr -d '\r' | awk -v repo="agent-sandbox-$1" -v keep="${2##*:}" '
+        /Images space usage/ { on = 1; next }
+        /space usage/        { on = 0 }
+        on && NF >= 8 && $3 ~ /^[0-9a-f]+$/ && $NF ~ /^[0-9]+$/ {
+            if ($NF > 0) used[$3] = 1
+            if ($1 == repo || $1 ~ ("/" repo "$")) { if ($2 == keep) used[$3] = 1; else old[$3] = 1 }
+        }
+        END { for (i in old) if (!(i in used)) print i }' |
     while IFS= read -r image; do
         sbx template rm --force --no-input "$image" </dev/null >/dev/null 2>&1 || :
     done
@@ -688,10 +695,10 @@ _agent_sandbox_main() {
     fi
 
     echo "$_AGENT_SANDBOX_TAG: starting $name" >&2
-    _agent_sandbox_template_said "$id"
+    _agent_sandbox_template_warning "$id"
     # From the agent's template if it has one for the kit sbx resolves now; else the normal way,
-    # after which the template is rebuilt (rebuild holds that start's kit).
-    local tag="" kit rebuild=""
+    # after which the template is rebuilt (rebuild_kit holds that start's kit).
+    local tag="" kit rebuild_kit=""
     _agent_sandbox_template_on && tag="$(_agent_sandbox_template_current "$id")"
     if [ -n "$tag" ]; then
         if out="$(sbx create --no-input --name "$name" -t "$tag" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
@@ -702,6 +709,8 @@ _agent_sandbox_main() {
                 tag=""
             fi
         else
+            # A workspace sbx refuses fails the kit's create too, which says why.
+            [[ "$out" == *"overlaps Sandboxes configuration"* ]] ||
             echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't create $name from template $tag, so it starts from $id's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(printf '%s' "$out" | tr -d '\r' | grep . | tail -n 1)" >&2
             sbx rm --force "$name" >/dev/null 2>&1
             tag=""
@@ -723,7 +732,7 @@ _agent_sandbox_main() {
             return 1
         fi
     fi
-    [ -n "$tag" ] || rebuild="$(_agent_sandbox_kit_of "$out")"
+    [ -n "$tag" ] || rebuild_kit="$(_agent_sandbox_kit_of "$out")"
 
     # shellcheck disable=SC2064  # expand $name now: it's local and gone by the time the trap runs
     trap "echo 'agent-sandbox: saving history and removing $name' >&2; _agent_sandbox_close '$name'" EXIT
@@ -732,7 +741,7 @@ _agent_sandbox_main() {
     _agent_sandbox_prune_images
     _agent_sandbox_prepare "$name" || return 1
     # After setup, so the build's install doesn't slow this one's.
-    _agent_sandbox_template_rebuild "$id" "$rebuild"
+    _agent_sandbox_template_rebuild "$id" "$rebuild_kit"
 
     # `sbx exec`, not `sbx run`: run always adds --dangerously-skip-permissions, which overrides
     # the permission mode set in settings.json. exec runs exactly the command we give it.

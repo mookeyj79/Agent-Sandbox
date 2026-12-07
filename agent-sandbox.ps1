@@ -557,7 +557,7 @@ function Get-AgentSandboxTemplateCurrent {
     if (Test-Path $f -PathType Leaf) { "$(Get-Content -Raw $f)".Trim() } else { $null }
 }
 
-function Write-AgentSandboxTemplateSaid {
+function Write-AgentSandboxTemplateWarning {
     # Pass on the warning the agent's last template build left, once.
     param([string]$Agent)
     $f = Join-Path (Get-AgentSandboxTemplateDir) "$Agent.warning"
@@ -592,11 +592,11 @@ function Invoke-AgentSandboxTemplateBuild {
     $dir = Get-AgentSandboxTemplateDir
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $lock = Join-Path $dir "$Agent.lock"
-    if (Test-Path $lock) {
-        if ((Get-Item $lock -Force).LastWriteTime -gt (Get-Date).AddHours(-1)) { return }
-        Remove-Item $lock -Recurse -Force -ErrorAction SilentlyContinue
+    # The lock is a file made only if it doesn't exist (CreateNew), as the bash wrapper's.
+    if ((Test-Path $lock) -and (Get-Item $lock -Force).LastWriteTime -lt (Get-Date).AddHours(-1)) {
+        Remove-Item $lock -Force -ErrorAction SilentlyContinue
     }
-    try { [IO.Directory]::CreateDirectory($lock) | Out-Null } catch { return }
+    try { [IO.File]::Open($lock, [IO.FileMode]::CreateNew).Dispose() } catch { return }
     # Not a session sandbox's name, so the sweep never takes it for one.
     $prep = "agent-sandbox-template-$Agent"
     $why = $null
@@ -637,26 +637,32 @@ function Invoke-AgentSandboxTemplateBuild {
         }
     }
     finally {
-        Remove-Item $lock -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $lock -Force -ErrorAction SilentlyContinue
     }
 }
 
 function Invoke-AgentSandboxTemplatePrune {
-    # Remove the agent's templates other than $Tag (repository:tag) by image ID, as removing a
-    # tag leaves the image behind under sandbox-kit-assembled (docs/sbx-cli.md). An image still in
-    # use stays; the daily image prune removes it later, as it isn't its repository's newest.
+    # Remove the agent's templates other than $Tag (repository:tag) that no sandbox uses, from
+    # the Images table of `sbx df --verbose` (see Get-AgentSandboxUnusedImage), by image ID, as
+    # removing a tag leaves the image behind under sandbox-kit-assembled (docs/sbx-cli.md). One
+    # in use stays; the daily image prune removes it later, as it isn't its repository's newest.
     param([string]$Agent, [string]$Tag)
     $repo = "agent-sandbox-$Agent"
     $keep = ($Tag -split ':')[-1]
-    $kept = @{}
+    $on = $false
+    $used = @{}
     $old = [Collections.Generic.List[string]]::new()
-    foreach ($line in @(& sbx template ls 2>$null)) {
-        $f = -split "$line"
-        if ($f.Count -lt 3 -or ($f[0] -cne $repo -and -not $f[0].EndsWith("/$repo"))) { continue }
-        if ($f[1] -ceq $keep) { $kept[$f[2]] = $true } elseif (-not $old.Contains($f[2])) { $old.Add($f[2]) }
+    foreach ($line in @(& sbx df --verbose 2>$null)) {
+        if ($line -match 'Images space usage') { $on = $true; continue }
+        if ($line -match 'space usage') { $on = $false; continue }
+        $f = -split $line
+        if (-not $on -or $f.Count -lt 8 -or $f[2] -notmatch '^[0-9a-f]+$' -or $f[-1] -notmatch '^[0-9]+$') { continue }
+        if ([int]$f[-1] -gt 0) { $used[$f[2]] = $true }
+        if ($f[0] -cne $repo -and -not $f[0].EndsWith("/$repo")) { continue }
+        if ($f[1] -ceq $keep) { $used[$f[2]] = $true } elseif (-not $old.Contains($f[2])) { $old.Add($f[2]) }
     }
     foreach ($image in $old) {
-        if (-not $kept.ContainsKey($image)) { & sbx template rm --force --no-input $image *> $null }
+        if (-not $used.ContainsKey($image)) { & sbx template rm --force --no-input $image *> $null }
     }
     $global:LASTEXITCODE = 0
 }
@@ -741,11 +747,11 @@ function Invoke-AgentSandbox {
     }
 
     Write-Host "$($script:AgentSandboxTag): starting $name" -ForegroundColor DarkGray
-    Write-AgentSandboxTemplateSaid $Agent
+    Write-AgentSandboxTemplateWarning $Agent
     # From the agent's template if it has one for the kit sbx resolves now; else the normal way,
-    # after which the template is rebuilt ($rebuild holds that start's kit).
+    # after which the template is rebuilt ($rebuildKit holds that start's kit).
     $tag = if (Test-AgentSandboxTemplateOn) { Get-AgentSandboxTemplateCurrent $Agent } else { $null }
-    $rebuild = $null
+    $rebuildKit = $null
     if ($tag) {
         $out = & sbx create --no-input --name $name -t $tag $Agent $path @mounts 2>&1
         if ($LASTEXITCODE -eq 0) {
@@ -757,8 +763,10 @@ function Invoke-AgentSandbox {
             }
         }
         else {
+            # A workspace sbx refuses fails the kit's create too, which says why.
+            $refused = ($out | Out-String) -match 'overlaps Sandboxes configuration'
             $said = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-            Write-Host "$($script:AgentSandboxTag): WARNING: couldn't create $name from template $tag, so it starts from $Agent's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(if ($said) { $said[-1] })" -ForegroundColor Yellow
+            if (-not $refused) { Write-Host "$($script:AgentSandboxTag): WARNING: couldn't create $name from template $tag, so it starts from $Agent's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(if ($said) { $said[-1] })" -ForegroundColor Yellow }
             & sbx rm --force $name *> $null
             $tag = $null
         }
@@ -777,13 +785,13 @@ function Invoke-AgentSandbox {
         $out = & sbx create --no-input --name $name $Agent $path 2>&1
     }
     if ($LASTEXITCODE -ne 0) { $out | Write-Host; return }
-    if (-not $tag) { $rebuild = Get-AgentSandboxKit $out }
+    if (-not $tag) { $rebuildKit = Get-AgentSandboxKit $out }
 
     try {
         Invoke-AgentSandboxImagePrune
         if (-not (Initialize-AgentSandbox $name)) { return }
         # After setup, so the build's install doesn't slow this one's.
-        Invoke-AgentSandboxTemplateRebuild $Agent $rebuild
+        Invoke-AgentSandboxTemplateRebuild $Agent $rebuildKit
 
         # `sbx exec`, not `sbx run`: run always adds --dangerously-skip-permissions, which overrides
         # the permission mode set in settings.json. exec runs exactly the command we give it.

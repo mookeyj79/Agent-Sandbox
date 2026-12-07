@@ -116,16 +116,38 @@ Describe 'templates' {
         Get-SbxCall | Where-Object { $_ -like 'template save*' } | Should -BeNullOrEmpty
         Join-Path $boxes 'agent-sandbox-template-claude' | Should -Not -Exist
         Get-Content -Raw (Join-Path $tdir 'claude.warning') | Should -BeLike "*installing the tooling (log: $(Join-Path $tdir 'claude.log')) failed*"
+        Get-Content -Raw (Join-Path $tdir 'claude.log') | Should -BeLike '*failed to install: prek*'
     }
 
     It "a build already running for the agent isn't started twice; a lock over an hour old is taken over" {
-        $lock = New-Item -ItemType Directory -Force (Join-Path $tdir 'claude.lock')
+        New-Item -ItemType Directory -Force $tdir | Out-Null
+        $lock = New-Item -ItemType File (Join-Path $tdir 'claude.lock')
         agent-sandbox --agent claude 6>$null
         Get-SbxCall | Where-Object { $_ -like '*agent-sandbox-template-*' } | Should -BeNullOrEmpty
         $lock.LastWriteTime = (Get-Date).AddHours(-2)
         agent-sandbox --agent claude 6>$null
         Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
         Join-Path $tdir 'claude.lock' | Should -Not -Exist
+    }
+
+    It "an old template a running sandbox still uses isn't removed" {
+        agent-sandbox --agent claude 6>$null
+        New-FakeSandbox 'other-window' 'running'
+        Set-FakeFile (Join-Path $boxes 'other-window/template') "agent-sandbox-claude:$kit"
+        Set-Content (Join-Path $env:FAKE_SBX_DIR 'kit-claude') '0123456789abcdef0123'
+        Clear-SbxCall
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -like 'template rm*' } | Should -BeNullOrEmpty
+        Get-Template | Sort-Object | Should -Be @('agent-sandbox-claude:0123456789ab', "agent-sandbox-claude:$kit")
+    }
+
+    It "a workspace sbx refuses gives sbx's reason, without a template warning" {
+        agent-sandbox --agent claude 6>$null
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'workspace-sensitive') | Out-Null
+        $said = agent-sandbox --agent claude 6>&1 | Out-String
+        $said | Should -BeLike "*can't be a sandbox workspace*"
+        $said | Should -Not -BeLike '*from template*'
     }
 
     It 'the sweep leaves a stopped prep sandbox alone' {

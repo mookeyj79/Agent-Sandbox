@@ -108,16 +108,38 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
     [ -z "$(calls_matching '^template save')" ]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
     grep -q "installing the tooling (log: $tdir/claude.log) failed" "$tdir/claude.warning"
+    grep -q 'failed to install: prek' "$tdir/claude.log"
 }
 
 @test "a build already running for the agent isn't started twice; a lock over an hour old is taken over" {
-    mkdir -p "$tdir/claude.lock"
+    mkdir -p "$tdir"; touch "$tdir/claude.lock"
     agent-sandbox --agent claude 2>/dev/null
     [ -z "$(calls_matching 'agent-sandbox-template-')" ]
     touch -d '2 hours ago' "$tdir/claude.lock"
     agent-sandbox --agent claude 2>/dev/null
     [ -n "$(calls_matching '^template save ')" ]
     [ ! -e "$tdir/claude.lock" ]
+}
+
+@test "an old template a running sandbox still uses isn't removed" {
+    agent-sandbox --agent claude 2>/dev/null
+    make_sandbox other-window running
+    printf '%s' "agent-sandbox-claude:$kit" > "$FAKE_SBX_DIR/sandboxes/other-window/template"
+    echo 0123456789abcdef0123 > "$FAKE_SBX_DIR/kit-claude"
+    : > "$FAKE_SBX_DIR/calls"
+    agent-sandbox --agent claude 2>/dev/null
+    [ -n "$(calls_matching '^template save ')" ]
+    [ -z "$(calls_matching '^template rm')" ]
+    [ "$(templates | sort)" = $'agent-sandbox-claude:0123456789ab\nagent-sandbox-claude:'"$kit" ]
+}
+
+@test "a workspace sbx refuses gives sbx's reason, without a template warning" {
+    agent-sandbox --agent claude 2>/dev/null
+    touch "$FAKE_SBX_DIR/workspace-sensitive"
+    run agent-sandbox --agent claude
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"can't be a sandbox workspace"* ]]
+    [[ "$output" != *"from template"* ]]
 }
 
 @test "the sweep leaves a stopped prep sandbox alone" {

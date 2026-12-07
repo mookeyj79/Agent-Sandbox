@@ -51,7 +51,8 @@ All state lives under $FAKE_SBX_DIR:
   kit-<agent>                the kit digest `sbx create` prints for <agent> on its Kit: line
                                (default: one fixed digest for every agent)
   templates                  the saved templates, one per line: <repository>:<tag> <image id> <agent>;
-                               `sbx template save` adds one, `sbx template ls` lists them and
+                               `sbx template save` adds one, `sbx template ls` and `sbx df --verbose`
+                               list them (df with the sandboxes made from each) and
                                `sbx template rm <image id or repository:tag>` removes them
   template-create-fails      if present, `sbx create -t` fails, even for a saved template
                              `sbx create -t <tag>` also fails for a tag not in templates
@@ -194,6 +195,12 @@ def cmd_df(args):
         repo, tag, image, containers, *created = line.split()
         created = created[0] if created else "2w"
         print(f"  {repo:<41} {tag:<18} {image:<14} {created:<9} unknown   25.05kB       unknown       {containers}")
+    # Saved templates too, each with the sandboxes created from it.
+    names = sorted(os.listdir(SANDBOXES)) if os.path.isdir(SANDBOXES) else []
+    for tag, image, _ in templates():
+        repo, t = tag.rsplit(":", 1)
+        n = sum(read(os.path.join(SANDBOXES, b, "template")) == tag for b in names)
+        print(f"  {'docker.io/library/' + repo:<41} {t:<18} {image:<14} {'27s':<9} unknown   25.05kB       unknown       {n}")
     print("\n  Containers space usage")
     print("  CONTAINER ID   IMAGE                                    LOCAL VOLUMES   SIZE      CREATED   STATUS    NAMES")
     print("  26fd3c64ec27   sandbox-kit-assembled:8c076eb8c89a6a0d   1               1.332GB   16m       running   x")
