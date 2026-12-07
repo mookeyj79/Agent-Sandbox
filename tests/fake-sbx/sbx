@@ -343,9 +343,17 @@ def main(argv):
         name = args[args.index("--name") + 1]
         agent = args[args.index("--name") + 2]
         extra = args[args.index("--name") + 4:]   # after: --name <name> <agent> <workspace>
+        # The SANDBOX section of the real output (docs/sbx-cli.md), shortened. sbx prints it before
+        # it checks the image or the workspace, so a failed create prints it too.
+        kit = read(os.path.join(STATE, f"kit-{agent}"), DEFAULT_KIT)
+        say(f"  ○ {agent} — now ships as a kit; resolving docker.io/sbx/{agent}:latest\n\nSANDBOX\n"
+              f"  Name:       {name}\n  Agent:      {agent}\n  Kit:        docker.io/sbx/{agent}@sha256:{kit}")
+        if template:
+            say(f"  Image:      {template}")
+        say("\nIMAGE\n  ○ image — checking…")
         if template and (os.path.exists(os.path.join(STATE, "template-create-fails"))
-                         or template not in [r[0] for r in templates()]):   # not captured
-            print(f"error: image {template} not found in the local image store", file=sys.stderr)
+                         or template not in [r[0] for r in templates()]):   # the real message
+            print(f'error: request failed: 403 Forbidden: pull failed for image "{template}"', file=sys.stderr)
             return 1
         if os.path.exists(os.path.join(STATE, "workspace-sensitive")) and len(args) > args.index("--name") + 3:
             workspace = json.dumps(args[args.index("--name") + 3])
@@ -371,13 +379,7 @@ def main(argv):
         os.makedirs(os.path.join(SANDBOXES, name, "fs"), exist_ok=True)
         if template:
             write(os.path.join(SANDBOXES, name, "template"), template)
-        # The SANDBOX section of the real output (docs/sbx-cli.md), shortened.
-        kit = read(os.path.join(STATE, f"kit-{agent}"), DEFAULT_KIT)
-        say(f"  ○ {agent} — now ships as a kit; resolving docker.io/sbx/{agent}:latest\n\nSANDBOX\n"
-              f"  Name:       {name}\n  Agent:      {agent}\n  Kit:        docker.io/sbx/{agent}@sha256:{kit}")
-        if template:
-            say(f"  Image:      {template}")
-        say(f"\nIMAGE\n  ✓ image — ready\n\n  ✓ Created sandbox {name}")
+        say(f"  ✓ image — ready\n\n  ✓ Created sandbox {name}")
         return 0
     if cmd == "cp":
         return cmd_cp(args[-2], args[-1])

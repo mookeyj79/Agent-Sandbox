@@ -79,7 +79,7 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
     : > "$FAKE_SBX_DIR/calls"
     run agent-sandbox --agent claude
     [ "$status" -eq 0 ]
-    [[ "$output" == *"WARNING: couldn't create claude-"*" from template agent-sandbox-claude:$kit, so it starts from claude's kit"*"sbx said: error: image"* ]]
+    [[ "$output" == *"WARNING: couldn't create claude-"*" from template agent-sandbox-claude:$kit, so it starts from claude's kit"*"sbx said: error: request failed: 403 Forbidden: pull failed for image \"agent-sandbox-claude:$kit\""* ]]
     [ "$(session_creates | grep -vc -- ' -t ')" -eq 1 ]
     [ -n "$(calls_matching '^exec -i claude-.* bash /tmp/agent-sandbox/launch.sh')" ]
     [ -n "$(calls_matching '^template save ')" ]
