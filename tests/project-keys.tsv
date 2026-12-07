@@ -2,9 +2,9 @@
 # history. Columns (tab-separated): Windows path, as PowerShell or 'pwd -W' gives it; project key.
 # A key has no agent in it: a sandbox is named <agent>-<key>-<rand>.
 # Checked by tests/project-keys.bats and tests/project-keys.Tests.ps1.
-C:\Users\Me\Projects\Claude-Sandbox	claude-sandbox-597f7031
-C:/Users/Me/Projects/Claude-Sandbox	claude-sandbox-597f7031
-C:\Users\Me\Projects\Claude-Sandbox\	claude-sandbox-597f7031
+C:\Users\Me\Projects\Agent-Sandbox	agent-sandbox-9a30aa13
+C:/Users/Me/Projects/Agent-Sandbox	agent-sandbox-9a30aa13
+C:\Users\Me\Projects\Agent-Sandbox\	agent-sandbox-9a30aa13
 D:\work\My Project (1)	my-project-1-6fe0c85c
 C:\	c-826c0d7d
 C:\Users\me\a-very-long-folder-name-that-gets-cut-off-here	a-very-long-folder-name-2a39c3bd

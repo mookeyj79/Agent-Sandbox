@@ -64,18 +64,6 @@ BeforeAll {
     # A host binary for every agent in the table
     # (the first of the row's host binaries, which install looks for)
     function Set-HostBinary { foreach ($row in Get-AgentRow) { Set-Item "Function:global:$((($row -split "`t")[1] -split '\|')[0])" -Value {} } }
-    # A profile block as the install before the rename wrote it
-    function Get-OldBlock { @('# >>> claude-sandbox >>>', "# Written by Claude-Sandbox's install.ps1; re-running it rewrites this block.") + $args + @('# <<< claude-sandbox <<<') }
-    # git sends both GitHub URLs of this repo, and a fork's, to the test remote
-    function Set-GitHubToOrigin {
-        $env:GIT_CONFIG_COUNT = '3'
-        $i = 0
-        foreach ($u in 'mookeyj79/Claude-Sandbox', 'mookeyj79/Agent-Sandbox', 'someone/Claude-Sandbox') {
-            Set-Item "env:GIT_CONFIG_KEY_$i" "url.$Origin.insteadOf"
-            Set-Item "env:GIT_CONFIG_VALUE_$i" "https://github.com/$u.git"
-            $i++
-        }
-    }
 
     # Everything already done
     function Set-Ready {
@@ -128,7 +116,6 @@ Describe 'install.ps1' {
         $env:AGENT_SANDBOX_PROFILE = $ProfilePath
         $script:LocalPath = Join-Path $HomeDir '.config/nowhere/local.ps1'
         $script:Clone = Join-Path $HomeDir 'Agent-Sandbox'
-        $script:OldClone = Join-Path $HomeDir 'Claude-Sandbox'
         foreach ($v in 'AGENT_SANDBOX_DIR', 'NOWHERE_ROLE', 'NOWHERE_DIR') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
         $env:AGENT_SANDBOX_TTY = 'none'   # no terminal, unless a test types answers (Set-Answer)
 
@@ -222,23 +209,6 @@ Describe 'install.ps1' {
         Get-BlockCount $ProfilePath | Should -Be 1
         Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'b')))
         Get-Content $ProfilePath -Raw | Should -Not -Match ([regex]::Escape((Join-Path $Root 'a')))
-    }
-
-    It 'an old CLAUDE_SANDBOX_DIR still picks the clone, with a warning naming AGENT_SANDBOX_DIR' {
-        Set-Ready
-        $env:CLAUDE_SANDBOX_DIR = Join-Path $Root 'old'
-        try {
-            Invoke-Install 6>$null; $out = $Output
-            $Failure | Should -BeNullOrEmpty
-            Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'old')))
-            ([regex]::Matches($out, 'CLAUDE_SANDBOX_DIR is now AGENT_SANDBOX_DIR')).Count | Should -Be 1
-            $env:AGENT_SANDBOX_DIR = Join-Path $Root 'new'
-            Invoke-Install 6>$null; $out = $Output
-            Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'new')))
-            $out | Should -Not -Match 'CLAUDE_SANDBOX_DIR'
-        } finally {
-            Remove-Item env:CLAUDE_SANDBOX_DIR -ErrorAction SilentlyContinue
-        }
     }
 
     It "Nowhere: the block goes in its local override, with a goto bookmark" {
@@ -497,81 +467,6 @@ Describe 'install.ps1' {
             $Failure | Should -BeLike "*unknown agent '1'*"
             Get-ToolCall 'winget *' | Should -HaveCount 0
             $ProfilePath | Should -Not -Exist
-        }
-    }
-
-    Context 'migrating an install from before the rename' {
-        It 'an old claude-sandbox block is replaced by the agent-sandbox block, in its place' {
-            Set-Ready
-            git clone -q $Origin $Clone
-            New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
-            Set-Content $ProfilePath (@('$a = 1', '') + (Get-OldBlock ". '$(Join-Path $OldClone 'claude-sandbox.ps1')'") + @('$b = 2'))
-            Invoke-Install
-            $Failure | Should -BeNullOrEmpty
-            $text = Get-Content $ProfilePath
-            $text -join "`n" | Should -Not -Match 'claude-sandbox'
-            Get-BlockCount $ProfilePath | Should -Be 1
-            $text[2] | Should -Be '# >>> agent-sandbox >>>'
-            $text[-1] | Should -Be '$b = 2'
-            $text | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
-        }
-
-        It 'a hand-written claude-sandbox.ps1 line is left alone, with a warning and its replacement' {
-            Set-Ready
-            git clone -q $Origin $Clone
-            New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
-            Set-Content $ProfilePath '. ~/Agent-Sandbox/claude-sandbox.ps1  # mine'
-            Invoke-Install
-            $Failure | Should -BeNullOrEmpty
-            $Output | Should -Match ([regex]::Escape("agent-sandbox install: $ProfilePath line 1 loads the old claude-sandbox.ps1") + '.*' +
-                                     [regex]::Escape("replace that line with: . '$(Join-Path $Clone 'agent-sandbox.ps1')'"))
-            $text = Get-Content $ProfilePath
-            $text[-1] | Should -Be '. ~/Agent-Sandbox/claude-sandbox.ps1  # mine'
-            @($text | Where-Object { $_ -like ". '*" }).Count | Should -Be 0
-            Get-RecordedAgent $ProfilePath | Should -Be 'claude'
-        }
-
-        It 'an existing ~\Claude-Sandbox clone is reused when ~\Agent-Sandbox is absent' {
-            Set-Ready
-            git clone -q $Origin $OldClone
-            Invoke-Install
-            $Failure | Should -BeNullOrEmpty
-            $Output | Should -Match ([regex]::Escape("reusing your clone at $OldClone"))
-            Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $OldClone 'agent-sandbox.ps1')'"
-            $Clone | Should -Not -Exist
-            # ~\Agent-Sandbox, once there, wins
-            git clone -q $Origin $Clone
-            Invoke-Install
-            $Output | Should -Not -Match 'reusing'
-            Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
-        }
-
-        It "origin moves to the new URL only when it is exactly the old one; a fork's is untouched" {
-            Set-Ready
-            Set-GitHubToOrigin
-            git clone -q https://github.com/mookeyj79/Claude-Sandbox.git $OldClone
-            Invoke-Install
-            $Failure | Should -BeNullOrEmpty
-            git -C $OldClone config --get remote.origin.url | Should -Be 'https://github.com/mookeyj79/Agent-Sandbox.git'
-            Remove-Item $OldClone -Recurse -Force
-            git clone -q https://github.com/someone/Claude-Sandbox.git $OldClone
-            Invoke-Install
-            $Failure | Should -BeNullOrEmpty
-            git -C $OldClone config --get remote.origin.url | Should -Be 'https://github.com/someone/Claude-Sandbox.git'
-        }
-
-        It 'Nowhere: the old cs bookmark becomes as, and other bookmarks are kept' {
-            Set-Ready
-            Set-Nowhere
-            git clone -q $Origin $Clone
-            Add-Content $LocalPath (Get-OldBlock ". '$(Join-Path $Clone 'claude-sandbox.ps1')'" 'if ($NowhereGotoBookmarks -isnot [hashtable]) { $NowhereGotoBookmarks = @{} }' "`$NowhereGotoBookmarks['cs'] = '$Clone'")
-            Invoke-Install
-            $Failure | Should -BeNullOrEmpty
-            Get-Content $LocalPath -Raw | Should -Not -Match "\['cs'\]"
-            $bookmarks = & { $NowhereGotoBookmarks = $null; . $LocalPath; $NowhereGotoBookmarks }
-            $bookmarks['src'] | Should -Be 'C:\src'
-            $bookmarks['as'] | Should -Be $Clone
-            $bookmarks.ContainsKey('cs') | Should -BeFalse
         }
     }
 

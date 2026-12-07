@@ -1,7 +1,7 @@
 # Runs a coding agent inside a throwaway Docker Sandbox (sbx) instead of directly on Windows.
 #
 # Install: add this line to your PowerShell profile (open it with `notepad $PROFILE`):
-#     . C:\path\to\Claude-Sandbox\agent-sandbox.ps1
+#     . C:\path\to\Agent-Sandbox\agent-sandbox.ps1
 #
 # Usage: agent-sandbox --agent <id> [args...]   runs agent <id> (any in the table below), passing
 #        every later argument to it unchanged. Nothing may come before --agent: that place is
@@ -15,7 +15,7 @@
 #
 # Defaults: $env:AGENT_SANDBOX_CLAUDE_MODEL, $env:AGENT_SANDBOX_CLAUDE_EFFORT and
 # $env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to
-# 'unset' to keep the sandbox's own setting. Their old CLAUDE_SANDBOX_* names still work for now.
+# 'unset' to keep the sandbox's own setting.
 #   $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'   OpenCode uses your Claude subscription
 #                                    through claude-agent (README: "Claude subscription in OpenCode")
 #
@@ -34,8 +34,7 @@
 # Escape hatches:
 #   <id>-local ...                  run the agent on the host (defined only if it is installed there)
 #   claude.exe ...                  the same, even when claude-local isn't defined
-#   $env:AGENT_SANDBOX_NO_SANDBOX = '1'   make `<id>` use the host for this shell session (its old
-#                                         name CLAUDE_NO_SANDBOX still works for now)
+#   $env:AGENT_SANDBOX_NO_SANDBOX = '1'   make `<id>` use the host for this shell session
 
 $script:AgentSandboxDir   = $PSScriptRoot
 # Prefix for the lines users paste back when something goes wrong. Each launch adds the
@@ -43,8 +42,6 @@ $script:AgentSandboxDir   = $PSScriptRoot
 $script:AgentSandboxTag   = 'agent-sandbox'
 # The history store: one folder per agent and project, history\<agent>\<key>.
 $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history'
-# Where Claude-Sandbox kept it, as history\claude-<key>. Moved at each start while it exists.
-$script:AgentSandboxOldStore = Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Join-Path -ChildPath 'history'
 
 $script:AgentSandboxStateDir      = $HOME   # skill-sync markers; tests point this elsewhere
 $script:AgentSandboxSkillTimeoutSec = 120
@@ -71,39 +68,6 @@ $script:AgentSandboxAgents = [ordered]@{
     'docker-agent' = @{ Host = 'docker-agent|docker agent'; Defines = $true; Skills = 'copy'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     droid    = @{ Host = 'droid';    Defines = $true; Skills = 'kit'; Settings = @() }
     kiro     = @{ Host = 'kiro-cli'; Defines = $false; Skills = 'copy'; Settings = @() }
-}
-
-# Settings renamed from Claude-Sandbox, new name = old name. The old name is read when the new
-# one isn't set, with one warning per shell. Removed with the claude-sandbox.ps1 shim.
-$script:AgentSandboxRenamed = [ordered]@{
-    AGENT_SANDBOX_CLAUDE_MODEL           = 'CLAUDE_SANDBOX_MODEL'
-    AGENT_SANDBOX_CLAUDE_EFFORT          = 'CLAUDE_SANDBOX_EFFORT'
-    AGENT_SANDBOX_CLAUDE_PERMISSION_MODE = 'CLAUDE_SANDBOX_PERMISSION_MODE'
-    AGENT_SANDBOX_SHARE_HISTORY          = 'CLAUDE_SANDBOX_SHARE_HISTORY'
-    AGENT_SANDBOX_NO_SANDBOX             = 'CLAUDE_NO_SANDBOX'
-}
-# Old names already warned about in this shell. Kept when this file is loaded again.
-if (-not $script:AgentSandboxWarned) { $script:AgentSandboxWarned = @{} }
-
-function Get-AgentSandboxSetting {
-    # A user setting's environment item, or $null if it isn't set: the new name, else its old
-    # name (see $script:AgentSandboxRenamed).
-    param([string]$Name)
-    $item = Get-Item "env:$Name" -ErrorAction SilentlyContinue
-    if ($null -eq $item -and $script:AgentSandboxRenamed.Contains($Name)) {
-        $item = Get-Item "env:$($script:AgentSandboxRenamed[$Name])" -ErrorAction SilentlyContinue
-    }
-    $item
-}
-
-function Write-AgentSandboxRenamedWarning {
-    # Once per shell, for each old setting that is set while its new name isn't.
-    foreach ($new in $script:AgentSandboxRenamed.Keys) {
-        $old = $script:AgentSandboxRenamed[$new]
-        if ($script:AgentSandboxWarned.ContainsKey($old) -or (Test-Path "env:$new") -or -not (Test-Path "env:$old")) { continue }
-        $script:AgentSandboxWarned[$old] = $true
-        Write-Host "$($script:AgentSandboxTag): WARNING: $old is now $new. The old name still works for now; to keep it working, rename it where you set it." -ForegroundColor Yellow
-    }
 }
 
 function Sync-AgentSandboxSkill {
@@ -266,9 +230,9 @@ function Add-AgentSandboxSkill {
 # ---- History store ------------------------------------------------------------------------
 # Session history lives on the host, one folder per agent and project, so --resume works across
 # throwaway sandboxes. Callers only need: Get-AgentSandboxProjectKey, Get-AgentSandboxNewName,
-# Initialize-AgentSandbox, Close-AgentSandbox (and Move-AgentSandboxLegacyHistory and
-# Invoke-AgentSandboxMigration, for now). The sandbox name carries the agent and project key, so a
-# leftover sandbox can be traced to its folder.
+# Initialize-AgentSandbox, Close-AgentSandbox (and Move-AgentSandboxLegacyHistory). The
+# sandbox name carries the agent and project key, so a leftover sandbox can be traced to its
+# folder.
 
 function Get-AgentSandboxProjectKey {
     # Project key for a folder: <leaf>-<hash>, with no agent in it. Must match the bash wrapper
@@ -330,86 +294,6 @@ function Get-AgentSandboxStore {
     Join-Path $script:AgentSandboxStore $id | Join-Path -ChildPath $Matches[1]
 }
 
-# ---- Moving Claude-Sandbox's data (removed with the claude-sandbox.ps1 shim) -------------
-
-function Invoke-AgentSandboxMigration {
-    # Before the rename the history store was claude-sandbox\history\claude-<key> and the state
-    # files were .claude-sandbox-*. This runs at every start while any of them exist, since a
-    # window still on the old wrapper writes them again when it closes; every step is safe to
-    # repeat. A folder that can't be moved is reported with the command to move it by hand, kept,
-    # and tried again next start: a source is deleted only once everything in it is in place.
-    $old = $script:AgentSandboxOldStore
-    if (Test-Path -LiteralPath $old -PathType Container) {
-        foreach ($src in @(Get-ChildItem -LiteralPath $old -Directory -Filter 'claude-*')) {
-            $from = $src.FullName
-            $to = Join-Path $script:AgentSandboxStore 'claude' | Join-Path -ChildPath $src.Name.Substring(7)
-            $how = if (Test-Path -LiteralPath $to) {
-                "robocopy `"$from`" `"$to`" /E /XC /XN /XO; Remove-Item -Recurse -Force `"$from`""
-            } else { "Move-Item `"$from`" `"$to`"" }
-            if (-not (Move-AgentSandboxStore $from $to)) {
-                Write-Host "$($script:AgentSandboxTag): WARNING: couldn't move saved history from $from to $to; starting anyway, and the next start will retry. To move it by hand: $how" -ForegroundColor Yellow
-            }
-        }
-        # Only once empty: whatever couldn't be moved stays where the next start finds it.
-        foreach ($dir in $old, (Split-Path $old)) {
-            if (@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count -gt 0) { break }
-            Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
-        }
-    }
-    Move-AgentSandboxStateFile
-}
-
-function Move-AgentSandboxStore {
-    # Move one old store folder to its new place, or merge it into what's there: files the target
-    # lacks are copied in, and the newer history.jsonl wins. Returns $false, leaving the source,
-    # if any of it didn't work.
-    param([string]$Source, [string]$Target)
-    try {
-        if (-not (Test-Path -LiteralPath $Target)) {
-            New-Item -ItemType Directory -Force -Path (Split-Path $Target) -ErrorAction Stop | Out-Null
-            Move-Item -LiteralPath $Source -Destination $Target -ErrorAction Stop
-            return $true
-        }
-        if (-not (Test-Path -LiteralPath $Target -PathType Container)) { return $false }
-        $root = (Get-Item -LiteralPath $Source -Force).FullName
-        foreach ($f in @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force)) {
-            $rel = $f.FullName.Substring($root.Length).TrimStart('\', '/')
-            $dst = Join-Path $Target $rel
-            if (Test-Path -LiteralPath $dst) {
-                if ($rel -ne 'history.jsonl' -or (Get-Item -LiteralPath $dst -Force).LastWriteTime -ge $f.LastWriteTime) { continue }
-            }
-            New-Item -ItemType Directory -Force -Path (Split-Path $dst) -ErrorAction Stop | Out-Null
-            Copy-Item -LiteralPath $f.FullName -Destination $dst -Force -ErrorAction Stop
-        }
-        Remove-Item -LiteralPath $Source -Recurse -Force -ErrorAction Stop
-        return $true
-    } catch {
-        return $false
-    }
-}
-
-function Move-AgentSandboxStateFile {
-    # Rename .claude-sandbox-* to .agent-sandbox-*, so skill sync and the image cleanup carry on
-    # where they were. If both exist, a window on the old wrapper wrote the old one since: the
-    # skills both list are kept, and the newer time stamp.
-    foreach ($name in 'skills-added', 'skills-updated', 'images-pruned') {
-        $old = Join-Path $script:AgentSandboxStateDir ".claude-sandbox-$name"
-        $new = Join-Path $script:AgentSandboxStateDir ".agent-sandbox-$name"
-        if (-not (Test-Path -LiteralPath $old -PathType Leaf)) { continue }
-        if (-not (Test-Path -LiteralPath $new) -or
-            ($name -ne 'skills-added' -and (Get-Item -LiteralPath $old -Force).LastWriteTime -gt (Get-Item -LiteralPath $new -Force).LastWriteTime)) {
-            Move-Item -LiteralPath $old -Destination $new -Force -ErrorAction SilentlyContinue
-            continue
-        }
-        if ($name -eq 'skills-added') {
-            $have = @(Get-Content -LiteralPath $new)
-            $extra = @(Get-Content -LiteralPath $old | Where-Object { $_ -and $have -notcontains $_ })
-            if ($extra) { Add-Content -LiteralPath $new -Value $extra }
-        }
-        Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-    }
-}
-
 # Where a new sandbox gets this repo's sandbox/ folder, with the project's history in history/.
 # sandbox/setup.sh finds everything relative to itself, so this is the one path both sides share.
 $script:AgentSandboxStage = '/tmp/agent-sandbox'
@@ -418,7 +302,7 @@ function ConvertTo-AgentSandboxSetting {
     # One user setting for sandbox/setup.sh: 'NAME-' if the variable isn't set, else
     # 'NAME=<value>' (so "set but empty", possible from PowerShell 7.5, survives as 'NAME=').
     param([string]$Name)
-    $item = Get-AgentSandboxSetting $Name
+    $item = Get-Item "env:$Name" -ErrorAction SilentlyContinue
     if ($null -ne $item) { "$Name=$($item.Value)" } else { "$Name-" }
 }
 
@@ -691,7 +575,6 @@ function Invoke-AgentSandbox {
         Write-Error "$($script:AgentSandboxTag): ERROR: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
         return
     }
-    Write-AgentSandboxRenamedWarning
 
     $rev = $null
     if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
@@ -700,7 +583,6 @@ function Invoke-AgentSandbox {
     if (-not $rev) { $rev = 'unknown' }
     $script:AgentSandboxTag = "agent-sandbox ($rev)"
 
-    Invoke-AgentSandboxMigration
     Sync-AgentSandboxSkill $script:AgentSandboxDir
     Invoke-AgentSandboxSweep
 
@@ -710,7 +592,7 @@ function Invoke-AgentSandbox {
 
     # Read-only views of earlier sessions. sandbox/setup.sh tells the agent where they are.
     $mounts = @()
-    if ((Get-AgentSandboxSetting AGENT_SANDBOX_SHARE_HISTORY).Value -ne '0') {
+    if ($env:AGENT_SANDBOX_SHARE_HISTORY -ne '0') {
         # sbx asks before creating a missing mount folder, and with --no-input fails instead.
         New-Item -ItemType Directory -Force -Path $script:AgentSandboxStore | Out-Null
         $mounts += "${script:AgentSandboxStore}:/agent-sandbox-history:ro"
@@ -795,10 +677,9 @@ function Invoke-AgentSandboxHost {
 
 function Invoke-AgentSandboxCommand {
     # What `<id>` runs: the same as agent-sandbox --agent <id>, or with
-    # $env:AGENT_SANDBOX_NO_SANDBOX = '1' (or its old name CLAUDE_NO_SANDBOX) the host binary.
+    # $env:AGENT_SANDBOX_NO_SANDBOX = '1' the host binary.
     param([string]$Agent, [object[]]$AgentArgs)
-    Write-AgentSandboxRenamedWarning
-    if ((Get-AgentSandboxSetting AGENT_SANDBOX_NO_SANDBOX).Value -eq '1') {
+    if ($env:AGENT_SANDBOX_NO_SANDBOX -eq '1') {
         Invoke-AgentSandboxHost $Agent $AgentArgs
         return
     }

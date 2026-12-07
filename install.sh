@@ -14,8 +14,7 @@
 #    2. tools with apt: git, curl, gh (from GitHub's repository; the distro's is
 #       too old), sbx (Docker's repository on Ubuntu, the release .deb on Debian)
 #    3. the clone: the one this script runs from, else AGENT_SANDBOX_DIR
-#       (default ~/Agent-Sandbox, or an existing ~/Claude-Sandbox), cloned when
-#       absent, fast-forwarded when not
+#       (default ~/Agent-Sandbox), cloned when absent, fast-forwarded when not
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
 #       policy yet, and the github secret as the command 'gh auth token'
@@ -26,8 +25,7 @@
 #       (docs/adr/0003-install-is-nowhere-aware-not-nowhere-dependent.md)
 #
 #  Safe to re-run: a step that is already done is skipped, and the block is
-#  rewritten in place (a block from before the rename to Agent-Sandbox too), with
-#  the agents it holds asked about again. Steps 4 and 5 never stop the install: what they couldn't
+#  rewritten in place, with the agents it holds asked about again. Steps 4 and 5 never stop the install: what they couldn't
 #  do is listed at the end, with the commands to run.
 #
 #  AGENT_SANDBOX_REPO points it at another remote. The tests move the system
@@ -38,16 +36,6 @@
 set -euo pipefail
 
 TAG="agent-sandbox install"
-# Settings renamed from Claude-Sandbox: the old CLAUDE_SANDBOX_* name is read when the new one
-# isn't set, with a warning. Removed with the claude-sandbox.sh shim.
-for _name in DIR REPO OS_RELEASE KVM APT_DIR TTY; do
-    _old=CLAUDE_SANDBOX_$_name _new=AGENT_SANDBOX_$_name
-    if [ -z "${!_new:-}" ] && [ -n "${!_old:-}" ]; then
-        printf -v "$_new" '%s' "${!_old}"
-        echo "$TAG: WARNING: $_old is now $_new. The old name still works for now; to keep it working, rename it where you set it." >&2
-    fi
-done
-unset _name _old _new
 REPO=${AGENT_SANDBOX_REPO:-https://github.com/mookeyj79/Agent-Sandbox.git}
 OS_RELEASE=${AGENT_SANDBOX_OS_RELEASE:-/etc/os-release}
 KVM=${AGENT_SANDBOX_KVM:-/dev/kvm}
@@ -55,10 +43,6 @@ APT_DIR=${AGENT_SANDBOX_APT_DIR:-/etc/apt}
 TTY=${AGENT_SANDBOX_TTY:-/dev/tty}
 BEGIN_MARK="# >>> agent-sandbox >>>"
 END_MARK="# <<< agent-sandbox <<<"
-OLD_BEGIN_MARK="# >>> claude-sandbox >>>"   # the block from before the rename, replaced
-OLD_END_MARK="# <<< claude-sandbox <<<"
-OLD_URL=https://github.com/mookeyj79/Claude-Sandbox.git   # a clone's origin moves off it
-NEW_URL=https://github.com/mookeyj79/Agent-Sandbox.git
 SBX_MIN=0.51.0
 
 # The agents, in table order, as "<id> <host binary>" (the first of the row's host binaries). The
@@ -395,21 +379,8 @@ if [ -n "$SELF" ]; then
     DIR=$SELF
     step "using the clone at $DIR"
 else
-    DIR=${AGENT_SANDBOX_DIR:-}
-    if [ -z "$DIR" ]; then
-        DIR=$HOME/Agent-Sandbox
-        old=$HOME/Claude-Sandbox   # the clone from before the rename, kept where it is
-        if [ ! -e "$DIR" ] && [ -d "$old/.git" ] && { [ -f "$old/agent-sandbox.sh" ] || [ -f "$old/claude-sandbox.sh" ]; }; then
-            DIR=$old
-            step "reusing your clone at $DIR (from before the rename to Agent-Sandbox)"
-        fi
-    fi
+    DIR=${AGENT_SANDBOX_DIR:-$HOME/Agent-Sandbox}
     if [ -d "$DIR/.git" ]; then
-        # Only the exact old URL moves: a fork or a mirror is left alone
-        if [ "$(git -C "$DIR" config --get remote.origin.url || true)" = "$OLD_URL" ]; then
-            step "pointing $DIR's origin at $NEW_URL, the repo's new name"
-            git -C "$DIR" remote set-url origin "$NEW_URL" || die "couldn't change $DIR's origin; run: git -C $DIR remote set-url origin $NEW_URL, then re-run"
-        fi
         step "updating $DIR"
         git -C "$DIR" pull --ff-only || die "couldn't fast-forward $DIR; sort it out by hand, then re-run"
     elif [ -e "$DIR" ]; then
@@ -473,15 +444,13 @@ else
 fi
 
 # --- 6. The wrapper in new shells -----------------------------------------------------
-# Lines outside our blocks (and the old ones) that already source agent-sandbox.sh (or the old
-# claude-sandbox.sh), as "<line number><tab><path>"
+# Lines outside our block that already source agent-sandbox.sh, as "<line number><tab><path>"
 hand_loads() {
     [ -f "$1" ] || return 0
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v ob="$OLD_BEGIN_MARK" -v oe="$OLD_END_MARK" '
+    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
         !skip && $0 == b { skip = e; next }
-        !skip && $0 == ob { skip = oe; next }
         skip { if ($0 == skip) skip = ""; next }
-        /^[[:space:]]*(source|\.)[[:space:]]+/ && /(agent|claude)-sandbox\.sh/ {
+        /^[[:space:]]*(source|\.)[[:space:]]+/ && /agent-sandbox\.sh/ {
             p = $0
             sub(/^[[:space:]]*(source|\.)[[:space:]]+/, "", p)
             sub(/[[:space:]]+#.*$/, "", p)
@@ -511,9 +480,6 @@ for f in "${FILES[@]}"; do
         if [ "$f" = "$TARGET" ]; then
             LOADED=1
             [ -n "$LOADED_AT" ] || LOADED_AT=$line
-            case "$path" in
-                *claude-sandbox.sh) warn "$f line $line loads the old claude-sandbox.sh, which still works for now but goes away in a later release. Edit it by hand: replace that line with: source '$DIR/agent-sandbox.sh'" ;;
-            esac
         else
             warn "$f also loads the wrapper (line $line). Nowhere's bootstrap rewrites that file, so the line will be lost then; the local override loads it now, so remove that line."
         fi
@@ -532,7 +498,7 @@ fi
 [ -z "$NOWHERE" ] || add "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks[as]='$DIR'"
 BLOCK="$BEGIN_MARK"$'\n'"# Written by Agent-Sandbox's install.sh; re-running it rewrites this block."$'\n'"$BLOCK$END_MARK"
 
-# Replace our block in $1 (or the old claude-sandbox one) with $BLOCK, where the first one was.
+# Replace our block in $1 with $BLOCK, where the first one was.
 # When the wrapper is loaded by a line of your own, the block goes just above that line instead,
 # so the agent set is read first; with neither, it goes at the end. The rest of the file is kept
 # as it is, and so are its permissions (the local override is owner-only).
@@ -541,10 +507,9 @@ write_block() {
     mkdir -p "$(dirname "$file")"
     [ -e "$file" ] || : >"$file"
     printf '%s\n' "$BLOCK" >"$blockfile"
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v ob="$OLD_BEGIN_MARK" -v oe="$OLD_END_MARK" \
-        -v at="$LOADED_AT" -v bf="$blockfile" '
+    awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v at="$LOADED_AT" -v bf="$blockfile" '
         function emit(   l) { if (!done) { while ((getline l < bf) > 0) print l; done = 1 } }
-        !skip && ($0 == b || $0 == ob) { skip = ($0 == b) ? e : oe; if (!at) emit(); next }
+        !skip && $0 == b { skip = e; if (!at) emit(); next }
         skip { if ($0 == skip) skip = ""; next }
         FNR == at { emit() }
         { print }' "$file" >"$new"

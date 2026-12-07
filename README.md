@@ -20,7 +20,7 @@
 
 Coding agents install packages, run scripts and start processes as they work. Agent Sandbox gives every run of an agent its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when the agent exits. Your project folder is mounted in, the same skills, tools and working rules are there every time, and nothing the agent installs touches your machine. It runs [Claude Code](https://claude.com/claude-code), [OpenCode](https://opencode.ai), Codex, GitHub Copilot CLI, Cursor CLI, Devin, Docker Agent, Droid and Kiro CLI; you choose which at install.
 
-It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS. It used to be called Claude-Sandbox: see [Moving from Claude-Sandbox](#moving-from-claude-sandbox).
+It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS.
 
 ## <img src=".github/assets/icon-install.png" width="40" alt=""> Install
 
@@ -362,17 +362,6 @@ Each run of an agent:
   - macOS: `brew upgrade sbx`
 - **These scripts:** run `git pull` in the folder you cloned. The next run uses the new versions (open a new terminal first, so the wrapper reloads).
 
-## Moving from Claude-Sandbox
-
-An install from before the rename keeps working, and moves itself over:
-
-- **Your shell profile:** a line that loads `claude-sandbox.sh` or `claude-sandbox.ps1` still works, through a shim that prints a one-line notice per terminal with the line to use instead. Re-running the install replaces its old `# >>> claude-sandbox >>>` block with the new one, and warns about a line you wrote yourself rather than editing it.
-- **Settings:** the old `CLAUDE_SANDBOX_*` names still work when the new `AGENT_SANDBOX_*` name isn't set, with one warning per terminal naming the new one. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`, and `CLAUDE_NO_SANDBOX` is now `AGENT_SANDBOX_NO_SANDBOX`.
-- **History:** saved history under `claude-sandbox/history/` is moved to `agent-sandbox/history/claude/` at the next start, and again whenever a window still running the old wrapper saves there. If a move fails, the warning gives the command to finish it by hand, and the agent starts anyway. Stopped sandboxes from the old wrapper are saved and cleaned up as usual.
-- **The clone:** the install reuses an existing `~/Claude-Sandbox` when there's no `~/Agent-Sandbox`, and leaves it where it is. Its `origin` moves to the new repo URL only when it's exactly the old one, so a fork keeps its remote. The Nowhere bookmark `goto cs` becomes `goto as`.
-
-The shims and the old names go away in a later release.
-
 ## <img src=".github/assets/icon-limitations.png" width="40" alt=""> Limitations
 
 - **Host agent config isn't used:** your host's `~/.claude` (global settings, status line, plugins, MCP servers, memory) and OpenCode config stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) *is* used.
@@ -388,7 +377,6 @@ The shims and the old names go away in a later release.
 | `install.ps1`, `install.sh` | The install for Windows and for Ubuntu/Debian (see [Install](#-install)) |
 | `agent-sandbox.ps1` | PowerShell wrapper (Windows) |
 | `agent-sandbox.sh` | bash/zsh wrapper (Linux, macOS, Git Bash) |
-| `claude-sandbox.ps1`, `claude-sandbox.sh` | Shims for profiles that still load the old names (see [Moving from Claude-Sandbox](#moving-from-claude-sandbox)) |
 | `sandbox/` | Everything that runs inside the sandbox. The wrappers copy it into each new sandbox. |
 | `sandbox/setup.sh` | Prepares each new sandbox: restores history, points Claude at earlier sessions, adds the sandbox's working rules to the agent's guidance file (`~/.claude/CLAUDE.md`; `~/.config/opencode/AGENTS.md`, `~/.codex/AGENTS.md`, `~/.copilot/copilot-instructions.md`, `~/.config/devin/AGENTS.md` or `~/.factory/AGENTS.md` for the other agents) and moves the image's rarely needed guidance (network, git auth, workspace mode) to `sbx-reference.md` beside it behind a pointer list, sets the git identity and a global ignore for sbx's `shim-start.lock`, installs a hook (for OpenCode, the `guard-rm.ts` plugin) that stops `rm -r` from deleting the project folder or a repo in it, installs Chromium, ShellCheck, Python 3, PowerShell and prek, updates Claude Code (or OpenCode, to its newest 2.x), adds an Ollama server's models to OpenCode, Codex, Copilot or Docker Agent when one is set, installs OpenCode's approval plugin (`approval-judge.ts`) in auto mode, and applies defaults. The defaults are set here. On close (`--save`) it writes the history for the wrapper to copy out. |
 | `sandbox/launch.sh` | Starts the agent in the sandbox with your arguments, once setup has prepared it |

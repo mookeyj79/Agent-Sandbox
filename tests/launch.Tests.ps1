@@ -26,16 +26,11 @@ Describe 'launch' {
         $key = Get-AgentSandboxProjectKey $project
         $store = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history' | Join-Path -ChildPath 'claude' |
             Join-Path -ChildPath $key
-        $oldStore = Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Join-Path -ChildPath 'history'
         $boxes = Join-Path $env:FAKE_SBX_DIR 'sandboxes'
         foreach ($v in 'AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE', 'AGENT_SANDBOX_SHARE_HISTORY',
-                       'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION',
-                       'CLAUDE_SANDBOX_MODEL', 'CLAUDE_SANDBOX_EFFORT', 'CLAUDE_SANDBOX_PERMISSION_MODE', 'CLAUDE_SANDBOX_SHARE_HISTORY') {
+                       'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') {
             Remove-Item "env:$v" -ErrorAction SilentlyContinue
         }
-        # A fresh shell: nothing warned about yet.
-        $script:AgentSandboxWarned = @{}
-        $script:AgentSandboxShimNotice = $null
     }
     AfterEach {
         $env:PATH = $savedPath
@@ -226,7 +221,7 @@ Describe 'launch' {
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
-    It 'AGENT_SANDBOX_NO_SANDBOX runs the host claude; its old name still works, with one warning per shell' {
+    It 'AGENT_SANDBOX_NO_SANDBOX runs the host claude' {
         $bin = Join-Path $root 'hostbin'
         New-Item -ItemType Directory -Force $bin | Out-Null
         if ([IO.Path]::DirectorySeparatorChar -eq '\') {
@@ -239,19 +234,7 @@ Describe 'launch' {
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
         $env:AGENT_SANDBOX_NO_SANDBOX = '1'
         try { claude -p hi 6>&1 | Should -Be 'host claude -p hi' } finally { Remove-Item env:AGENT_SANDBOX_NO_SANDBOX }
-        $env:CLAUDE_NO_SANDBOX = '1'
-        try { $out = @((claude -p hi 6>&1) + (claude -p again 6>&1)) } finally { Remove-Item env:CLAUDE_NO_SANDBOX }
-        @($out | Where-Object { "$_" -like 'host claude*' }) | Should -Be @('host claude -p hi', 'host claude -p again')
-        @($out | Where-Object { "$_" -match 'CLAUDE_NO_SANDBOX is now AGENT_SANDBOX_NO_SANDBOX' }) | Should -HaveCount 1
         Get-SbxCall | Should -BeNullOrEmpty
-    }
-
-    It 'lets AGENT_SANDBOX_NO_SANDBOX win over its old name, silently' {
-        $env:CLAUDE_NO_SANDBOX = '1'
-        $env:AGENT_SANDBOX_NO_SANDBOX = '0'
-        try { $out = (claude 6>&1) -join "`n" } finally { Remove-Item env:CLAUDE_NO_SANDBOX, env:AGENT_SANDBOX_NO_SANDBOX }
-        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeNullOrEmpty
-        $out | Should -Not -Match 'CLAUDE_NO_SANDBOX'
     }
 
     It "doesn't define claude-local when there's no host claude" {
@@ -279,145 +262,6 @@ Describe 'launch' {
         claude 6>&1 | Out-Null
         @(Get-SbxCall | Where-Object { $_ -match '^(create|df) ' } | ForEach-Object { ($_ -split ' ')[0] }) |
             Should -Be @('create', 'df')
-    }
-
-    # ---- The rename from Claude-Sandbox (removed with the shims, after stage 3) ----------------
-
-    It 'loads the wrapper from the old claude-sandbox.ps1 and says it was renamed, once per shell' {
-        Remove-Item function:Initialize-AgentSandbox
-        $out = @(& {
-            . (Join-Path $RepoRoot 'claude-sandbox.ps1')
-            . (Join-Path $RepoRoot 'claude-sandbox.ps1')
-            [bool](Get-Command Initialize-AgentSandbox -ErrorAction SilentlyContinue)
-        } 6>&1)
-        $out[-1] | Should -BeTrue
-        @($out | Where-Object { "$_" -match 'claude-sandbox\.ps1 is now agent-sandbox\.ps1' }) | Should -HaveCount 1
-        $out | Should -HaveCount 2
-    }
-
-    It 'reads an old CLAUDE_SANDBOX_ setting, with one warning per shell naming the new one' {
-        $env:CLAUDE_SANDBOX_MODEL = 'opus'
-        $env:CLAUDE_SANDBOX_PERMISSION_MODE = 'auto'
-        $out = ((claude 6>&1) + (claude 6>&1)) -join "`n"
-        ([regex]::Matches($out, 'CLAUDE_SANDBOX_MODEL is now AGENT_SANDBOX_CLAUDE_MODEL')).Count | Should -Be 1
-        ([regex]::Matches($out, 'CLAUDE_SANDBOX_PERMISSION_MODE is now AGENT_SANDBOX_CLAUDE_PERMISSION_MODE')).Count | Should -Be 1
-        @(Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=opus AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE=auto' }) | Should -HaveCount 2
-    }
-
-    It 'reads an old CLAUDE_SANDBOX_SHARE_HISTORY=0 to keep earlier sessions out' {
-        $env:CLAUDE_SANDBOX_SHARE_HISTORY = '0'
-        $out = (claude 6>&1) -join "`n"
-        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeLike '*history:ro*'
-        $out | Should -Match 'AGENT_SANDBOX_SHARE_HISTORY'
-    }
-
-    It 'lets a new setting win over its old name, silently' {
-        $env:CLAUDE_SANDBOX_MODEL = 'opus'
-        $env:AGENT_SANDBOX_CLAUDE_MODEL = 'sonnet'
-        $out = (claude 6>&1) -join "`n"
-        Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent claude AGENT*' } | Should -Match 'setup\.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=sonnet AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE-$'
-        $out | Should -Not -Match 'CLAUDE_SANDBOX_MODEL'
-    }
-    # ---- Moving Claude-Sandbox's history store and state files (removed with the shims) -------
-
-    It 'moves each old store folder to history/claude/<key> and removes the old root' {
-        $other = Join-Path $store '..' | Join-Path -ChildPath 'other-89abcdef'
-        Set-FakeFile (Join-Path $oldStore "claude-$key/projects/p/s0.jsonl") 's0'
-        Set-FakeFile (Join-Path $oldStore "claude-$key/history.jsonl") 'prompts'
-        Set-FakeFile (Join-Path $oldStore 'claude-other-89abcdef/projects/q/s9.jsonl') 's9'
-        $out = (claude 6>&1) -join "`n"
-        Get-Content -Raw (Join-Path $store 'projects/p/s0.jsonl') | Should -Be 's0'
-        Get-Content -Raw (Join-Path $store 'history.jsonl') | Should -Be 'prompts'
-        Get-Content -Raw (Join-Path $other 'projects/q/s9.jsonl') | Should -Be 's9'
-        Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Should -Not -Exist
-        # This project's moved sessions were restored into its sandbox.
-        Get-SbxCall | Where-Object { $_ -like "cp *claude?$key claude-$key-????:/tmp/agent-sandbox/history" } |
-            Should -Not -BeNullOrEmpty
-        $out | Should -Not -Match 'WARNING'
-    }
-
-    It 'merges an old store folder into an existing one: missing files copied, newer history.jsonl wins' {
-        Set-FakeFile (Join-Path $oldStore "claude-$key/projects/p/s0.jsonl") 'old-s0'
-        Set-FakeFile (Join-Path $oldStore "claude-$key/projects/p/s1.jsonl") 's1'
-        Set-FakeFile (Join-Path $oldStore "claude-$key/history.jsonl") 'newer'
-        Set-FakeFile (Join-Path $store 'projects/p/s0.jsonl') 'new-s0'
-        Set-FakeFile (Join-Path $store 'history.jsonl') 'older'
-        (Get-Item -Force (Join-Path $store 'history.jsonl')).LastWriteTime = [datetime]'2026-01-01'
-        claude 6>$null
-        Get-Content -Raw (Join-Path $store 'projects/p/s0.jsonl') | Should -Be 'new-s0'
-        Get-Content -Raw (Join-Path $store 'projects/p/s1.jsonl') | Should -Be 's1'
-        Get-Content -Raw (Join-Path $store 'history.jsonl') | Should -Be 'newer'
-        Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Should -Not -Exist
-    }
-
-    It 'keeps the newer history.jsonl already in the new store' {
-        Set-FakeFile (Join-Path $oldStore "claude-$key/history.jsonl") 'older'
-        Set-FakeFile (Join-Path $store 'history.jsonl') 'newer'
-        (Get-Item -Force (Join-Path $oldStore "claude-$key/history.jsonl")).LastWriteTime = [datetime]'2026-01-01'
-        claude 6>$null
-        Get-Content -Raw (Join-Path $store 'history.jsonl') | Should -Be 'newer'
-        Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Should -Not -Exist
-    }
-
-    It 'warns with the command when a move fails, starts Claude anyway, keeps the source and retries next start' {
-        $src = Join-Path $oldStore 'claude-other-89abcdef'
-        $dst = Join-Path $store '..' | Join-Path -ChildPath 'other-89abcdef'
-        Set-FakeFile (Join-Path $src 'projects/q/s9.jsonl') 's9'
-        # Something in the way of the target, so the move can't happen.
-        Set-FakeFile $dst 'x'
-        $out = (claude 6>&1) -join "`n"
-        $out | Should -Match ([regex]::Escape("WARNING: couldn't move saved history from $src to "))
-        $out | Should -Match 'next start will retry'
-        $out | Should -Match 'To move it by hand: '
-        Get-SbxCall | Where-Object { $_ -like 'exec *launch.sh --agent claude' } | Should -Not -BeNullOrEmpty
-        Get-Content -Raw (Join-Path $src 'projects/q/s9.jsonl') | Should -Be 's9'
-        Remove-Item $dst
-        $out = (claude 6>&1) -join "`n"
-        $out | Should -Not -Match 'WARNING'
-        Get-Content -Raw (Join-Path $dst 'projects/q/s9.jsonl') | Should -Be 's9'
-        Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Should -Not -Exist
-    }
-
-    It 'moves history again when a window still on the old wrapper recreates the old root' {
-        Set-FakeFile (Join-Path $oldStore "claude-$key/projects/p/s0.jsonl") 's0'
-        claude 6>$null
-        Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Should -Not -Exist
-        # The old wrapper closes its sandbox, saving to the old place.
-        Set-FakeFile (Join-Path $oldStore "claude-$key/projects/p/s1.jsonl") 's1'
-        Set-FakeFile (Join-Path $oldStore "claude-$key/history.jsonl") 'later'
-        claude 6>$null
-        Get-Content -Raw (Join-Path $store 'projects/p/s0.jsonl') | Should -Be 's0'
-        Get-Content -Raw (Join-Path $store 'projects/p/s1.jsonl') | Should -Be 's1'
-        Get-Content -Raw (Join-Path $store 'history.jsonl') | Should -Be 'later'
-        Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Should -Not -Exist
-    }
-
-    It 'renames the old state files, so no skill is reinstalled and no daily job runs twice' {
-        $state = $script:AgentSandboxStateDir
-        foreach ($n in 'skills-added', 'skills-updated') {
-            Move-Item (Join-Path $state ".agent-sandbox-$n") (Join-Path $state ".claude-sandbox-$n")
-        }
-        Set-Content (Join-Path $state '.claude-sandbox-images-pruned') (Get-Date -Format o)
-        claude 6>$null
-        Get-SbxCall | Where-Object { $_ -like 'skills *' } | Should -BeNullOrEmpty
-        Get-SbxCall | Where-Object { $_ -like 'df *' } | Should -BeNullOrEmpty
-        foreach ($n in 'skills-added', 'skills-updated', 'images-pruned') {
-            Join-Path $state ".claude-sandbox-$n" | Should -Not -Exist
-            Join-Path $state ".agent-sandbox-$n" | Should -Exist
-        }
-    }
-
-    It 'folds an old state file written after the rename into the new one' {
-        # A window still on the old wrapper installed a skill repo and recorded it the old way.
-        $state = $script:AgentSandboxStateDir
-        Set-Content (Join-Path $state '.claude-sandbox-skills-added') 'someone/extra-skills'
-        Set-Content (Join-Path $state '.claude-sandbox-skills-updated') (Get-Date -Format o)
-        claude 6>$null
-        Get-Content (Join-Path $state '.agent-sandbox-skills-added') | Should -Contain 'someone/extra-skills'
-        Get-Content (Join-Path $state '.agent-sandbox-skills-added') | Should -Contain $script:AgentSandboxSkillRepos[0]
-        Join-Path $state '.claude-sandbox-skills-added' | Should -Not -Exist
-        Join-Path $state '.claude-sandbox-skills-updated' | Should -Not -Exist
-        Get-SbxCall | Where-Object { $_ -like 'skills add*' } | Should -BeNullOrEmpty
     }
 
     Context "The host's sbx secrets, for OpenCode's providers" {
