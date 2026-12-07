@@ -10,7 +10,7 @@ Tidy the files on disk in the current repo (or the path in the arguments): delet
 
 ## 1. Survey
 
-Read the repo's stack first (manifests, build and CI files, `CLAUDE.md`, the existing `.gitignore`), so you know what its tools generate. Then list the candidates:
+Read the repo's stack first (manifests, build and CI files, `AGENTS.md` or `CLAUDE.md`, the existing `.gitignore`), so you know what its tools generate. Then list the candidates:
 
 ```bash
 git status --short                          # untracked and modified
@@ -57,7 +57,7 @@ Every path it lists must be one you put in **Untrack**. If a work file appears, 
 
 ## 5. Verify
 
-Run the repo's check, test or build command (from `CLAUDE.md`, the README or the manifests), to prove nothing needed was removed. Then `git status --short`: it should show only `.gitignore` and the `git rm` removals.
+Run the repo's check, test or build command (from `AGENTS.md` or `CLAUDE.md`, the README or the manifests), to prove nothing needed was removed. Then `git status --short`: it should show only `.gitignore` and the `git rm` removals.
 
 Done when the check passes and `git status` shows only the changes from steps 3 and 4. If the check fails because of a removal, restore the file (`git checkout -- <path>` for tracked files) and move it to **Work**.
 

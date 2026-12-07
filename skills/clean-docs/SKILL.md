@@ -35,7 +35,7 @@ Done when every human doc in scope has been read top to bottom and every scaffol
 Send every marked passage to exactly one place:
 
 - **Decision with lasting value** (a choice and the reason someone could later want to reverse it): `docs/adr/`. Extend the ADR that already covers it, or write a new one with the next number, in the format of the existing ADRs (or the `domain-modeling` skill's ADR format, if installed). Create `docs/adr/` only when the repo has none and a decision is worth keeping.
-- **Convention or gotcha for whoever edits the code:** the agent doc it belongs in: `CLAUDE.md`, a file under `docs/agents/`, or `CODING_STANDARDS.md`. One line, in that file's style.
+- **Convention or gotcha for whoever edits the code:** the agent doc it belongs in: `AGENTS.md` (or `CLAUDE.md`), a file under `docs/agents/`, or `CODING_STANDARDS.md`. One line, in that file's style.
 - **Term the project defines:** `GLOSSARY.md`, if the repo has one.
 - **Already recorded, or no lasting value** (narration, prompt leftovers, hedging, rejected options nobody will revisit): delete.
 
@@ -51,17 +51,17 @@ Write in the doc's own voice: second person or neutral, present tense, about the
 
 ## 4. Write the agent-side record
 
-Apply the routes from step 2. Agents find this record through `CLAUDE.md` and `docs/agents/`, so the human docs don't link to it.
+Apply the routes from step 2. Agents find this record through `AGENTS.md` (or `CLAUDE.md`) and `docs/agents/`, so the human docs don't link to it.
 
 ## 5. Check
 
 - Search the cleaned docs for leftovers: `grep -niE '\b(I|I.ve|I.ll|we decided|as requested|per your|decision:|alternatives considered|rationale|TODO)\b'` over the files you touched, and read each hit.
 - Every relative link and `#anchor` in the touched docs resolves.
 - Every passage routed to the agent-side record is there.
-- Run the repo's check or lint command (from `CLAUDE.md`, the README or the manifests) if it covers docs.
+- Run the repo's check or lint command (from `AGENTS.md` or `CLAUDE.md`, the README or the manifests) if it covers docs.
 
 Done when every check passes.
 
 ## 6. Report
 
-Don't commit. Tell the user in a few lines: the docs you cleaned, what moved where (ADRs written or extended, lines added to agent docs), what you deleted by kind, and any passage you weren't sure was scaffolding, left in place for them to decide. If the repo's `CLAUDE.md` doesn't say where agents should record decisions, suggest a line for it so the scaffolding stops reappearing.
+Don't commit. Tell the user in a few lines: the docs you cleaned, what moved where (ADRs written or extended, lines added to agent docs), what you deleted by kind, and any passage you weren't sure was scaffolding, left in place for them to decide. If the repo's `AGENTS.md` (or `CLAUDE.md`) doesn't say where agents should record decisions, suggest a line for it so the scaffolding stops reappearing.
