@@ -221,7 +221,7 @@ git clone https://github.com/mookeyj79/Agent-Sandbox.git Agent-Sandbox
 
 ## 7. Load the wrapper
 
-Choose your agents with `AGENT_SANDBOX_AGENTS`: the ids of the agents whose commands you want, separated by commas (`claude`, `opencode`, `codex`, `copilot`, `devin`, `droid`). Unset means `claude`. See [Agents](../README.md#agents).
+Choose your agents with `AGENT_SANDBOX_AGENTS`: the ids of the agents whose commands you want, separated by commas (`claude`, `opencode`, `codex`, `copilot`, `cursor`, `devin`, `docker-agent`, `droid`, `kiro`). Unset means `claude`. See [Agents](../README.md#agents).
 
 **PowerShell:** add these lines to your profile (`notepad $PROFILE`), using the folder you cloned into:
 
