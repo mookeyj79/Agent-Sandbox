@@ -392,6 +392,33 @@ In each kit: `codex`'s `~/.codex/config.toml` sets `approval_policy = "never"`, 
 
 **Through the wrapper** (`agent-sandbox --agent <id>`, d875927): `codex` and `copilot` signed in as the README says, started without an approval prompt, saw the skills and the sandbox's working rules, ran a shell command in the project, and close deleted the sandbox. `docker-agent`'s close also deleted its sandbox. Not run, for want of an account: `cursor`, `devin`, `docker-agent` (a turn), `droid`, `kiro`. Not captured: turns against an Ollama server (none was running), and what `sbx skills ls` prints with no skills installed.
 
+**Which guidance file Devin reads** (#115, sbx 0.55.0, Devin 3000.16.16, through the wrapper): `~/.config/devin/AGENTS.md`, the file `prepare_devin` writes. Devin doesn't read the kit's `~/AGENTS.md`, so it doesn't see the kit's sbx guidance twice. The kit's file holds that guidance and no rules of ours. Ours holds the rules and no sbx guidance:
+
+```
+/home/agent/AGENTS.md: 390 lines; prek rule: 0; 'Working in this sandbox': 0; sbx guidance markers: 4
+/home/agent/.config/devin/AGENTS.md: 23 lines; prek rule: 1; 'Working in this sandbox': 1; sbx guidance markers: 0
+```
+
+`devin rules list`, run in the project:
+
+```
+Rules  1 available
+
+  AGENTS  Standard  always-on · /home/agent/.config/devin/AGENTS.md
+```
+
+A test added a unique line to each possible guidance file and traced which files `devin -p` opened. It opened every global location in Devin's docs (`~/.config/devin/AGENTS.md` and `AGENT.md`, `~/.claude/CLAUDE.md`, `~/.devin/global_rules.md`), but never `~/AGENTS.md`:
+
+```
+-- guidance files devin opened (strace):
+      2 /home/agent/.claude/CLAUDE.md
+      2 /home/agent/.config/devin/AGENT.md
+      2 /home/agent/.config/devin/AGENTS.md
+      2 /home/agent/.devin/global_rules.md
+```
+
+The turn itself failed to sign in (`Authentication failed: invalid api key` from `sbx exec`), so Devin's own report of what it can see wasn't captured. Devin opens these files at startup, before it signs in. From the second sandbox on, sign-in fails for another reason: sbx writes `credentials.toml` as JSON (#126).
+
 ## `sbx exec` on a stopped sandbox
 
 `sbx exec` starts a stopped sandbox first, then runs the command. The sandbox stays running afterwards. There is no `sbx start`. `sbx rm --force` removes the sandbox whether it is running or stopped. Captured in PowerShell, where `$?` is `True` when the exit code is 0:
