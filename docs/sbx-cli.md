@@ -146,7 +146,7 @@ Each sandbox has two sparse disk files, sized at their maximum: a 20 GB writable
   Removed template fd56087ae3f3
 ```
 
-Removing the image ID removes all of its rows. Once a day the wrappers remove every image whose rows all show 0 containers and that is not the newest (by CREATED) of one of its repositories, just after creating their own sandbox, so the image it runs on is in use. `sandbox-kit-assembled` is shared by every kit, so it counts only for an image with no other repository. Keeping each kit's newest image matters with several agents: a start whose kit image was removed shows `image — pulling…` and took 5 minutes or more on the host. sbx has no command of its own to prune images.
+Removing the image ID removes all of its rows. Once a day the wrappers remove every image whose rows all show 0 containers and that is not the newest (by CREATED) of one of its repositories, just after creating their own sandbox, so the image it runs on is in use. `sandbox-kit-assembled` is shared by every kit, so it counts only for an image with no other repository. Keeping each kit's newest image matters with several agents: a start whose kit image was removed shows `image — pulling…` and took 5 minutes or more on the host. sbx 0.55.0 also has `sbx template prune` ("Remove unused template images"), whose rules aren't captured, so the wrappers don't use it.
 
 `sbx prune` removes only **stopped sandboxes**, never images. `--dry-run` lists them, `--force` skips the confirmation, and `--filter until=<RFC 3339 | Unix time | Go duration>` keeps sandboxes stopped more recently. It also deletes secrets scoped to each pruned sandbox.
 
@@ -418,6 +418,70 @@ A test added a unique line to each possible guidance file and traced which files
 ```
 
 The turn itself failed to sign in (`Authentication failed: invalid api key` from `sbx exec`), so Devin's own report of what it can see wasn't captured. Devin opens these files at startup, before it signs in. From the second sandbox on, sign-in fails for another reason: sbx writes `credentials.toml` as JSON (#126).
+
+## Templates: `sbx template save` and `sbx create -t` (#117)
+
+A template is a stopped sandbox's filesystem saved as an image in sbx's local store. Captured on sbx 0.55.0 on Windows with the `claude` kit (`host-checks/check-template-117.ps1`). The wrappers don't use templates yet.
+
+`sbx template` has `save`, `ls`, `rm`, `inspect`, `load` and `prune`. `sbx template save SANDBOX TAG` takes `-o/--output <tar>` to also export the image. Its help says the image the sandbox was created from must still be in the local store. `sbx create -t/--template <image>` sets the sandbox's image, and `--pull` defaults to `never` for a saved local snapshot.
+
+**Saving needs a stopped sandbox.** Saving a running one asks `Sandbox hc117-base is running and must be stopped before saving. Stop it now? (y/N)`, and then fails:
+
+```
+error: cannot save a running sandbox; stop it first with:
+  try: sbx stop hc117-base
+```
+
+After `sbx stop`, the save took 72 s:
+
+```
+❯ sbx template save hc117-base agent-sandbox-hc117:test
+  ○ snapshotting image in sandbox hc117-base
+Saved template docker.io/library/agent-sandbox-hc117:test
+  ✓ snapshotted image in sandbox hc117-base (1m12s)
+```
+
+The saved sandbox still works afterwards: `sbx exec` started it again with its files intact. The saved image added about 0.45 GB of layer blobs and 1.07 GB of snapshots to the store, for a sandbox with the tooling installed (`df` showed 1.1 GB used on `/`).
+
+**A sandbox made from a template.** `sbx create --no-input --name hc117-fromtpl -t agent-sandbox-hc117:test claude <workspace> <host>:/hc117-mount:ro` took 7 s, compared with 8 s from the kit. sbx still resolves the kit, and prints `Image: agent-sandbox-hc117:test`:
+
+```
+  ○ claude — now ships as a kit; resolving docker.io/sbx/claude:latest
+
+SANDBOX
+  Name:       hc117-fromtpl
+  Agent:      claude
+  Kit:        docker.io/sbx/claude@sha256:7e9ba32e28eb...
+  Workspace:  D:\Dev\AI-Environment\Test-Project → /d/Dev/AI-Environment/Test-Project (rw)
+              C:\Users\<user>\AppData\Local\Temp\hc117-mount → /hc117-mount (ro)
+  Skills:     122 entries · read-only
+  Image:      agent-sandbox-hc117:test
+```
+
+What the template sandbox had, compared with the one it was saved from:
+
+- **Same as the kit:** agent `claude`, user `agent`, the workspace and extra mounts, the read-only skills store, `GH_TOKEN` and `gh auth`, the proxy variables and `proxy-ca.crt`, and access to github.com and deb.debian.org. `hostname`, `SANDBOX_NAME` and `SANDBOX_ID` are the new sandbox's.
+- **Carried over from the saved sandbox:** everything on its disk. That includes the installed tooling (setup's tool check passed in 0.002 s, where the install takes 93 s), files written to `~`, `/tmp` and `/opt`, the staging folder `/tmp/agent-sandbox`, and `~/.claude/.credentials.json` with the saved sandbox's time on it. So a template must be saved before anything that shouldn't be shared, such as a login, is written to the sandbox.
+
+**How images show.** `sbx template ls` lists the template, with the agent in a FLAVOR column:
+
+```
+REPOSITORY                                TAG                IMAGE ID       FLAVOR     CREATED
+docker.io/library/agent-sandbox-hc117     test               7fddeced4ef2   claude     27s
+docker.io/library/sandbox-kit-assembled   3f6c894ae8df59c9   7e9ba32e28eb   claude     2d
+```
+
+Creating a sandbox from the template also tags the template's image as `sandbox-kit-assembled:<new tag>`, so in `sbx df --verbose` it has two repositories:
+
+```
+REPOSITORY                                TAG                IMAGE ID       CREATED   ...   CONTAINERS
+docker.io/library/agent-sandbox-hc117     test               7fddeced4ef2   17s       ...   0
+docker.io/library/sandbox-kit-assembled   5aafdd24bb2a65a8   7fddeced4ef2   17s       ...   0
+```
+
+`sbx template rm --force --no-input agent-sandbox-hc117:test` removed only that tag (`Removed template agent-sandbox-hc117:test`). The image stayed under its `sandbox-kit-assembled` tag, and the store didn't shrink. To remove a template's image completely, remove it by IMAGE ID, which removes all of its rows ([above](#disk-usage-sbx-df-sbx-prune-sbx-reset)). The daily image prune keeps an unused template while it is the newest image in its own repository.
+
+Not captured yet: whether a template sandbox picks up a newer kit image, what `sbx template inspect` shows, and what `sbx template prune` removes.
 
 ## `sbx exec` on a stopped sandbox
 
