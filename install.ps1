@@ -46,19 +46,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Tag = 'agent-sandbox install'
-# Settings renamed from Claude-Sandbox: the old CLAUDE_SANDBOX_<name> is read when
-# AGENT_SANDBOX_<name> isn't set, with a warning. Removed with the claude-sandbox.ps1 shim.
-$Warned = @{}
-function Get-InstallSetting([string]$Name) {
-    $new = [Environment]::GetEnvironmentVariable("AGENT_SANDBOX_$Name")
-    if ($new) { return $new }
-    $old = [Environment]::GetEnvironmentVariable("CLAUDE_SANDBOX_$Name")
-    if ($old -and -not $Warned.ContainsKey($Name)) {
-        $Warned[$Name] = $true
-        Write-Host "${Tag}: WARNING: CLAUDE_SANDBOX_$Name is now AGENT_SANDBOX_$Name. The old name still works for now; to keep it working, rename it where you set it." -ForegroundColor Yellow
-    }
-    $old
-}
+function Get-InstallSetting([string]$Name) { [Environment]::GetEnvironmentVariable("AGENT_SANDBOX_$Name") }
 $Repo = Get-InstallSetting REPO
 if (-not $Repo) { $Repo = 'https://github.com/mookeyj79/Agent-Sandbox.git' }
 $InstallHome = Get-InstallSetting HOME
@@ -418,15 +406,17 @@ foreach ($f in $files) {
     foreach ($line in (Get-OutsideBlock (Read-TextFile $f).Lines)) {
         if ($line.Block -or $line.Text -notmatch '^\s*\.\s+(.*(agent|claude)-sandbox\.ps1)\S*\s*(#.*)?$') { continue }
         $path = $Matches[1].Trim().Trim("'", '"')
+        # A line for the old name loads nothing now, so it doesn't count as loading the wrapper.
+        if ($path -like '*claude-sandbox.ps1') {
+            Write-InstallWarning "$f line $($line.Number) loads claude-sandbox.ps1, which no longer exists (Claude-Sandbox is now Agent-Sandbox); remove that line by hand. The line that loads agent-sandbox.ps1 is: . $(ConvertTo-Literal $Wrapper)"
+            continue
+        }
         if (-not (Test-SameClone $path)) {
             Exit-Install "$f already loads a wrapper from another clone ($path, line $($line.Number)). Remove that line, or re-run with AGENT_SANDBOX_DIR set to that clone."
         }
         if ($f -eq $target) {
             $loaded = $true
             if (-not $loadedAt) { $loadedAt = $line.Number }
-            if ($path -like '*claude-sandbox.ps1') {
-                Write-InstallWarning "$f line $($line.Number) loads the old claude-sandbox.ps1, which still works for now but goes away in a later release. Edit it by hand: replace that line with: . $(ConvertTo-Literal $Wrapper)"
-            }
         } else {
             Write-InstallWarning "$f also loads the wrapper (line $($line.Number)). Nowhere's bootstrap rewrites that file, so the line will be lost then; the local override loads it now, so remove that line."
         }

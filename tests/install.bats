@@ -208,17 +208,6 @@ nowhere() {
     ! grep -q "$BATS_TEST_TMPDIR/a/" "$HOME/.bashrc"
 }
 
-@test "an old CLAUDE_SANDBOX_DIR still picks the clone, with a warning naming AGENT_SANDBOX_DIR" {
-    ready
-    CLAUDE_SANDBOX_DIR=$BATS_TEST_TMPDIR/old install
-    [ "$status" -eq 0 ]
-    grep -qx "source '$BATS_TEST_TMPDIR/old/agent-sandbox.sh'" "$HOME/.bashrc"
-    [ "$(grep -c 'CLAUDE_SANDBOX_DIR is now AGENT_SANDBOX_DIR' <<<"$output")" -eq 1 ]
-    AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/new CLAUDE_SANDBOX_DIR=$BATS_TEST_TMPDIR/old install
-    grep -qx "source '$BATS_TEST_TMPDIR/new/agent-sandbox.sh'" "$HOME/.bashrc"
-    [[ "$output" != *CLAUDE_SANDBOX_DIR* ]]
-}
-
 @test "Nowhere: the block goes in its local override, with a goto bookmark" {
     ready
     nowhere
@@ -543,16 +532,16 @@ nowhere() {
     grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
 }
 
-@test "a hand-written claude-sandbox.sh line is left alone, with a warning and its replacement" {
+@test "a hand-written claude-sandbox.sh line is left alone, with a warning to remove it, and the block is added" {
     ready
     git clone -q "$origin" "$clone"
-    echo "source ~/Agent-Sandbox/claude-sandbox.sh  # mine" >"$HOME/.bashrc"
+    echo "source ~/Somewhere-Else/claude-sandbox.sh  # mine" >"$HOME/.bashrc"
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"agent-sandbox install: $HOME/.bashrc line 1 loads the old claude-sandbox.sh"*"replace that line with: source '$clone/agent-sandbox.sh'"* ]]
-    [ "$(tail -n 1 "$HOME/.bashrc")" = "source ~/Agent-Sandbox/claude-sandbox.sh  # mine" ]
-    ! grep -q "^source '" "$HOME/.bashrc"
-    [ "$(agents_in "$HOME/.bashrc")" = claude ]
+    [[ "$output" == *"agent-sandbox install: $HOME/.bashrc line 1 loads claude-sandbox.sh, which no longer exists"*"remove that line by hand"* ]]
+    [ "$(head -n 1 "$HOME/.bashrc")" = "source ~/Somewhere-Else/claude-sandbox.sh  # mine" ]
+    [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
+    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
 }
 
 @test "an existing ~/Claude-Sandbox clone is reused when ~/Agent-Sandbox is absent" {

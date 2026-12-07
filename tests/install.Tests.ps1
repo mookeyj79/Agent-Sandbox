@@ -224,23 +224,6 @@ Describe 'install.ps1' {
         Get-Content $ProfilePath -Raw | Should -Not -Match ([regex]::Escape((Join-Path $Root 'a')))
     }
 
-    It 'an old CLAUDE_SANDBOX_DIR still picks the clone, with a warning naming AGENT_SANDBOX_DIR' {
-        Set-Ready
-        $env:CLAUDE_SANDBOX_DIR = Join-Path $Root 'old'
-        try {
-            Invoke-Install 6>$null; $out = $Output
-            $Failure | Should -BeNullOrEmpty
-            Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'old')))
-            ([regex]::Matches($out, 'CLAUDE_SANDBOX_DIR is now AGENT_SANDBOX_DIR')).Count | Should -Be 1
-            $env:AGENT_SANDBOX_DIR = Join-Path $Root 'new'
-            Invoke-Install 6>$null; $out = $Output
-            Get-Content $ProfilePath -Raw | Should -Match ([regex]::Escape((Join-Path $Root 'new')))
-            $out | Should -Not -Match 'CLAUDE_SANDBOX_DIR'
-        } finally {
-            Remove-Item env:CLAUDE_SANDBOX_DIR -ErrorAction SilentlyContinue
-        }
-    }
-
     It "Nowhere: the block goes in its local override, with a goto bookmark" {
         Set-Ready
         Set-Nowhere
@@ -516,19 +499,19 @@ Describe 'install.ps1' {
             $text | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
         }
 
-        It 'a hand-written claude-sandbox.ps1 line is left alone, with a warning and its replacement' {
+        It 'a hand-written claude-sandbox.ps1 line is left alone, with a warning to remove it, and the block is added' {
             Set-Ready
             git clone -q $Origin $Clone
             New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
-            Set-Content $ProfilePath '. ~/Agent-Sandbox/claude-sandbox.ps1  # mine'
+            Set-Content $ProfilePath '. ~/Somewhere-Else/claude-sandbox.ps1  # mine'
             Invoke-Install
             $Failure | Should -BeNullOrEmpty
-            $Output | Should -Match ([regex]::Escape("agent-sandbox install: $ProfilePath line 1 loads the old claude-sandbox.ps1") + '.*' +
-                                     [regex]::Escape("replace that line with: . '$(Join-Path $Clone 'agent-sandbox.ps1')'"))
+            $Output | Should -Match ([regex]::Escape("agent-sandbox install: $ProfilePath line 1 loads claude-sandbox.ps1, which no longer exists") + '.*' +
+                                     [regex]::Escape('remove that line by hand'))
             $text = Get-Content $ProfilePath
-            $text[-1] | Should -Be '. ~/Agent-Sandbox/claude-sandbox.ps1  # mine'
-            @($text | Where-Object { $_ -like ". '*" }).Count | Should -Be 0
-            Get-RecordedAgent $ProfilePath | Should -Be 'claude'
+            $text[0] | Should -Be '. ~/Somewhere-Else/claude-sandbox.ps1  # mine'
+            Get-BlockCount $ProfilePath | Should -Be 1
+            $text | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
         }
 
         It 'an existing ~\Claude-Sandbox clone is reused when ~\Agent-Sandbox is absent' {

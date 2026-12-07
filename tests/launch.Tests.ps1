@@ -29,13 +29,9 @@ Describe 'launch' {
         $oldStore = Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Join-Path -ChildPath 'history'
         $boxes = Join-Path $env:FAKE_SBX_DIR 'sandboxes'
         foreach ($v in 'AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE', 'AGENT_SANDBOX_SHARE_HISTORY',
-                       'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION',
-                       'CLAUDE_SANDBOX_MODEL', 'CLAUDE_SANDBOX_EFFORT', 'CLAUDE_SANDBOX_PERMISSION_MODE', 'CLAUDE_SANDBOX_SHARE_HISTORY') {
+                       'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION') {
             Remove-Item "env:$v" -ErrorAction SilentlyContinue
         }
-        # A fresh shell: nothing warned about yet.
-        $script:AgentSandboxWarned = @{}
-        $script:AgentSandboxShimNotice = $null
     }
     AfterEach {
         $env:PATH = $savedPath
@@ -226,7 +222,7 @@ Describe 'launch' {
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
-    It 'AGENT_SANDBOX_NO_SANDBOX runs the host claude; its old name still works, with one warning per shell' {
+    It 'AGENT_SANDBOX_NO_SANDBOX runs the host claude' {
         $bin = Join-Path $root 'hostbin'
         New-Item -ItemType Directory -Force $bin | Out-Null
         if ([IO.Path]::DirectorySeparatorChar -eq '\') {
@@ -239,19 +235,7 @@ Describe 'launch' {
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
         $env:AGENT_SANDBOX_NO_SANDBOX = '1'
         try { claude -p hi 6>&1 | Should -Be 'host claude -p hi' } finally { Remove-Item env:AGENT_SANDBOX_NO_SANDBOX }
-        $env:CLAUDE_NO_SANDBOX = '1'
-        try { $out = @((claude -p hi 6>&1) + (claude -p again 6>&1)) } finally { Remove-Item env:CLAUDE_NO_SANDBOX }
-        @($out | Where-Object { "$_" -like 'host claude*' }) | Should -Be @('host claude -p hi', 'host claude -p again')
-        @($out | Where-Object { "$_" -match 'CLAUDE_NO_SANDBOX is now AGENT_SANDBOX_NO_SANDBOX' }) | Should -HaveCount 1
         Get-SbxCall | Should -BeNullOrEmpty
-    }
-
-    It 'lets AGENT_SANDBOX_NO_SANDBOX win over its old name, silently' {
-        $env:CLAUDE_NO_SANDBOX = '1'
-        $env:AGENT_SANDBOX_NO_SANDBOX = '0'
-        try { $out = (claude 6>&1) -join "`n" } finally { Remove-Item env:CLAUDE_NO_SANDBOX, env:AGENT_SANDBOX_NO_SANDBOX }
-        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeNullOrEmpty
-        $out | Should -Not -Match 'CLAUDE_NO_SANDBOX'
     }
 
     It "doesn't define claude-local when there's no host claude" {
@@ -281,44 +265,7 @@ Describe 'launch' {
             Should -Be @('create', 'df')
     }
 
-    # ---- The rename from Claude-Sandbox (removed with the shims, after stage 3) ----------------
-
-    It 'loads the wrapper from the old claude-sandbox.ps1 and says it was renamed, once per shell' {
-        Remove-Item function:Initialize-AgentSandbox
-        $out = @(& {
-            . (Join-Path $RepoRoot 'claude-sandbox.ps1')
-            . (Join-Path $RepoRoot 'claude-sandbox.ps1')
-            [bool](Get-Command Initialize-AgentSandbox -ErrorAction SilentlyContinue)
-        } 6>&1)
-        $out[-1] | Should -BeTrue
-        @($out | Where-Object { "$_" -match 'claude-sandbox\.ps1 is now agent-sandbox\.ps1' }) | Should -HaveCount 1
-        $out | Should -HaveCount 2
-    }
-
-    It 'reads an old CLAUDE_SANDBOX_ setting, with one warning per shell naming the new one' {
-        $env:CLAUDE_SANDBOX_MODEL = 'opus'
-        $env:CLAUDE_SANDBOX_PERMISSION_MODE = 'auto'
-        $out = ((claude 6>&1) + (claude 6>&1)) -join "`n"
-        ([regex]::Matches($out, 'CLAUDE_SANDBOX_MODEL is now AGENT_SANDBOX_CLAUDE_MODEL')).Count | Should -Be 1
-        ([regex]::Matches($out, 'CLAUDE_SANDBOX_PERMISSION_MODE is now AGENT_SANDBOX_CLAUDE_PERMISSION_MODE')).Count | Should -Be 1
-        @(Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=opus AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE=auto' }) | Should -HaveCount 2
-    }
-
-    It 'reads an old CLAUDE_SANDBOX_SHARE_HISTORY=0 to keep earlier sessions out' {
-        $env:CLAUDE_SANDBOX_SHARE_HISTORY = '0'
-        $out = (claude 6>&1) -join "`n"
-        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeLike '*history:ro*'
-        $out | Should -Match 'AGENT_SANDBOX_SHARE_HISTORY'
-    }
-
-    It 'lets a new setting win over its old name, silently' {
-        $env:CLAUDE_SANDBOX_MODEL = 'opus'
-        $env:AGENT_SANDBOX_CLAUDE_MODEL = 'sonnet'
-        $out = (claude 6>&1) -join "`n"
-        Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent claude AGENT*' } | Should -Match 'setup\.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=sonnet AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE-$'
-        $out | Should -Not -Match 'CLAUDE_SANDBOX_MODEL'
-    }
-    # ---- Moving Claude-Sandbox's history store and state files (removed with the shims) -------
+    # ---- Moving Claude-Sandbox's history store and state files -------------------------------
 
     It 'moves each old store folder to history/claude/<key> and removes the old root' {
         $other = Join-Path $store '..' | Join-Path -ChildPath 'other-89abcdef'

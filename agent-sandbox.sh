@@ -18,7 +18,7 @@
 #
 # Defaults: AGENT_SANDBOX_CLAUDE_MODEL, AGENT_SANDBOX_CLAUDE_EFFORT and
 # AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to "" or
-# "unset" to keep the sandbox's own setting. Their old CLAUDE_SANDBOX_* names still work for now.
+# "unset" to keep the sandbox's own setting.
 #   AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1   OpenCode uses your Claude subscription through
 #                                    claude-agent (README: "Claude subscription in OpenCode")
 #
@@ -37,7 +37,7 @@
 # Escape hatches:
 #   <id>-local ...            run the agent on the host (defined only if it is installed there)
 #   command claude ...        the same, even when claude-local isn't defined
-#   AGENT_SANDBOX_NO_SANDBOX=1   make `<id>` use the host (its old name CLAUDE_NO_SANDBOX still works for now)
+#   AGENT_SANDBOX_NO_SANDBOX=1   make `<id>` use the host
 #
 # Git Bash note: run it inside Windows Terminal (the old mintty window has no real console).
 
@@ -45,35 +45,6 @@ _AGENT_SANDBOX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # Prefix for the lines users paste back when something goes wrong. _agent_sandbox_main adds
 # the wrapper's commit, so a stale checkout shows at a glance.
 _AGENT_SANDBOX_TAG="agent-sandbox"
-
-# Settings renamed from Claude-Sandbox, as OLD=NEW. The old name is read when the new one isn't
-# set, with one warning per shell. Removed with the claude-sandbox.sh shim.
-_AGENT_SANDBOX_RENAMED=(
-    CLAUDE_SANDBOX_MODEL=AGENT_SANDBOX_CLAUDE_MODEL
-    CLAUDE_SANDBOX_EFFORT=AGENT_SANDBOX_CLAUDE_EFFORT
-    CLAUDE_SANDBOX_PERMISSION_MODE=AGENT_SANDBOX_CLAUDE_PERMISSION_MODE
-    CLAUDE_SANDBOX_SHARE_HISTORY=AGENT_SANDBOX_SHARE_HISTORY
-    CLAUDE_NO_SANDBOX=AGENT_SANDBOX_NO_SANDBOX
-)
-
-# For each old setting that is set while its new name isn't: with "warn", say so once per shell
-# (call it in the user's shell, not a subshell, so the shell remembers); with "adopt", copy the
-# value to the new name (call it in the subshell a launch runs in, so the user's shell is untouched).
-# eval, not ${!name}, which zsh lacks; the names are the fixed ones above.
-_agent_sandbox_renamed_settings() {
-    local pair old new
-    for pair in "${_AGENT_SANDBOX_RENAMED[@]}"; do
-        old=${pair%%=*} new=${pair#*=}
-        eval "[ -n \"\${$old+x}\" ] && [ -z \"\${$new+x}\" ]" || continue
-        if [ "$1" = adopt ]; then
-            eval "$new=\"\${$old}\""
-            continue
-        fi
-        case " ${_AGENT_SANDBOX_WARNED-} " in *" $old "*) continue ;; esac
-        _AGENT_SANDBOX_WARNED="${_AGENT_SANDBOX_WARNED-} $old"
-        echo "$_AGENT_SANDBOX_TAG: WARNING: $old is now $new. The old name still works for now; to keep it working, rename it where you set it." >&2
-    done
-}
 
 # ---- Agent table --------------------------------------------------------------------------
 # Every agent the wrapper can run, by sbx agent id: its host binary (alternatives split by "|",
@@ -214,10 +185,11 @@ _agent_sandbox_store_of() {
     printf '%s/%s/%s' "$(_agent_sandbox_store_root)" "$id" "$key"
 }
 
-# ---- Moving Claude-Sandbox's data (removed with the claude-sandbox.sh shim) ---------------
+# ---- Moving Claude-Sandbox's data ----------------------------------------------------------
 # Before the rename the history store was <data>/claude-sandbox/history/claude-<key> and the
-# state files were ~/.claude-sandbox-*. This runs at every start while any of them exist, since a
-# window still on the old wrapper writes them again when it closes; every step is safe to repeat.
+# state files were ~/.claude-sandbox-*. This runs at every start while any of them exist, since
+# an install updated straight from Claude-Sandbox still has them, and a window still on the old
+# wrapper writes them again when it closes; every step is safe to repeat.
 # A folder that can't be moved is reported with the command to move it by hand, kept, and tried
 # again next start: a source is deleted only once everything in it is in place.
 _agent_sandbox_migrate() {
@@ -741,16 +713,13 @@ agent-sandbox() {
         echo "$_AGENT_SANDBOX_TAG: ERROR: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/ (or use: $id-local)" >&2
         return 127
     fi
-    _agent_sandbox_renamed_settings warn
     # Subshell so the cleanup trap fires on exit / Ctrl+C without touching your shell.
-    ( _agent_sandbox_renamed_settings adopt; _agent_sandbox_main "$id" "$@" )
+    ( _agent_sandbox_main "$id" "$@" )
 }
 
-# Whether AGENT_SANDBOX_NO_SANDBOX=1 (or its old name CLAUDE_NO_SANDBOX=1) sends `<id>` to the
-# host. Runs in the user's shell, so an old name is warned about once per shell.
+# Whether AGENT_SANDBOX_NO_SANDBOX=1 sends `<id>` to the host.
 _agent_sandbox_no_sandbox() {
-    _agent_sandbox_renamed_settings warn
-    [ "${AGENT_SANDBOX_NO_SANDBOX-${CLAUDE_NO_SANDBOX-}}" = 1 ]
+    [ "${AGENT_SANDBOX_NO_SANDBOX-}" = 1 ]
 }
 
 # `<id>` for each chosen agent whose row defines it: the same as agent-sandbox --agent <id>.

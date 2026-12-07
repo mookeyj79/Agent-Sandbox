@@ -252,22 +252,6 @@ host_claude() {
     [ -z "$(sbx_calls)" ]
 }
 
-@test "an old CLAUDE_NO_SANDBOX still runs the host, with one warning per shell naming the new one" {
-    host_claude
-    CLAUDE_NO_SANDBOX=1
-    { claude -p hi; claude -p again; } >"$BATS_TEST_TMPDIR/out" 2>"$BATS_TEST_TMPDIR/err"
-    [ "$(cat "$BATS_TEST_TMPDIR/out")" = "host claude -p hi
-host claude -p again" ]
-    [ "$(grep -c 'CLAUDE_NO_SANDBOX is now AGENT_SANDBOX_NO_SANDBOX' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
-    [ -z "$(sbx_calls)" ]
-}
-
-@test "AGENT_SANDBOX_NO_SANDBOX wins over its old name, silently" {
-    CLAUDE_NO_SANDBOX=1 AGENT_SANDBOX_NO_SANDBOX=0 run claude
-    [ -n "$(calls_matching '^create ')" ]
-    [[ "$output" != *"CLAUDE_NO_SANDBOX"* ]]
-}
-
 @test "claude-local runs the host claude, if there is one" {
     host_claude
     source "$REPO_ROOT/agent-sandbox.sh"
@@ -300,38 +284,7 @@ host claude -p again" ]
     [ "$order" = "create df " ]
 }
 
-# ---- The rename from Claude-Sandbox (removed with the shims, after stage 3) ----------------
-
-@test "the old claude-sandbox.sh loads the wrapper and says it was renamed, once per shell" {
-    unset -f claude _agent_sandbox_main
-    { source "$REPO_ROOT/claude-sandbox.sh"; source "$REPO_ROOT/claude-sandbox.sh"; } 2>"$BATS_TEST_TMPDIR/err"
-    declare -F claude _agent_sandbox_main >/dev/null
-    [ "$(grep -c 'claude-sandbox.sh is now agent-sandbox.sh' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
-    [ "$(wc -l < "$BATS_TEST_TMPDIR/err")" -eq 1 ]
-}
-
-@test "an old CLAUDE_SANDBOX_ setting still works, with one warning per shell naming the new one" {
-    CLAUDE_SANDBOX_MODEL=opus
-    CLAUDE_SANDBOX_PERMISSION_MODE=auto
-    { claude; claude; } >/dev/null 2>"$BATS_TEST_TMPDIR/err"
-    [ "$(grep -c 'CLAUDE_SANDBOX_MODEL.*AGENT_SANDBOX_CLAUDE_MODEL' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
-    [ "$(grep -c 'CLAUDE_SANDBOX_PERMISSION_MODE.*AGENT_SANDBOX_CLAUDE_PERMISSION_MODE' "$BATS_TEST_TMPDIR/err")" -eq 1 ]
-    [ "$(calls_matching 'setup\.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=opus AGENT_SANDBOX_CLAUDE_EFFORT- AGENT_SANDBOX_CLAUDE_PERMISSION_MODE=auto$' | wc -l)" -eq 2 ]
-}
-
-@test "an old CLAUDE_SANDBOX_SHARE_HISTORY=0 still keeps earlier sessions out" {
-    CLAUDE_SANDBOX_SHARE_HISTORY=0 run claude
-    [[ "$(calls_matching '^create ')" != *"history:ro"* ]]
-    [[ "$output" == *"AGENT_SANDBOX_SHARE_HISTORY"* ]]
-}
-
-@test "a new setting wins over its old name, silently" {
-    CLAUDE_SANDBOX_MODEL=opus AGENT_SANDBOX_CLAUDE_MODEL=sonnet run claude
-    [[ "$(calls_matching '^exec ')" == *"setup.sh --agent claude AGENT_SANDBOX_CLAUDE_MODEL=sonnet AGENT_SANDBOX_CLAUDE_EFFORT- "* ]]
-    [[ "$output" != *"CLAUDE_SANDBOX_MODEL"* ]]
-}
-
-# ---- Moving Claude-Sandbox's history store and state files (removed with the shims) ---------
+# ---- Moving Claude-Sandbox's history store and state files ---------------------------------
 
 old_root() { printf '%s' "$XDG_DATA_HOME/claude-sandbox/history"; }
 

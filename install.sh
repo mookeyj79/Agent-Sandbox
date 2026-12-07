@@ -38,16 +38,6 @@
 set -euo pipefail
 
 TAG="agent-sandbox install"
-# Settings renamed from Claude-Sandbox: the old CLAUDE_SANDBOX_* name is read when the new one
-# isn't set, with a warning. Removed with the claude-sandbox.sh shim.
-for _name in DIR REPO OS_RELEASE KVM APT_DIR TTY; do
-    _old=CLAUDE_SANDBOX_$_name _new=AGENT_SANDBOX_$_name
-    if [ -z "${!_new:-}" ] && [ -n "${!_old:-}" ]; then
-        printf -v "$_new" '%s' "${!_old}"
-        echo "$TAG: WARNING: $_old is now $_new. The old name still works for now; to keep it working, rename it where you set it." >&2
-    fi
-done
-unset _name _old _new
 REPO=${AGENT_SANDBOX_REPO:-https://github.com/mookeyj79/Agent-Sandbox.git}
 OS_RELEASE=${AGENT_SANDBOX_OS_RELEASE:-/etc/os-release}
 KVM=${AGENT_SANDBOX_KVM:-/dev/kvm}
@@ -473,8 +463,8 @@ else
 fi
 
 # --- 6. The wrapper in new shells -----------------------------------------------------
-# Lines outside our blocks (and the old ones) that already source agent-sandbox.sh (or the old
-# claude-sandbox.sh), as "<line number><tab><path>"
+# Lines outside our blocks (and the old ones) that already source agent-sandbox.sh (or
+# claude-sandbox.sh, the old name, now gone), as "<line number><tab><path>"
 hand_loads() {
     [ -f "$1" ] || return 0
     awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v ob="$OLD_BEGIN_MARK" -v oe="$OLD_END_MARK" '
@@ -505,15 +495,18 @@ LOADED="" LOADED_AT=""
 for f in "${FILES[@]}"; do
     while IFS=$'\t' read -r line path; do
         [ -n "$line" ] || continue
+        # A line for the old name loads nothing now, so it doesn't count as loading the wrapper.
+        case "$path" in
+            *claude-sandbox.sh)
+                warn "$f line $line loads claude-sandbox.sh, which no longer exists (Claude-Sandbox is now Agent-Sandbox); remove that line by hand. The line that loads agent-sandbox.sh is: source '$DIR/agent-sandbox.sh'"
+                continue ;;
+        esac
         if ! same_clone "$path"; then
             die "$f already loads a wrapper from another clone ($path, line $line). Remove that line, or re-run with AGENT_SANDBOX_DIR set to that clone."
         fi
         if [ "$f" = "$TARGET" ]; then
             LOADED=1
             [ -n "$LOADED_AT" ] || LOADED_AT=$line
-            case "$path" in
-                *claude-sandbox.sh) warn "$f line $line loads the old claude-sandbox.sh, which still works for now but goes away in a later release. Edit it by hand: replace that line with: source '$DIR/agent-sandbox.sh'" ;;
-            esac
         else
             warn "$f also loads the wrapper (line $line). Nowhere's bootstrap rewrites that file, so the line will be lost then; the local override loads it now, so remove that line."
         fi
