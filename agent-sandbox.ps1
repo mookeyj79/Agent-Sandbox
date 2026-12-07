@@ -302,8 +302,9 @@ function Invoke-AgentSandboxMigration {
     # Before the rename the history store was claude-sandbox\history\claude-<key> and the state
     # files were .claude-sandbox-*. This runs at every start while any of them exist, since an
     # install updated straight from Claude-Sandbox still has them, and a window still on the old
-    # wrapper writes them again when it closes; every step is safe to repeat. A folder that can't be moved is reported with the command to move it by hand, kept,
-    # and tried again next start: a source is deleted only once everything in it is in place.
+    # wrapper writes them again when it closes; every step is safe to repeat. A folder that can't
+    # be moved is reported with the command to move it by hand, kept, and tried again next start:
+    # a source is deleted only once everything in it is in place.
     $old = $script:AgentSandboxOldStore
     if (Test-Path -LiteralPath $old -PathType Container) {
         foreach ($src in @(Get-ChildItem -LiteralPath $old -Directory -Filter 'claude-*')) {

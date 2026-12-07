@@ -364,7 +364,7 @@ Each run of an agent:
 
 ## Moving from Claude-Sandbox
 
-If you're updating an install from before the rename, there are two things to change by hand: the line in your shell profile that loads the wrapper, and any old setting names. Everything else moves itself over.
+If you're updating an install from before the rename, including one that skipped the releases where the old names still worked, there are two things to change by hand: the line in your shell profile that loads the wrapper, and any old setting names. Everything else moves itself over.
 
 - **Your shell profile:** `claude-sandbox.sh` and `claude-sandbox.ps1` are gone, so a line that loads them now fails when a terminal opens. Re-run the [install](#-install): it replaces its old `# >>> claude-sandbox >>>` block with the new one. A line you wrote yourself is left as it is, with a warning: remove it, and if you don't use the install, load the new file instead (`source /path/to/agent-sandbox.sh`, or `. C:\path\to\agent-sandbox.ps1`).
 - **Settings:** the old `CLAUDE_SANDBOX_*` names are no longer read, so rename any you set. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`; `CLAUDE_NO_SANDBOX` is now `AGENT_SANDBOX_NO_SANDBOX`; and every other `CLAUDE_SANDBOX_<name>` is now `AGENT_SANDBOX_<name>` (for example `CLAUDE_SANDBOX_SHARE_HISTORY` and the install's `CLAUDE_SANDBOX_DIR`). Until you rename it, an old setting is ignored without a warning: an unset `AGENT_SANDBOX_SHARE_HISTORY`, for instance, puts earlier sessions back in.

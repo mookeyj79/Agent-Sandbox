@@ -46,10 +46,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Tag = 'agent-sandbox install'
-function Get-InstallSetting([string]$Name) { [Environment]::GetEnvironmentVariable("AGENT_SANDBOX_$Name") }
-$Repo = Get-InstallSetting REPO
+$Repo = $env:AGENT_SANDBOX_REPO
 if (-not $Repo) { $Repo = 'https://github.com/mookeyj79/Agent-Sandbox.git' }
-$InstallHome = Get-InstallSetting HOME
+$InstallHome = $env:AGENT_SANDBOX_HOME
 if (-not $InstallHome) { $InstallHome = $HOME }
 $BeginMark = '# >>> agent-sandbox >>>'
 $EndMark = '# <<< agent-sandbox <<<'
@@ -143,7 +142,7 @@ if (-not (Test-Tool winget)) {
 # --- Agents ---------------------------------------------------------------------------
 # Where the block goes (step 6) decides where the current set is read from.
 $nowhereLocal = Join-Path $InstallHome '.config/nowhere/local.ps1'
-$pwshProfile = Get-InstallSetting PROFILE
+$pwshProfile = $env:AGENT_SANDBOX_PROFILE
 if (-not $pwshProfile) {
     $pwshProfile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Microsoft.PowerShell_profile.ps1'
 }
@@ -204,7 +203,7 @@ function Get-RecordedAgent([string]$Path) {
 }
 $recorded = Get-RecordedAgent $target
 
-$tty = Get-InstallSetting TTY
+$tty = $env:AGENT_SANDBOX_TTY
 $haveTerminal = if ($tty) { $tty -ne 'none' } else { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected }
 if ($fromFlag) {
     Write-Step "agents: $chosen (from -Agents)"
@@ -304,7 +303,7 @@ if ($self) {
     $Dir = $self
     Write-Step "using the clone at $Dir"
 } else {
-    $Dir = Get-InstallSetting DIR
+    $Dir = $env:AGENT_SANDBOX_DIR
     if (-not $Dir) {
         $Dir = Join-Path $InstallHome 'Agent-Sandbox'
         $old = Join-Path $InstallHome 'Claude-Sandbox'   # the clone from before the rename, kept where it is
