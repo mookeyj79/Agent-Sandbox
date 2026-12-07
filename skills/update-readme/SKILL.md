@@ -10,7 +10,7 @@ Bring the README of the current project (or the path in the arguments) up to dat
 
 Read before writing. Gather, from the files rather than from memory:
 
-- **What it is:** the existing README, package manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `*.csproj`, `pom.xml`, ...), entry points, and any `docs/`, `GLOSSARY.md`, ADRs or `CLAUDE.md`.
+- **What it is:** the existing README, package manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `*.csproj`, `pom.xml`, ...), entry points, and any `docs/`, `GLOSSARY.md`, ADRs or `AGENTS.md` / `CLAUDE.md`.
 - **How to run it:** declared scripts and tasks (`scripts`, `Makefile`, `justfile`, `Taskfile`), install scripts, Dockerfiles and compose files, required runtimes and their versions, environment variables (`.env.example`, config loaders, `process.env` / `os.environ` reads).
 - **How it is built and tested:** CI files (`.github/workflows/`, `.gitlab-ci.yml`), test and lint commands, release tooling.
 - **Where it lives:** `git remote -v` gives the host (GitHub or GitLab) and `owner/repo` for links and badges; the default branch; a docs site or homepage URL; `LICENSE` (and any per-folder licences), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`.
