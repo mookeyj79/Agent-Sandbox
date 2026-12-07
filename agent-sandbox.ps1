@@ -42,8 +42,6 @@ $script:AgentSandboxDir   = $PSScriptRoot
 $script:AgentSandboxTag   = 'agent-sandbox'
 # The history store: one folder per agent and project, history\<agent>\<key>.
 $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history'
-# Where Claude-Sandbox kept it, as history\claude-<key>. Moved at each start while it exists.
-$script:AgentSandboxOldStore = Join-Path $env:LOCALAPPDATA 'claude-sandbox' | Join-Path -ChildPath 'history'
 
 $script:AgentSandboxStateDir      = $HOME   # skill-sync markers; tests point this elsewhere
 $script:AgentSandboxSkillTimeoutSec = 120
@@ -232,9 +230,9 @@ function Add-AgentSandboxSkill {
 # ---- History store ------------------------------------------------------------------------
 # Session history lives on the host, one folder per agent and project, so --resume works across
 # throwaway sandboxes. Callers only need: Get-AgentSandboxProjectKey, Get-AgentSandboxNewName,
-# Initialize-AgentSandbox, Close-AgentSandbox (and Move-AgentSandboxLegacyHistory and
-# Invoke-AgentSandboxMigration). The sandbox name carries the agent and project key, so a
-# leftover sandbox can be traced to its folder.
+# Initialize-AgentSandbox, Close-AgentSandbox (and Move-AgentSandboxLegacyHistory). The
+# sandbox name carries the agent and project key, so a leftover sandbox can be traced to its
+# folder.
 
 function Get-AgentSandboxProjectKey {
     # Project key for a folder: <leaf>-<hash>, with no agent in it. Must match the bash wrapper
@@ -294,87 +292,6 @@ function Get-AgentSandboxStore {
     if (-not $id) { return $null }
     $null = $Sandbox.Substring($id.Length + 1) -cmatch '^(.+-[0-9a-f]{8})(-[a-z0-9]{4})?$'
     Join-Path $script:AgentSandboxStore $id | Join-Path -ChildPath $Matches[1]
-}
-
-# ---- Moving Claude-Sandbox's data ----------------------------------------------------------
-
-function Invoke-AgentSandboxMigration {
-    # Before the rename the history store was claude-sandbox\history\claude-<key> and the state
-    # files were .claude-sandbox-*. This runs at every start while any of them exist, since an
-    # install updated straight from Claude-Sandbox still has them, and a window still on the old
-    # wrapper writes them again when it closes; every step is safe to repeat. A folder that can't
-    # be moved is reported with the command to move it by hand, kept, and tried again next start:
-    # a source is deleted only once everything in it is in place.
-    $old = $script:AgentSandboxOldStore
-    if (Test-Path -LiteralPath $old -PathType Container) {
-        foreach ($src in @(Get-ChildItem -LiteralPath $old -Directory -Filter 'claude-*')) {
-            $from = $src.FullName
-            $to = Join-Path $script:AgentSandboxStore 'claude' | Join-Path -ChildPath $src.Name.Substring(7)
-            $how = if (Test-Path -LiteralPath $to) {
-                "robocopy `"$from`" `"$to`" /E /XC /XN /XO; Remove-Item -Recurse -Force `"$from`""
-            } else { "Move-Item `"$from`" `"$to`"" }
-            if (-not (Move-AgentSandboxStore $from $to)) {
-                Write-Host "$($script:AgentSandboxTag): WARNING: couldn't move saved history from $from to $to; starting anyway, and the next start will retry. To move it by hand: $how" -ForegroundColor Yellow
-            }
-        }
-        # Only once empty: whatever couldn't be moved stays where the next start finds it.
-        foreach ($dir in $old, (Split-Path $old)) {
-            if (@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Count -gt 0) { break }
-            Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
-        }
-    }
-    Move-AgentSandboxStateFile
-}
-
-function Move-AgentSandboxStore {
-    # Move one old store folder to its new place, or merge it into what's there: files the target
-    # lacks are copied in, and the newer history.jsonl wins. Returns $false, leaving the source,
-    # if any of it didn't work.
-    param([string]$Source, [string]$Target)
-    try {
-        if (-not (Test-Path -LiteralPath $Target)) {
-            New-Item -ItemType Directory -Force -Path (Split-Path $Target) -ErrorAction Stop | Out-Null
-            Move-Item -LiteralPath $Source -Destination $Target -ErrorAction Stop
-            return $true
-        }
-        if (-not (Test-Path -LiteralPath $Target -PathType Container)) { return $false }
-        $root = (Get-Item -LiteralPath $Source -Force).FullName
-        foreach ($f in @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force)) {
-            $rel = $f.FullName.Substring($root.Length).TrimStart('\', '/')
-            $dst = Join-Path $Target $rel
-            if (Test-Path -LiteralPath $dst) {
-                if ($rel -ne 'history.jsonl' -or (Get-Item -LiteralPath $dst -Force).LastWriteTime -ge $f.LastWriteTime) { continue }
-            }
-            New-Item -ItemType Directory -Force -Path (Split-Path $dst) -ErrorAction Stop | Out-Null
-            Copy-Item -LiteralPath $f.FullName -Destination $dst -Force -ErrorAction Stop
-        }
-        Remove-Item -LiteralPath $Source -Recurse -Force -ErrorAction Stop
-        return $true
-    } catch {
-        return $false
-    }
-}
-
-function Move-AgentSandboxStateFile {
-    # Rename .claude-sandbox-* to .agent-sandbox-*, so skill sync and the image cleanup carry on
-    # where they were. If both exist, a window on the old wrapper wrote the old one since: the
-    # skills both list are kept, and the newer time stamp.
-    foreach ($name in 'skills-added', 'skills-updated', 'images-pruned') {
-        $old = Join-Path $script:AgentSandboxStateDir ".claude-sandbox-$name"
-        $new = Join-Path $script:AgentSandboxStateDir ".agent-sandbox-$name"
-        if (-not (Test-Path -LiteralPath $old -PathType Leaf)) { continue }
-        if (-not (Test-Path -LiteralPath $new) -or
-            ($name -ne 'skills-added' -and (Get-Item -LiteralPath $old -Force).LastWriteTime -gt (Get-Item -LiteralPath $new -Force).LastWriteTime)) {
-            Move-Item -LiteralPath $old -Destination $new -Force -ErrorAction SilentlyContinue
-            continue
-        }
-        if ($name -eq 'skills-added') {
-            $have = @(Get-Content -LiteralPath $new)
-            $extra = @(Get-Content -LiteralPath $old | Where-Object { $_ -and $have -notcontains $_ })
-            if ($extra) { Add-Content -LiteralPath $new -Value $extra }
-        }
-        Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
-    }
 }
 
 # Where a new sandbox gets this repo's sandbox/ folder, with the project's history in history/.
@@ -666,7 +583,6 @@ function Invoke-AgentSandbox {
     if (-not $rev) { $rev = 'unknown' }
     $script:AgentSandboxTag = "agent-sandbox ($rev)"
 
-    Invoke-AgentSandboxMigration
     Sync-AgentSandboxSkill $script:AgentSandboxDir
     Invoke-AgentSandboxSweep
 

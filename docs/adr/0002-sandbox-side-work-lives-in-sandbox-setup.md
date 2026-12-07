@@ -1,6 +1,6 @@
 # Work that can run inside the sandbox lives in sandbox/, not in both wrappers
 
-When a launch step could run either on the host (in both wrappers) or inside the sandbox, it goes in `sandbox/setup.sh`. The wrappers prepare a sandbox in one step: copy `sandbox/` and the project's history into the staging folder (`/tmp/claude-sandbox`), run setup, and stop if anything failed. That staging path is the only thing the two sides share. Setup finds everything else relative to itself and owns the policy: the default model, effort and permission mode, and the tooling to install. ADR 0001 keeps two wrappers, so every step in them is written twice; a step in `sandbox/` is written once, in bash, and tested once in `tests/setup.bats`.
+When a launch step could run either on the host (in both wrappers) or inside the sandbox, it goes in `sandbox/setup.sh`. The wrappers prepare a sandbox in one step: copy `sandbox/` and the project's history into the staging folder (`/tmp/agent-sandbox`), run setup, and stop if anything failed. That staging path is the only thing the two sides share. Setup finds everything else relative to itself and owns the policy: the default model, effort and permission mode, and the tooling to install. ADR 0001 keeps two wrappers, so every step in them is written twice; a step in `sandbox/` is written once, in bash, and tested once in `tests/setup.bats`.
 
 ## Considered Options
 

@@ -69,17 +69,9 @@ host_binaries() {
     done <"$REPO_ROOT/tests/agents.tsv"
 }
 
-# git sends both GitHub URLs of this repo, and a fork's, to the test remote
-github_to_origin() {
-    export GIT_CONFIG_COUNT=3
-    export GIT_CONFIG_KEY_0=url.$origin.insteadOf GIT_CONFIG_VALUE_0=https://github.com/mookeyj79/Claude-Sandbox.git
-    export GIT_CONFIG_KEY_1=url.$origin.insteadOf GIT_CONFIG_VALUE_1=https://github.com/mookeyj79/Agent-Sandbox.git
-    export GIT_CONFIG_KEY_2=url.$origin.insteadOf GIT_CONFIG_VALUE_2=https://github.com/someone/Claude-Sandbox.git
-}
-
-# A profile block as the install before the rename wrote it
-old_block() {
-    printf '# >>> claude-sandbox >>>\n# Written by Claude-Sandbox'"'"'s install.sh; re-running it rewrites this block.\n%s\n# <<< claude-sandbox <<<\n' "$@"
+# A profile block as the install writes it
+our_block() {
+    printf '# >>> agent-sandbox >>>\n# Written by Agent-Sandbox'"'"'s install.sh; re-running it rewrites this block.\n%s\n# <<< agent-sandbox <<<\n' "$@"
 }
 
 tool_calls() { grep -E "$1" "$FAKE_TOOLS_DIR/calls" || true; }
@@ -493,8 +485,7 @@ nowhere() {
 
 @test "--agents replaces the set and skips the prompt" {
     ready
-    old_block "export AGENT_SANDBOX_AGENTS='claude,later'" >"$HOME/.bashrc"
-    sed -i 's/claude-sandbox/agent-sandbox/g' "$HOME/.bashrc"
+    our_block "export AGENT_SANDBOX_AGENTS='claude,later'" >"$HOME/.bashrc"
     answers "claud"
     install --agents claude
     [ "$status" -eq 0 ]
@@ -515,79 +506,6 @@ nowhere() {
     [ "$status" -eq 2 ]
     [ -z "$(tool_calls '^(apt-get|usermod)')" ]
     [ ! -e "$HOME/.bashrc" ]
-}
-
-# --- Migrating an install from before the rename --------------------------------------
-
-@test "an old claude-sandbox block is replaced by the agent-sandbox block, in its place" {
-    ready
-    git clone -q "$origin" "$clone"
-    { echo 'alias a=1'; echo; old_block "source '$HOME/Claude-Sandbox/claude-sandbox.sh'"; echo 'alias b=2'; } >"$HOME/.bashrc"
-    install
-    [ "$status" -eq 0 ]
-    ! grep -q 'claude-sandbox' "$HOME/.bashrc"
-    [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
-    [ "$(sed -n 3p "$HOME/.bashrc")" = '# >>> agent-sandbox >>>' ]
-    [ "$(tail -n 1 "$HOME/.bashrc")" = 'alias b=2' ]
-    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
-}
-
-@test "a hand-written claude-sandbox.sh line is left alone, with a warning to remove it, and the block is added" {
-    ready
-    git clone -q "$origin" "$clone"
-    echo "source ~/Somewhere-Else/claude-sandbox.sh  # mine" >"$HOME/.bashrc"
-    install
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"agent-sandbox install: $HOME/.bashrc line 1 loads claude-sandbox.sh, which no longer exists"*"remove that line by hand"* ]]
-    [ "$(head -n 1 "$HOME/.bashrc")" = "source ~/Somewhere-Else/claude-sandbox.sh  # mine" ]
-    [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
-    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
-}
-
-@test "an existing ~/Claude-Sandbox clone is reused when ~/Agent-Sandbox is absent" {
-    ready
-    git clone -q "$origin" "$HOME/Claude-Sandbox"
-    install
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"reusing your clone at $HOME/Claude-Sandbox"* ]]
-    grep -qx "source '$HOME/Claude-Sandbox/agent-sandbox.sh'" "$HOME/.bashrc"
-    [ ! -e "$clone" ]
-    # ~/Agent-Sandbox, once there, wins
-    git clone -q "$origin" "$clone"
-    install
-    [[ "$output" != *"reusing"* ]]
-    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
-}
-
-@test "origin moves to the new URL only when it is exactly the old one; a fork's is untouched" {
-    ready
-    github_to_origin
-    git clone -q https://github.com/mookeyj79/Claude-Sandbox.git "$HOME/Claude-Sandbox"
-    install
-    [ "$status" -eq 0 ]
-    [ "$(git -C "$HOME/Claude-Sandbox" config --get remote.origin.url)" = https://github.com/mookeyj79/Agent-Sandbox.git ]
-    rm -rf "$HOME/Claude-Sandbox"
-    git clone -q https://github.com/someone/Claude-Sandbox.git "$HOME/Claude-Sandbox"
-    install
-    [ "$status" -eq 0 ]
-    [ "$(git -C "$HOME/Claude-Sandbox" config --get remote.origin.url)" = https://github.com/someone/Claude-Sandbox.git ]
-}
-
-@test "Nowhere: the old cs bookmark becomes as, and other bookmarks are kept" {
-    ready
-    nowhere
-    git clone -q "$origin" "$clone"
-    old_block "source '$clone/claude-sandbox.sh'" "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks[cs]='$clone'" >>"$HOME/.config/nowhere/local.zsh"
-    install
-    [ "$status" -eq 0 ]
-    local o=$HOME/.config/nowhere/local.zsh
-    ! grep -q 'NowhereGotoBookmarks\[cs\]' "$o"
-    grep -qx "typeset -gA NowhereGotoBookmarks; NowhereGotoBookmarks\[as\]='$clone'" "$o"
-    grep -qx 'typeset -A NowhereGotoBookmarks=(src /src)' "$o"
-    if [ -n "$ZSH_BIN" ]; then
-        run "$ZSH_BIN" -fc 'source ~/.config/nowhere/local.zsh; print -r -- $NowhereGotoBookmarks[src] $NowhereGotoBookmarks[as] ${+NowhereGotoBookmarks[cs]}'
-        [ "$output" = "/src $clone 0" ]
-    fi
 }
 
 # --- Claude subscription in OpenCode --------------------------------------------------------

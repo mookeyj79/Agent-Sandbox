@@ -12,8 +12,7 @@
 #    1. Windows Hypervisor Platform must be on; when it isn't, says how and stops
 #    2. tools with winget: PowerShell 7, Git, the GitHub CLI and sbx
 #    3. the clone: the one this script runs from, else AGENT_SANDBOX_DIR
-#       (default ~\Agent-Sandbox, or an existing ~\Claude-Sandbox), cloned when
-#       absent, fast-forwarded when not
+#       (default ~\Agent-Sandbox), cloned when absent, fast-forwarded when not
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
 #       policy yet, and the github secret as the command 'gh auth token'
@@ -24,8 +23,7 @@
 #       (docs/adr/0003-install-is-nowhere-aware-not-nowhere-dependent.md)
 #
 #  Safe to re-run: a step that is already done is skipped, and the block is
-#  rewritten in place (a block from before the rename to Agent-Sandbox too), with
-#  the agents it holds asked about again. Steps 4 and 5 never stop the install: what they couldn't
+#  rewritten in place, with the agents it holds asked about again. Steps 4 and 5 never stop the install: what they couldn't
 #  do is listed at the end, with the commands to run. Anything else that fails
 #  stops it with an error, without closing the window.
 #
@@ -52,10 +50,6 @@ $InstallHome = $env:AGENT_SANDBOX_HOME
 if (-not $InstallHome) { $InstallHome = $HOME }
 $BeginMark = '# >>> agent-sandbox >>>'
 $EndMark = '# <<< agent-sandbox <<<'
-$OldBeginMark = '# >>> claude-sandbox >>>'   # the block from before the rename, replaced
-$OldEndMark = '# <<< claude-sandbox <<<'
-$OldUrl = 'https://github.com/mookeyj79/Claude-Sandbox.git'   # a clone's origin moves off it
-$NewUrl = 'https://github.com/mookeyj79/Agent-Sandbox.git'
 # The agents, in table order: id = host binary (the first of the row's host binaries). The
 # wrappers hold the full table; tests/agents.tsv keeps all three in step.
 $AgentTable = [ordered]@{ claude = 'claude'; opencode = 'opencode'; codex = 'codex'; copilot = 'copilot'; cursor = 'cursor-agent'
@@ -181,13 +175,12 @@ function Read-TextFile([string]$Path) {
 }
 
 function Get-OutsideBlock($Lines) {
-    # Each line outside our block and the old one, with its line number. A block's first line
+    # Each line outside our block, with its line number. A block's first line
     # comes back too, marked .Block, so a rewrite can put the new block where it was.
     $end = $null
     for ($i = 0; $i -lt $Lines.Count; $i++) {
         if ($end) { if ($Lines[$i] -eq $end) { $end = $null }; continue }
         if ($Lines[$i] -eq $BeginMark) { $end = $EndMark }
-        elseif ($Lines[$i] -eq $OldBeginMark) { $end = $OldEndMark }
         [pscustomobject]@{ Number = $i + 1; Text = $Lines[$i]; Block = [bool]$end }
     }
 }
@@ -304,22 +297,8 @@ if ($self) {
     Write-Step "using the clone at $Dir"
 } else {
     $Dir = $env:AGENT_SANDBOX_DIR
-    if (-not $Dir) {
-        $Dir = Join-Path $InstallHome 'Agent-Sandbox'
-        $old = Join-Path $InstallHome 'Claude-Sandbox'   # the clone from before the rename, kept where it is
-        if (-not (Test-Path -LiteralPath $Dir) -and (Test-Path -LiteralPath (Join-Path $old '.git')) -and
-            ((Test-Path -LiteralPath (Join-Path $old 'agent-sandbox.ps1')) -or (Test-Path -LiteralPath (Join-Path $old 'claude-sandbox.ps1')))) {
-            $Dir = $old
-            Write-Step "reusing your clone at $Dir (from before the rename to Agent-Sandbox)"
-        }
-    }
+    if (-not $Dir) { $Dir = Join-Path $InstallHome 'Agent-Sandbox' }
     if (Test-Path -LiteralPath (Join-Path $Dir '.git')) {
-        # Only the exact old URL moves: a fork or a mirror is left alone
-        if ((Invoke-Quiet { git -C $Dir config --get remote.origin.url }).Output.Trim() -ceq $OldUrl) {
-            Write-Step "pointing $Dir's origin at $NewUrl, the repo's new name"
-            $r = Invoke-Quiet { git -C $Dir remote set-url origin $NewUrl }
-            if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install "couldn't change $Dir's origin; run: git -C $Dir remote set-url origin $NewUrl, then re-run" }
-        }
         Write-Step "updating $Dir"
         $r = Invoke-Quiet { git -C $Dir pull --ff-only }
         if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install "couldn't fast-forward $Dir; sort it out by hand, then re-run" }
@@ -403,13 +382,8 @@ $loaded = $false
 $loadedAt = 0
 foreach ($f in $files) {
     foreach ($line in (Get-OutsideBlock (Read-TextFile $f).Lines)) {
-        if ($line.Block -or $line.Text -notmatch '^\s*\.\s+(.*(agent|claude)-sandbox\.ps1)\S*\s*(#.*)?$') { continue }
+        if ($line.Block -or $line.Text -notmatch '^\s*\.\s+(.*agent-sandbox\.ps1)\S*\s*(#.*)?$') { continue }
         $path = $Matches[1].Trim().Trim("'", '"')
-        # A line for the old name loads nothing now, so it doesn't count as loading the wrapper.
-        if ($path -like '*claude-sandbox.ps1') {
-            Write-InstallWarning "$f line $($line.Number) loads claude-sandbox.ps1, which no longer exists (Claude-Sandbox is now Agent-Sandbox); remove that line by hand. The line that loads agent-sandbox.ps1 is: . $(ConvertTo-Literal $Wrapper)"
-            continue
-        }
         if (-not (Test-SameClone $path)) {
             Exit-Install "$f already loads a wrapper from another clone ($path, line $($line.Number)). Remove that line, or re-run with AGENT_SANDBOX_DIR set to that clone."
         }
@@ -436,9 +410,9 @@ if ($nowhere) {
 }
 $block = [string[]](@($BeginMark, "# Written by Agent-Sandbox's install.ps1; re-running it rewrites this block.") + $body + @($EndMark))
 
-# Replace our block in the file (or the old claude-sandbox one) with $block, where the first one
-# was. When the wrapper is loaded by a line of your own, the block goes just above that line
-# instead, so the agent set is read first; with neither, it goes at the end after a blank line.
+# Replace our block in the file with $block, where the first one was. When the wrapper is
+# loaded by a line of your own, the block goes just above that line instead, so the agent set
+# is read first; with neither, it goes at the end after a blank line.
 $file = Read-TextFile $target
 $kept = New-Object System.Collections.Generic.List[string]
 $placed = $false

@@ -185,71 +185,6 @@ _agent_sandbox_store_of() {
     printf '%s/%s/%s' "$(_agent_sandbox_store_root)" "$id" "$key"
 }
 
-# ---- Moving Claude-Sandbox's data ----------------------------------------------------------
-# Before the rename the history store was <data>/claude-sandbox/history/claude-<key> and the
-# state files were ~/.claude-sandbox-*. This runs at every start while any of them exist, since
-# an install updated straight from Claude-Sandbox still has them, and a window still on the old
-# wrapper writes them again when it closes; every step is safe to repeat.
-# A folder that can't be moved is reported with the command to move it by hand, kept, and tried
-# again next start: a source is deleted only once everything in it is in place.
-_agent_sandbox_migrate() {
-    local old src key dst how
-    old="$(_agent_sandbox_data_home)/claude-sandbox/history"
-    if [ -d "$old" ]; then
-        for src in "$old"/claude-*/; do
-            [ -d "$src" ] || continue
-            src=${src%/} key=${src##*/}
-            dst="$(_agent_sandbox_store_root)/claude/${key#claude-}"
-            if [ -e "$dst" ]; then how="cp -Rn \"$src/.\" \"$dst/\" && rm -rf \"$src\""; else how="mv \"$src\" \"$dst\""; fi
-            _agent_sandbox_move_store "$src" "$dst" ||
-                echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't move saved history from $src to $dst; starting anyway, and the next start will retry. To move it by hand: $how" >&2
-        done
-        # Only once empty: whatever couldn't be moved stays where the next start finds it.
-        rmdir "$old" 2>/dev/null && rmdir "${old%/history}" 2>/dev/null
-    fi
-    _agent_sandbox_migrate_state
-}
-
-# Move one old store folder to its new place, or merge it into what's there: files the target
-# lacks are copied in, and the newer history.jsonl wins. Fails, leaving the source, if any of it
-# didn't work.
-_agent_sandbox_move_store() {
-    local src="$1" dst="$2" f
-    if [ ! -e "$dst" ]; then
-        mkdir -p "${dst%/*}" 2>/dev/null && mv "$src" "$dst" 2>/dev/null
-        return
-    fi
-    [ -d "$dst" ] || return 1
-    (cd "$src" && find . -type f ! -path ./history.jsonl) | while IFS= read -r f; do
-        [ -e "$dst/$f" ] && continue
-        { mkdir -p "$(dirname "$dst/$f")" && cp -p "$src/$f" "$dst/$f"; } 2>/dev/null || exit 1
-    done || return 1
-    if [ -f "$src/history.jsonl" ] && { [ ! -e "$dst/history.jsonl" ] || [ "$src/history.jsonl" -nt "$dst/history.jsonl" ]; }; then
-        cp -p "$src/history.jsonl" "$dst/history.jsonl" 2>/dev/null || return 1
-    fi
-    rm -rf "$src"
-}
-
-# Rename ~/.claude-sandbox-* to ~/.agent-sandbox-*, so skill sync and the image cleanup carry on
-# where they were. If both exist, a window on the old wrapper wrote the old one since: the skills
-# both list are kept, and the newer time stamp.
-_agent_sandbox_migrate_state() {
-    local name old new lines
-    for name in skills-added skills-updated images-pruned; do
-        old="$HOME/.claude-sandbox-$name" new="$HOME/.agent-sandbox-$name"
-        [ -f "$old" ] || continue
-        if [ ! -e "$new" ] || { [ "$name" != skills-added ] && [ "$old" -nt "$new" ]; }; then
-            mv -f "$old" "$new"
-        elif [ "$name" = skills-added ]; then
-            lines=$(grep -vxF -f "$new" "$old")
-            [ -z "$lines" ] || printf '%s\n' "$lines" >> "$new"
-            rm -f "$old"
-        else
-            rm -f "$old"
-        fi
-    done
-}
-
 # Where a new sandbox gets this repo's sandbox/ folder, with the project's history in history/.
 # sandbox/setup.sh finds everything relative to itself, so this is the one path both sides share.
 _AGENT_SANDBOX_STAGE=/tmp/agent-sandbox
@@ -625,7 +560,6 @@ _agent_sandbox_main() {
     local id="$1"
     shift
 
-    _agent_sandbox_migrate
     _agent_sandbox_sync_skills "$_AGENT_SANDBOX_DIR"
     _agent_sandbox_sweep
 

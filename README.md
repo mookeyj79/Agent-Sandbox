@@ -20,7 +20,7 @@
 
 Coding agents install packages, run scripts and start processes as they work. Agent Sandbox gives every run of an agent its own [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) (`sbx`), a microVM that's deleted when the agent exits. Your project folder is mounted in, the same skills, tools and working rules are there every time, and nothing the agent installs touches your machine. It runs [Claude Code](https://claude.com/claude-code), [OpenCode](https://opencode.ai), Codex, GitHub Copilot CLI, Cursor CLI, Devin, Docker Agent, Droid and Kiro CLI; you choose which at install.
 
-It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS. It used to be called Claude-Sandbox: see [Moving from Claude-Sandbox](#moving-from-claude-sandbox).
+It works the same from PowerShell on Windows and from bash or zsh on Linux and macOS.
 
 ## <img src=".github/assets/icon-install.png" width="40" alt=""> Install
 
@@ -361,15 +361,6 @@ Each run of an agent:
   - Debian, Fedora, RHEL, tarball: these installs have no repository to update from, so run the same [install command](docs/setup.md#2-install-sbx) again. It downloads the latest release.
   - macOS: `brew upgrade sbx`
 - **These scripts:** run `git pull` in the folder you cloned. The next run uses the new versions (open a new terminal first, so the wrapper reloads).
-
-## Moving from Claude-Sandbox
-
-If you're updating an install from before the rename, including one that skipped the releases where the old names still worked, there are two things to change by hand: the line in your shell profile that loads the wrapper, and any old setting names. Everything else moves itself over.
-
-- **Your shell profile:** `claude-sandbox.sh` and `claude-sandbox.ps1` are gone, so a line that loads them now fails when a terminal opens. Re-run the [install](#-install): it replaces its old `# >>> claude-sandbox >>>` block with the new one. A line you wrote yourself is left as it is, with a warning: remove it, and if you don't use the install, load the new file instead (`source /path/to/agent-sandbox.sh`, or `. C:\path\to\agent-sandbox.ps1`).
-- **Settings:** the old `CLAUDE_SANDBOX_*` names are no longer read, so rename any you set. `CLAUDE_SANDBOX_MODEL`, `CLAUDE_SANDBOX_EFFORT` and `CLAUDE_SANDBOX_PERMISSION_MODE` are now `AGENT_SANDBOX_CLAUDE_MODEL`, `AGENT_SANDBOX_CLAUDE_EFFORT` and `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE`; `CLAUDE_NO_SANDBOX` is now `AGENT_SANDBOX_NO_SANDBOX`; and every other `CLAUDE_SANDBOX_<name>` is now `AGENT_SANDBOX_<name>` (for example `CLAUDE_SANDBOX_SHARE_HISTORY` and the install's `CLAUDE_SANDBOX_DIR`). Until you rename it, an old setting is ignored without a warning: an unset `AGENT_SANDBOX_SHARE_HISTORY`, for instance, puts earlier sessions back in.
-- **History:** saved history under `claude-sandbox/history/` is moved to `agent-sandbox/history/claude/` at the next start, and again whenever a window still running the old wrapper saves there. If a move fails, the warning gives the command to finish it by hand, and the agent starts anyway. Stopped sandboxes from the old wrapper are saved and cleaned up as usual.
-- **The clone:** the install reuses an existing `~/Claude-Sandbox` when there's no `~/Agent-Sandbox`, and leaves it where it is. Its `origin` moves to the new repo URL only when it's exactly the old one, so a fork keeps its remote. The Nowhere bookmark `goto cs` becomes `goto as`.
 
 ## <img src=".github/assets/icon-limitations.png" width="40" alt=""> Limitations
 

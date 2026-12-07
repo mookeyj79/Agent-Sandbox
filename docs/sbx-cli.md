@@ -43,7 +43,7 @@ Last captured from **0.55.0**. Minimum version: **0.51.0** (`sbx version`), the 
 **Already installed:** `sbx` asks before replacing each skill:
 
 ```
-❯ sbx skills add mookeyj79/Claude-Sandbox
+❯ sbx skills add mookeyj79/Agent-Sandbox
 
   Overwrite "clean-git"? (y/N) y
 
@@ -70,26 +70,6 @@ The wrappers install one skill (or one whole repo) per call with `--no-input`. O
 ## `sbx skills update`
 
 Re-downloads every skill installed with `sbx skills add` from the repo it came from. It **doesn't** add skills that were never installed, which is why the wrappers install new repo skills themselves (#11).
-
-It still works for skills installed from the repo's old name, `mookeyj79/Claude-Sandbox`, through GitHub's redirect to `mookeyj79/Agent-Sandbox`, so no `rm` and re-add is needed. From #97, sbx 0.55.0 on Windows, with this repo's six skills installed under the old name:
-
-```
-❯ sbx skills update
-Skill "ai-behavior-trees-utility-ai" is already up to date
-...
-Updated skill clean-docs
-Updated skill clean-git
-Updated skill clean-repo
-Updated skill create-human-guide
-...
-Updated skill land
-...
-Updated skill update-readme
-...
-Updated 6 skills in C:\Users\<user>\AppData\Local\DockerSandboxes\sandboxes\state\agent-skills
-```
-
-The same redirect serves `git ls-remote` on the old URL (same `HEAD`), the old raw `install.sh` and `install.ps1` URLs (HTTP 200, same size) and `gh repo view mookeyj79/Claude-Sandbox` (prints `"nameWithOwner":"mookeyj79/Agent-Sandbox"`).
 
 ## `sbx skills rm` and `sbx skills ls`
 
@@ -180,14 +160,14 @@ The table, real output. A stopped sandbox has a hollow `○`, a running one `●
 ❯ sbx ls
 
   SANDBOX                               AGENT    STATUS      PORTS   WORKSPACE                                                                                               CREATED
-  claude-claude-sandbox-a2047990-vsqj   claude   ● running           D:\Dev\Claude-Sandbox, C:\Users\mooke\AppData\Local\claude-sandbox\history:/claude-history-sandbox:ro   48m
+  claude-agent-sandbox-a2047990-vsqj   claude   ● running           D:\Dev\Agent-Sandbox, C:\Users\mooke\AppData\Local\agent-sandbox\history:/claude-history-sandbox:ro   48m
   stop-test                             claude   ○ stopped           C:\Users\mooke
 ```
 
-A mount whose host folder is gone is marked `(missing)` in WORKSPACE (sbx 0.55.0). Here a sandbox from the old wrapper lost its history folder when the new wrapper moved `claude-sandbox\history` (#113):
+A mount whose host folder is gone is marked `(missing)` in WORKSPACE (sbx 0.55.0). Here a sandbox lost its history folder when the folder was moved while the sandbox ran (#113):
 
 ```
-claude-ai-environment-48af6ad7-pxru   claude   ● running           D:\Dev\AI-Environment, C:\Users\<user>\AppData\Local\claude-sandbox\history:/claude-history-sandbox:ro (missing), C:\Users\<user>\.claude\projects:/claude-history-host:ro   10h
+claude-ai-environment-48af6ad7-pxru   claude   ● running           D:\Dev\AI-Environment, C:\Users\<user>\AppData\Local\agent-sandbox\history:/claude-history-sandbox:ro (missing), C:\Users\<user>\.claude\projects:/claude-history-host:ro   10h
 ```
 
 `sbx ls --json` (the PowerShell wrapper reads `name` and `status`):
@@ -302,21 +282,21 @@ The wrappers run `sbx create --no-input --name <name> claude <workspace> [<host>
 
 ```
 ❯ sbx create --name sbx-test claude "$PWD" \
-    "$HOME/.local/share/claude-sandbox/history:/claude-history-sandbox:ro" \
+    "$HOME/.local/share/agent-sandbox/history:/claude-history-sandbox:ro" \
     "$HOME/.claude/projects:/claude-history-host:ro"
 
     ○ claude — now ships as a kit; resolving docker.io/sbx/claude:latest
 
-  Workspace directory /home/<user>/.local/share/claude-sandbox/history does not exist. Would you like to create it? (y/N) y
+  Workspace directory /home/<user>/.local/share/agent-sandbox/history does not exist. Would you like to create it? (y/N) y
 
-  Created workspace directory /home/<user>/.local/share/claude-sandbox/history
+  Created workspace directory /home/<user>/.local/share/agent-sandbox/history
 
   SANDBOX
     Name:       sbx-test
     Agent:      claude
     Kit:        docker.io/sbx/claude@sha256:50775e14...
     Workspace:  ~/Dev/<project> (rw)
-                ~/.local/share/claude-sandbox/history → /claude-history-sandbox (ro)
+                ~/.local/share/agent-sandbox/history → /claude-history-sandbox (ro)
                 ~/.claude/projects → /claude-history-host (ro)
     ...
 
@@ -340,15 +320,15 @@ The wrappers match `overlaps Sandboxes configuration` and stop with their own me
 **An `opencode` sandbox:** the same shape, `sbx create --no-input --name <name> opencode <workspace> [mounts]`. It asks nothing under `--no-input`; with no OpenAI sign-in stored it only warns. Real output from sbx 0.55.0 on Windows (kit OpenCode 2.4.4), with the mounts the wrappers used then:
 
 ```
-❯ sbx create --no-input --name sbx-oc-test opencode D:\Dev\AI-Environment\Claude-Sandbox C:\Users\<user>\AppData\Local\claude-sandbox\history:/claude-history-sandbox:ro C:\Users\<user>\.claude\projects:/claude-history-host:ro
+❯ sbx create --no-input --name sbx-oc-test opencode D:\Dev\AI-Environment\Agent-Sandbox C:\Users\<user>\AppData\Local\agent-sandbox\history:/claude-history-sandbox:ro C:\Users\<user>\.claude\projects:/claude-history-host:ro
   ○ opencode — now ships as a kit; resolving docker.io/sbx/opencode:latest
 
 SANDBOX
   Name:       sbx-oc-test
   Agent:      opencode
   Kit:        docker.io/sbx/opencode@sha256:6d197ab2...
-  Workspace:  D:\Dev\AI-Environment\Claude-Sandbox → /d/Dev/AI-Environment/Claude-Sandbox (rw)
-              C:\Users\<user>\AppData\Local\claude-sandbox\history → /claude-history-sandbox (ro)
+  Workspace:  D:\Dev\AI-Environment\Agent-Sandbox → /d/Dev/AI-Environment/Agent-Sandbox (rw)
+              C:\Users\<user>\AppData\Local\agent-sandbox\history → /claude-history-sandbox (ro)
               C:\Users\<user>\.claude\projects → /claude-history-host (ro)
   Skills:     122 entries · read-only
     Source:   C:\Users\<user>\AppData\Local\DockerSandboxes\sandboxes\state\agent-skills
@@ -431,7 +411,7 @@ exit True
 ❯ sbx ls
 
   SANDBOX     AGENT    STATUS      PORTS   WORKSPACE                              CREATED
-  exec-test   claude   ● running           D:\Dev\AI-Environment\Claude-Sandbox   13s
+  exec-test   claude   ● running           D:\Dev\AI-Environment\Agent-Sandbox   13s
 
 ❯ sbx start exec-test; echo "exit $?"
 
