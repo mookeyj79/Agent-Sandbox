@@ -40,6 +40,10 @@ _Avoid_: shared history
 Copy this repo's `sandbox/` folder and the project's history into a new sandbox, then run `sandbox/setup.sh` once. If any step fails, the agent isn't started.
 _Avoid_: setup (that's the script), init, bootstrap
 
+**Template**:
+An agent's sandbox from its kit with the tooling installed, saved as an image (`agent-sandbox-<agent>:<kit digest>`), that later sandboxes for that agent start from. The wrapper builds it in a separate prep sandbox that never runs the agent, so it holds nothing private, and rebuilds it when the kit changes.
+_Avoid_: snapshot, base image, cache
+
 **Staging folder**:
 `/tmp/agent-sandbox` inside a sandbox, where prepare puts `sandbox/` and the project's history (`history/`), and close's save step writes the history to copy out (`out/`). It's the only path the wrappers and `sandbox/setup.sh` both know.
 

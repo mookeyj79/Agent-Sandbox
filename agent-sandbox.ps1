@@ -521,6 +521,152 @@ function Invoke-AgentSandboxSweep {
     }
 }
 
+# ---- Templates ----------------------------------------------------------------------------
+# Each agent's sandboxes start from a template: a sandbox from the agent's kit with the tooling
+# installed, saved as an image (docs/sbx-cli.md, "Templates"), so setup has nothing to install.
+# The tag names the kit it was built from, agent-sandbox-<agent>:<kit digest>, and the one in use
+# is kept in %LOCALAPPDATA%\agent-sandbox\templates\<agent>, shared with the bash wrapper. A start
+# whose kit differs from the template's, or with no template, goes the normal way and then
+# rebuilds it, without waiting for the build. A template problem never stops a start: it falls
+# back to the kit, with a warning. $env:_AGENT_SANDBOX_TEMPLATE_MODE is for the tests: off (no
+# templates), sync (build in the foreground); anything else builds in the background.
+
+function Get-AgentSandboxTemplateDir { Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'templates' }
+
+function Test-AgentSandboxTemplateOn { $env:_AGENT_SANDBOX_TEMPLATE_MODE -ne 'off' }
+
+function Get-AgentSandboxKit {
+    # The kit digest on the Kit: line of `sbx create`'s output, cut to 12 characters; $null if
+    # there's none.
+    param([object[]]$Out)
+    foreach ($line in @($Out)) {
+        if ("$line" -match '^\s*Kit:\s.*@sha256:([0-9a-f]{12})') { return $Matches[1] }
+    }
+    $null
+}
+
+function Get-AgentSandboxTemplateTag {
+    param([string]$Agent, [string]$Kit)
+    "agent-sandbox-${Agent}:$Kit"
+}
+
+function Get-AgentSandboxTemplateCurrent {
+    # The agent's template tag, $null if it has none.
+    param([string]$Agent)
+    $f = Join-Path (Get-AgentSandboxTemplateDir) $Agent
+    if (Test-Path $f -PathType Leaf) { "$(Get-Content -Raw $f)".Trim() } else { $null }
+}
+
+function Write-AgentSandboxTemplateWarning {
+    # Pass on the warning the agent's last template build left, once.
+    param([string]$Agent)
+    $f = Join-Path (Get-AgentSandboxTemplateDir) "$Agent.warning"
+    if (-not (Test-Path $f)) { return }
+    Write-Host "$(Get-Content -Raw $f)".Trim() -ForegroundColor Yellow
+    Remove-Item $f -Force -ErrorAction SilentlyContinue
+}
+
+function Invoke-AgentSandboxTemplateRebuild {
+    # Start rebuilding the agent's template from kit $Kit, without waiting for it: the session
+    # starts meanwhile. A hidden PowerShell of the same kind runs the build, so closing this
+    # window doesn't stop it. -EncodedCommand, as Start-Process doesn't quote its arguments.
+    param([string]$Agent, [string]$Kit)
+    if (-not (Test-AgentSandboxTemplateOn) -or -not $Kit) { return }
+    if ($env:_AGENT_SANDBOX_TEMPLATE_MODE -eq 'sync') { Invoke-AgentSandboxTemplateBuild $Agent $Kit; return }
+    $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+    $cmd = ". $(& $q (Join-Path $script:AgentSandboxDir 'agent-sandbox.ps1')); " +
+           "`$script:AgentSandboxTag = $(& $q $script:AgentSandboxTag); Invoke-AgentSandboxTemplateBuild $(& $q $Agent) $(& $q $Kit)"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    Start-Process (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -WindowStyle Hidden
+}
+
+function Invoke-AgentSandboxTemplateBuild {
+    # Build the agent's template from its kit ($Kit the digest seen at start; the prep sandbox's
+    # own create says which kit it really got): create a prep sandbox with no workspace or mounts,
+    # install the tooling with setup.sh --template (which also clears the staging folder), stop it,
+    # save it, and remove it. The prep sandbox never runs the agent or logs in, so the template
+    # holds nothing private. On success the new tag becomes current and the agent's older
+    # templates are removed; on failure it leaves a warning for the next start. One build per
+    # agent at a time: a lock older than an hour is from a build that died.
+    param([string]$Agent, [string]$Kit)
+    $dir = Get-AgentSandboxTemplateDir
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $lock = Join-Path $dir "$Agent.lock"
+    # The lock is a file made only if it doesn't exist (CreateNew), as the bash wrapper's.
+    if ((Test-Path $lock) -and (Get-Item $lock -Force).LastWriteTime -lt (Get-Date).AddHours(-1)) {
+        Remove-Item $lock -Force -ErrorAction SilentlyContinue
+    }
+    try { [IO.File]::Open($lock, [IO.FileMode]::CreateNew).Dispose() } catch { return }
+    # Not a session sandbox's name, so the sweep never takes it for one.
+    $prep = "agent-sandbox-template-$Agent"
+    $why = $null
+    $tag = $null
+    $log = Join-Path $dir "$Agent.log"
+    try {
+        & sbx rm --force $prep *> $null   # left by a build that died
+        $out = & sbx create --no-input --name $prep $Agent 2>&1
+        if ($LASTEXITCODE -ne 0) { $why = "sbx create --no-input --name $prep $Agent" }
+        else {
+            $seen = Get-AgentSandboxKit $out
+            if ($seen) { $Kit = $seen }
+            $tag = Get-AgentSandboxTemplateTag $Agent $Kit
+            & sbx cp (Join-Path $script:AgentSandboxDir 'sandbox') "${prep}:$($script:AgentSandboxStage)" *> $null
+            if ($LASTEXITCODE -ne 0) { $why = "sbx cp of sandbox/ into $prep" }
+            if (-not $why) {
+                & sbx exec $prep bash "$($script:AgentSandboxStage)/setup.sh" --template *> $log
+                if ($LASTEXITCODE -ne 0) { $why = "installing the tooling (log: $log)" }
+            }
+            if (-not $why) {
+                & sbx stop $prep *> $null
+                if ($LASTEXITCODE -ne 0) { $why = "sbx stop $prep" }
+            }
+            if (-not $why) {
+                & sbx template save --no-input $prep $tag *> $null
+                if ($LASTEXITCODE -ne 0) { $why = "sbx template save --no-input $prep $tag" }
+            }
+        }
+        & sbx rm --force $prep *> $null
+        if (-not $why) {
+            Set-Content -Path (Join-Path $dir "$Agent.tmp") -Value $tag
+            Move-Item -Force (Join-Path $dir "$Agent.tmp") (Join-Path $dir $Agent)
+            Remove-Item (Join-Path $dir "$Agent.warning") -Force -ErrorAction SilentlyContinue
+            Invoke-AgentSandboxTemplatePrune $Agent $tag
+        }
+        else {
+            Set-Content -Path (Join-Path $dir "$Agent.warning") -Value "$($script:AgentSandboxTag): WARNING: couldn't build $Agent's template ($why failed), so $Agent sandboxes still install their tooling at each start. The next $Agent start tries again."
+        }
+    }
+    finally {
+        Remove-Item $lock -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Invoke-AgentSandboxTemplatePrune {
+    # Remove the agent's templates other than $Tag (repository:tag) that no sandbox uses, from
+    # the Images table of `sbx df --verbose` (see Get-AgentSandboxUnusedImage), by image ID, as
+    # removing a tag leaves the image behind under sandbox-kit-assembled (docs/sbx-cli.md). One
+    # in use stays; the daily image prune removes it later, as it isn't its repository's newest.
+    param([string]$Agent, [string]$Tag)
+    $repo = "agent-sandbox-$Agent"
+    $keep = ($Tag -split ':')[-1]
+    $on = $false
+    $used = @{}
+    $old = [Collections.Generic.List[string]]::new()
+    foreach ($line in @(& sbx df --verbose 2>$null)) {
+        if ($line -match 'Images space usage') { $on = $true; continue }
+        if ($line -match 'space usage') { $on = $false; continue }
+        $f = -split $line
+        if (-not $on -or $f.Count -lt 8 -or $f[2] -notmatch '^[0-9a-f]+$' -or $f[-1] -notmatch '^[0-9]+$') { continue }
+        if ([int]$f[-1] -gt 0) { $used[$f[2]] = $true }
+        if ($f[0] -cne $repo -and -not $f[0].EndsWith("/$repo")) { continue }
+        if ($f[1] -ceq $keep) { $used[$f[2]] = $true } elseif (-not $old.Contains($f[2])) { $old.Add($f[2]) }
+    }
+    foreach ($image in $old) {
+        if (-not $used.ContainsKey($image)) { & sbx template rm --force --no-input $image *> $null }
+    }
+    $global:LASTEXITCODE = 0
+}
+
 function Test-AgentSandboxChosen {
     # Whether an agent is chosen: in $env:AGENT_SANDBOX_AGENTS (ids separated by commas or
     # spaces), which install writes. Unset means claude only.
@@ -601,7 +747,31 @@ function Invoke-AgentSandbox {
     }
 
     Write-Host "$($script:AgentSandboxTag): starting $name" -ForegroundColor DarkGray
-    $out = & sbx create --no-input --name $name $Agent $path @mounts 2>&1
+    Write-AgentSandboxTemplateWarning $Agent
+    # From the agent's template if it has one for the kit sbx resolves now; else the normal way,
+    # after which the template is rebuilt ($rebuildKit holds that start's kit).
+    $tag = if (Test-AgentSandboxTemplateOn) { Get-AgentSandboxTemplateCurrent $Agent } else { $null }
+    $rebuildKit = $null
+    if ($tag) {
+        $out = & sbx create --no-input --name $name -t $tag $Agent $path @mounts 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $kit = Get-AgentSandboxKit $out
+            if ($kit -and (Get-AgentSandboxTemplateTag $Agent $kit) -cne $tag) {
+                # The kit has changed since the template was built.
+                & sbx rm --force $name *> $null
+                $tag = $null
+            }
+        }
+        else {
+            # A workspace sbx refuses fails the kit's create too, which says why.
+            $refused = ($out | Out-String) -match 'overlaps Sandboxes configuration'
+            $said = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+            if (-not $refused) { Write-Host "$($script:AgentSandboxTag): WARNING: couldn't create $name from template $tag, so it starts from $Agent's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(if ($said) { $said[-1] })" -ForegroundColor Yellow }
+            & sbx rm --force $name *> $null
+            $tag = $null
+        }
+    }
+    if (-not $tag) { $out = & sbx create --no-input --name $name $Agent $path @mounts 2>&1 }
     # sbx refuses a workspace that holds its own state: the home folder or anything above it.
     if ($LASTEXITCODE -ne 0 -and ($out | Out-String) -match 'overlaps Sandboxes configuration') {
         Write-Host "$($script:AgentSandboxTag): ERROR: $path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $Agent from a project folder, or $Agent-local to run it on the host." -ForegroundColor Red
@@ -615,10 +785,13 @@ function Invoke-AgentSandbox {
         $out = & sbx create --no-input --name $name $Agent $path 2>&1
     }
     if ($LASTEXITCODE -ne 0) { $out | Write-Host; return }
+    if (-not $tag) { $rebuildKit = Get-AgentSandboxKit $out }
 
     try {
         Invoke-AgentSandboxImagePrune
         if (-not (Initialize-AgentSandbox $name)) { return }
+        # After setup, so the build's install doesn't slow this one's.
+        Invoke-AgentSandboxTemplateRebuild $Agent $rebuildKit
 
         # `sbx exec`, not `sbx run`: run always adds --dangerously-skip-permissions, which overrides
         # the permission mode set in settings.json. exec runs exactly the command we give it.

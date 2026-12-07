@@ -229,6 +229,23 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
     [ "$(grep -c '^apt-get update$' "$BATS_TEST_TMPDIR/sudo.log")" = 3 ]
 }
 
+@test "--template installs the tooling, then removes the staging folder and setup's work folder" {
+    stub_installer
+    run bash "$stage/setup.sh" --template
+    [ "$status" -eq 0 ]
+    grep -q 'chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -qx "rm -rf $stage" "$BATS_TEST_TMPDIR/sudo.log"
+    [ ! -e "$HOME/.cache/agent-sandbox" ]
+}
+
+@test "--template fails, keeping the staging folder, when a tool didn't install" {
+    stub_installer prek
+    run bash "$stage/setup.sh" --template
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"failed to install: prek"* ]]
+    ! grep -q "^rm -rf $stage" "$BATS_TEST_TMPDIR/sudo.log"
+}
+
 @test "skips the install when all are already there" {
     run_setup = = = 2>/dev/null
     [ ! -e "$HOME/.cache/agent-sandbox/tools.log" ]

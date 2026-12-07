@@ -1,0 +1,170 @@
+#!/usr/bin/env bats
+# Templates: each agent's sandboxes start from a saved template with the tooling installed.
+
+load helpers
+
+setup() {
+    setup_fake_sbx
+    export _AGENT_SANDBOX_TEMPLATE_MODE=sync
+    # Skill sync is covered in skill-sync.bats; keep it quiet here.
+    { for s in "$REPO_ROOT"/skills/*/; do basename "$s"; done
+      printf '%s\n' "${_AGENT_SANDBOX_SKILL_REPOS[@]}"; } > "$HOME/.agent-sandbox-skills-added"
+    date > "$HOME/.agent-sandbox-skills-updated"
+    date > "$HOME/.agent-sandbox-images-pruned"
+    project="$BATS_TEST_TMPDIR/My Project"
+    mkdir -p "$project"
+    cd "$project"
+    tdir="$XDG_DATA_HOME/agent-sandbox/templates"
+    kit=7e9ba32e28eb   # the fake's default kit digest, cut to 12
+}
+
+calls_matching() { sbx_calls | grep -E "$1" || true; }
+session_creates() { calls_matching '^create ' | grep -v 'agent-sandbox-template-' || true; }
+templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
+
+@test "the first start goes the normal way, then builds the template from a prep sandbox it removes" {
+    local id host defines skills settings prep
+    while IFS=$'\t' read -r id host defines skills settings; do
+        : > "$FAKE_SBX_DIR/calls"
+        prep="agent-sandbox-template-$id"
+        run agent-sandbox --agent "$id"
+        [ "$status" -eq 0 ]
+        [[ "$(session_creates)" == "create --no-input --name $id-"*" $id $project "* ]]
+        [ "$(calls_matching "^create .*--name $prep ")" = "create --no-input --name $prep $id" ]
+        [ -n "$(calls_matching "^cp .*/sandbox $prep:/tmp/agent-sandbox\$")" ]
+        [ -n "$(calls_matching "^exec $prep bash /tmp/agent-sandbox/setup.sh --template\$")" ]
+        # Stopped before it's saved; removed whatever happened.
+        [ "$(calls_matching "$prep" | grep -E '^(stop|template save|rm --force)' | cut -d' ' -f1-2)" = $'rm --force\nstop '"$prep"$'\ntemplate save\nrm --force' ]
+        [ -n "$(calls_matching "^template save --no-input $prep agent-sandbox-$id:$kit\$")" ]
+        [ -z "$(calls_matching "^exec $prep bash /tmp/agent-sandbox/launch.sh")" ]
+        [ ! -d "$FAKE_SBX_DIR/sandboxes/$prep" ]
+        [ "$(cat "$tdir/$id")" = "agent-sandbox-$id:$kit" ]
+    done < <(agent_rows)
+}
+
+@test "the second start creates from the template, with the same workspace and mounts, and builds nothing" {
+    agent-sandbox --agent claude 2>/dev/null
+    : > "$FAKE_SBX_DIR/calls"
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    [[ "$(session_creates)" == "create --no-input --name claude-"*" -t agent-sandbox-claude:$kit claude $project "*":/agent-sandbox-history:ro"* ]]
+    [ "$(session_creates | wc -l)" -eq 1 ]
+    [ -z "$(calls_matching 'agent-sandbox-template-')" ]
+    [ -z "$(calls_matching '^template save')" ]
+    [ -n "$(calls_matching '^exec -i claude-.* bash /tmp/agent-sandbox/launch.sh --agent claude')" ]
+}
+
+@test "a changed kit: one normal start, then a rebuild that removes the old template's image" {
+    agent-sandbox --agent claude 2>/dev/null
+    old_image=$(cut -d' ' -f2 "$FAKE_SBX_DIR/templates")
+    echo 0123456789abcdef0123 > "$FAKE_SBX_DIR/kit-claude"
+    : > "$FAKE_SBX_DIR/calls"
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    # Tried from the stale template, saw the new kit, and started again from the kit.
+    [ "$(session_creates | grep -c -- ' -t ')" -eq 1 ]
+    [ "$(session_creates | grep -vc -- ' -t ')" -eq 1 ]
+    [ -n "$(calls_matching '^template save --no-input agent-sandbox-template-claude agent-sandbox-claude:0123456789ab$')" ]
+    [ -n "$(calls_matching "^template rm --force --no-input $old_image\$")" ]
+    [ "$(templates)" = agent-sandbox-claude:0123456789ab ]
+    [ "$(cat "$tdir/claude")" = agent-sandbox-claude:0123456789ab ]
+    : > "$FAKE_SBX_DIR/calls"
+    agent-sandbox --agent claude 2>/dev/null
+    [[ "$(session_creates)" == *" -t agent-sandbox-claude:0123456789ab claude "* ]]
+}
+
+@test "a failed create from the template falls back to the kit with a warning, then rebuilds" {
+    agent-sandbox --agent claude 2>/dev/null
+    touch "$FAKE_SBX_DIR/template-create-fails"
+    : > "$FAKE_SBX_DIR/calls"
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: couldn't create claude-"*" from template agent-sandbox-claude:$kit, so it starts from claude's kit"*"sbx said: error: image"* ]]
+    [ "$(session_creates | grep -vc -- ' -t ')" -eq 1 ]
+    [ -n "$(calls_matching '^exec -i claude-.* bash /tmp/agent-sandbox/launch.sh')" ]
+    [ -n "$(calls_matching '^template save ')" ]
+}
+
+@test "a failed save falls back to the normal start, removes the prep sandbox, and warns at the next start" {
+    touch "$FAKE_SBX_DIR/template-save-fails"
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    [[ "$output" != *WARNING* ]]
+    [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
+    [ ! -e "$tdir/claude" ]
+    rm "$FAKE_SBX_DIR/template-save-fails"
+    : > "$FAKE_SBX_DIR/calls"
+    run agent-sandbox --agent claude
+    [[ "$output" == *"WARNING: couldn't build claude's template (sbx template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$kit failed)"*"The next claude start tries again."* ]]
+    # Normal start again, and this time the build works.
+    [ "$(session_creates | grep -c -- ' -t ')" -eq 0 ]
+    [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
+    [ ! -e "$tdir/claude.warning" ]
+}
+
+@test "a failed tooling install keeps no template and names the log" {
+    touch "$FAKE_SBX_DIR/template-setup-fails"
+    agent-sandbox --agent claude 2>/dev/null
+    [ -z "$(calls_matching '^template save')" ]
+    [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
+    grep -q "installing the tooling (log: $tdir/claude.log) failed" "$tdir/claude.warning"
+    grep -q 'failed to install: prek' "$tdir/claude.log"
+}
+
+@test "a build already running for the agent isn't started twice; a lock over an hour old is taken over" {
+    mkdir -p "$tdir"; touch "$tdir/claude.lock"
+    agent-sandbox --agent claude 2>/dev/null
+    [ -z "$(calls_matching 'agent-sandbox-template-')" ]
+    touch -t 202001010000 "$tdir/claude.lock"   # long ago; BSD touch has no -d '2 hours ago'
+    agent-sandbox --agent claude 2>/dev/null
+    [ -n "$(calls_matching '^template save ')" ]
+    [ ! -e "$tdir/claude.lock" ]
+}
+
+@test "an old template a running sandbox still uses isn't removed" {
+    agent-sandbox --agent claude 2>/dev/null
+    make_sandbox other-window running
+    printf '%s' "agent-sandbox-claude:$kit" > "$FAKE_SBX_DIR/sandboxes/other-window/template"
+    echo 0123456789abcdef0123 > "$FAKE_SBX_DIR/kit-claude"
+    : > "$FAKE_SBX_DIR/calls"
+    agent-sandbox --agent claude 2>/dev/null
+    [ -n "$(calls_matching '^template save ')" ]
+    [ -z "$(calls_matching '^template rm')" ]
+    [ "$(templates | sort)" = $'agent-sandbox-claude:0123456789ab\nagent-sandbox-claude:'"$kit" ]
+}
+
+@test "a workspace sbx refuses gives sbx's reason, without a template warning" {
+    agent-sandbox --agent claude 2>/dev/null
+    touch "$FAKE_SBX_DIR/workspace-sensitive"
+    run agent-sandbox --agent claude
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"can't be a sandbox workspace"* ]]
+    [[ "$output" != *"from template"* ]]
+}
+
+@test "the sweep leaves a stopped prep sandbox alone" {
+    make_sandbox agent-sandbox-template-claude stopped
+    _AGENT_SANDBOX_TEMPLATE_MODE=off run agent-sandbox --agent claude
+    [ -z "$(calls_matching '^exec agent-sandbox-template-claude ')" ]
+    [ -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
+}
+
+@test "the image prune keeps the current template and removes a stale one" {
+    printf '%s\n' 'docker.io/library/agent-sandbox-claude 0123456789ab aaaa00000001 0 1d' \
+        'docker.io/library/agent-sandbox-claude 7e9ba32e28eb bbbb00000002 0 1w' \
+        'docker.io/library/sandbox-kit-assembled 5aafdd24bb2a65a8 bbbb00000002 0 1w' \
+        'docker.io/library/sandbox-kit-assembled 1111222233334444 cccc00000003 0 3d' \
+        'docker.io/sbx/claude <none> cccc00000003 0 3d' > "$FAKE_SBX_DIR/images"
+    rm "$HOME/.agent-sandbox-images-pruned"
+    run _agent_sandbox_prune_images
+    [ "$(calls_matching '^template rm')" = 'template rm --force --no-input bbbb00000002' ]
+}
+
+@test "outside the tests the build runs in the background and still finishes" {
+    unset _AGENT_SANDBOX_TEMPLATE_MODE
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    for _ in $(seq 50); do [ -e "$tdir/claude" ] && [ ! -e "$tdir/claude.lock" ] && break; sleep 0.2; done
+    [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
+    [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
+}

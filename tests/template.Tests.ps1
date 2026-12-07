@@ -1,0 +1,183 @@
+# Templates: each agent's sandboxes start from a saved template with the tooling installed.
+
+BeforeDiscovery {
+    $rows = @(Get-Content (Join-Path $PSScriptRoot 'agents.tsv') | Where-Object { $_ -and -not $_.StartsWith('#') } |
+        ForEach-Object { @{ Id = ($_ -split "`t")[0] } })
+}
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'Helpers.ps1')
+}
+
+Describe 'templates' {
+    BeforeEach {
+        $savedPath = $env:PATH
+        $root = Initialize-FakeSbx
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        $env:_AGENT_SANDBOX_TEMPLATE_MODE = 'sync'
+        $script:AgentSandboxStateDir = Join-Path $root 'home'
+        # Skill sync and the image prune have their own tests; keep them quiet here.
+        @(Get-ChildItem -Directory (Join-Path $RepoRoot 'skills') | ForEach-Object Name) + $script:AgentSandboxSkillRepos |
+            Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added')
+        Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated') (Get-Date -Format o)
+        Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-images-pruned') (Get-Date -Format o)
+        $project = Join-Path $root 'My Project'
+        New-Item -ItemType Directory -Force $project | Out-Null
+        Push-Location $project
+        $tdir = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'templates'
+        $kit = '7e9ba32e28eb'   # the fake's default kit digest, cut to 12
+        $boxes = Join-Path $env:FAKE_SBX_DIR 'sandboxes'
+        Remove-Item env:AGENT_SANDBOX_SHARE_HISTORY -ErrorAction SilentlyContinue
+        function Get-SessionCreate { @(Get-SbxCall | Where-Object { $_ -like 'create *' -and $_ -notlike '*agent-sandbox-template-*' }) }
+        function Get-Template { @(Get-Content (Join-Path $env:FAKE_SBX_DIR 'templates') -ErrorAction SilentlyContinue | ForEach-Object { ($_ -split ' ')[0] }) }
+        function Clear-SbxCall { Set-Content (Join-Path $env:FAKE_SBX_DIR 'calls') -Value $null }
+    }
+    AfterEach {
+        $env:PATH = $savedPath
+        $env:_AGENT_SANDBOX_TEMPLATE_MODE = 'off'
+        Pop-Location
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    It 'the first <Id> start goes the normal way, then builds the template from a prep sandbox it removes' -ForEach $rows {
+        $prep = "agent-sandbox-template-$Id"
+        agent-sandbox --agent $Id 6>$null
+        $calls = Get-SbxCall
+        @(Get-SessionCreate)[0] | Should -BeLike "create --no-input --name $Id-* $Id $project *"
+        $calls -ceq "create --no-input --name $prep $Id" | Should -Not -BeNullOrEmpty
+        $calls -like "cp *sandbox ${prep}:/tmp/agent-sandbox" | Should -Not -BeNullOrEmpty
+        $calls -ceq "exec $prep bash /tmp/agent-sandbox/setup.sh --template" | Should -Not -BeNullOrEmpty
+        @($calls | Where-Object { $_ -like "*$prep*" -and $_ -match '^(stop|template save|rm --force)' } | ForEach-Object { ($_ -split ' ')[0..1] -join ' ' }) |
+            Should -Be @('rm --force', "stop $prep", 'template save', 'rm --force')
+        $calls -ceq "template save --no-input $prep agent-sandbox-${Id}:$kit" | Should -Not -BeNullOrEmpty
+        $calls -like "exec $prep bash /tmp/agent-sandbox/launch.sh*" | Should -BeNullOrEmpty
+        Join-Path $boxes $prep | Should -Not -Exist
+        (Get-Content -Raw (Join-Path $tdir $Id)).Trim() | Should -Be "agent-sandbox-${Id}:$kit"
+    }
+
+    It 'the second start creates from the template, with the same workspace and mounts, and builds nothing' {
+        agent-sandbox --agent claude 6>$null
+        Clear-SbxCall
+        agent-sandbox --agent claude 6>$null
+        $creates = @(Get-SessionCreate)
+        $creates.Count | Should -Be 1
+        $creates[0] | Should -BeLike "create --no-input --name claude-* -t agent-sandbox-claude:$kit claude $project *:/agent-sandbox-history:ro*"
+        Get-SbxCall | Where-Object { $_ -like '*agent-sandbox-template-*' -or $_ -like 'template save*' } | Should -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -like 'exec -i* claude-* bash /tmp/agent-sandbox/launch.sh --agent claude' } | Should -Not -BeNullOrEmpty
+    }
+
+    It "a changed kit: one normal start, then a rebuild that removes the old template's image" {
+        agent-sandbox --agent claude 6>$null
+        $oldImage = (@(Get-Content (Join-Path $env:FAKE_SBX_DIR 'templates'))[0] -split ' ')[1]
+        Set-Content (Join-Path $env:FAKE_SBX_DIR 'kit-claude') '0123456789abcdef0123'
+        Clear-SbxCall
+        agent-sandbox --agent claude 6>$null
+        $creates = @(Get-SessionCreate)
+        @($creates | Where-Object { $_ -like '* -t *' }).Count | Should -Be 1
+        @($creates | Where-Object { $_ -notlike '* -t *' }).Count | Should -Be 1
+        Get-SbxCall | Where-Object { $_ -ceq 'template save --no-input agent-sandbox-template-claude agent-sandbox-claude:0123456789ab' } | Should -Not -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -ceq "template rm --force --no-input $oldImage" } | Should -Not -BeNullOrEmpty
+        Get-Template | Should -Be @('agent-sandbox-claude:0123456789ab')
+        Clear-SbxCall
+        agent-sandbox --agent claude 6>$null
+        @(Get-SessionCreate)[0] | Should -BeLike '* -t agent-sandbox-claude:0123456789ab claude *'
+    }
+
+    It 'a failed create from the template falls back to the kit with a warning, then rebuilds' {
+        agent-sandbox --agent claude 6>$null
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'template-create-fails') | Out-Null
+        Clear-SbxCall
+        $said = agent-sandbox --agent claude 6>&1 | Out-String
+        $said | Should -BeLike "*WARNING: couldn't create claude-* from template agent-sandbox-claude:$kit, so it starts from claude's kit*sbx said: error: image*"
+        @(Get-SessionCreate | Where-Object { $_ -notlike '* -t *' }).Count | Should -Be 1
+        Get-SbxCall | Where-Object { $_ -like 'exec -i* claude-* bash /tmp/agent-sandbox/launch.sh*' } | Should -Not -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
+    }
+
+    It 'a failed save falls back to the normal start, removes the prep sandbox, and warns at the next start' {
+        $fail = Join-Path $env:FAKE_SBX_DIR 'template-save-fails'
+        New-Item -ItemType File $fail | Out-Null
+        $said = agent-sandbox --agent claude 6>&1 | Out-String
+        $said | Should -Not -BeLike '*WARNING*'
+        Join-Path $boxes 'agent-sandbox-template-claude' | Should -Not -Exist
+        Join-Path $tdir 'claude' | Should -Not -Exist
+        Remove-Item $fail
+        Clear-SbxCall
+        $said = agent-sandbox --agent claude 6>&1 | Out-String
+        $said | Should -BeLike "*WARNING: couldn't build claude's template (sbx template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$kit failed)*The next claude start tries again.*"
+        @(Get-SessionCreate | Where-Object { $_ -like '* -t *' }).Count | Should -Be 0
+        (Get-Content -Raw (Join-Path $tdir 'claude')).Trim() | Should -Be "agent-sandbox-claude:$kit"
+        Join-Path $tdir 'claude.warning' | Should -Not -Exist
+    }
+
+    It 'a failed tooling install keeps no template and names the log' {
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'template-setup-fails') | Out-Null
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'template save*' } | Should -BeNullOrEmpty
+        Join-Path $boxes 'agent-sandbox-template-claude' | Should -Not -Exist
+        Get-Content -Raw (Join-Path $tdir 'claude.warning') | Should -BeLike "*installing the tooling (log: $(Join-Path $tdir 'claude.log')) failed*"
+        Get-Content -Raw (Join-Path $tdir 'claude.log') | Should -BeLike '*failed to install: prek*'
+    }
+
+    It "a build already running for the agent isn't started twice; a lock over an hour old is taken over" {
+        New-Item -ItemType Directory -Force $tdir | Out-Null
+        $lock = New-Item -ItemType File (Join-Path $tdir 'claude.lock')
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like '*agent-sandbox-template-*' } | Should -BeNullOrEmpty
+        $lock.LastWriteTime = (Get-Date).AddHours(-2)
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
+        Join-Path $tdir 'claude.lock' | Should -Not -Exist
+    }
+
+    It "an old template a running sandbox still uses isn't removed" {
+        agent-sandbox --agent claude 6>$null
+        New-FakeSandbox 'other-window' 'running'
+        Set-FakeFile (Join-Path $boxes 'other-window/template') "agent-sandbox-claude:$kit"
+        Set-Content (Join-Path $env:FAKE_SBX_DIR 'kit-claude') '0123456789abcdef0123'
+        Clear-SbxCall
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -like 'template rm*' } | Should -BeNullOrEmpty
+        Get-Template | Sort-Object | Should -Be @('agent-sandbox-claude:0123456789ab', "agent-sandbox-claude:$kit")
+    }
+
+    It "a workspace sbx refuses gives sbx's reason, without a template warning" {
+        agent-sandbox --agent claude 6>$null
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'workspace-sensitive') | Out-Null
+        $said = agent-sandbox --agent claude 6>&1 | Out-String
+        $said | Should -BeLike "*can't be a sandbox workspace*"
+        $said | Should -Not -BeLike '*from template*'
+    }
+
+    It 'the sweep leaves a stopped prep sandbox alone' {
+        $env:_AGENT_SANDBOX_TEMPLATE_MODE = 'off'
+        New-FakeSandbox 'agent-sandbox-template-claude' 'stopped'
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'exec agent-sandbox-template-claude *' } | Should -BeNullOrEmpty
+        Join-Path $boxes 'agent-sandbox-template-claude' | Should -Exist
+    }
+
+    It 'outside the tests the build is handed to a hidden PowerShell, so the session starts at once' {
+        Remove-Item env:_AGENT_SANDBOX_TEMPLATE_MODE
+        Mock Start-Process {}
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like '*agent-sandbox-template-*' } | Should -BeNullOrEmpty
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+            $WindowStyle -eq 'Hidden' -and $ArgumentList[-2] -eq '-EncodedCommand' -and
+            [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1])) -like "*agent-sandbox.ps1'; *Invoke-AgentSandboxTemplateBuild 'claude' '$kit'"
+        }
+    }
+
+    It 'the image prune keeps the current template and removes a stale one' {
+        Set-Content (Join-Path $env:FAKE_SBX_DIR 'images') @(
+            'docker.io/library/agent-sandbox-claude 0123456789ab aaaa00000001 0 1d',
+            'docker.io/library/agent-sandbox-claude 7e9ba32e28eb bbbb00000002 0 1w',
+            'docker.io/library/sandbox-kit-assembled 5aafdd24bb2a65a8 bbbb00000002 0 1w',
+            'docker.io/library/sandbox-kit-assembled 1111222233334444 cccc00000003 0 3d',
+            'docker.io/sbx/claude <none> cccc00000003 0 3d')
+        Remove-Item -Force (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-images-pruned')
+        Invoke-AgentSandboxImagePrune 6>$null
+        @(Get-SbxCall | Where-Object { $_ -like 'template rm*' }) | Should -Be @('template rm --force --no-input bbbb00000002')
+    }
+}
