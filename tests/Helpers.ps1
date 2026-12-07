@@ -10,6 +10,8 @@ function Initialize-FakeSbx {
     $env:LOCALAPPDATA = Join-Path $root 'localappdata'
     New-Item -ItemType Directory -Force -Path $env:FAKE_SBX_DIR, $env:LOCALAPPDATA, (Join-Path $root 'home') | Out-Null
     New-Item -ItemType File -Path (Join-Path $env:FAKE_SBX_DIR 'calls') | Out-Null
+    # Templates have their own tests (template.Tests.ps1), which turn them back on.
+    $env:_AGENT_SANDBOX_TEMPLATE_MODE = 'off'
     $fake = Join-Path $script:RepoRoot 'tests/fake-sbx'
     if (-not ($env:PATH -split [IO.Path]::PathSeparator -contains $fake)) {
         $env:PATH = $fake + [IO.Path]::PathSeparator + $env:PATH

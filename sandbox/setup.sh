@@ -18,6 +18,11 @@
 #                                              script, for the wrapper to copy to the history
 #                                              store (nothing, for an agent without one)
 #        bash setup.sh --install-tools          install the tooling again by hand
+#        bash setup.sh --template               in the wrappers' template sandbox: install the
+#                                              tooling, then delete this staging folder and
+#                                              setup's work folder, so the template saved from
+#                                              the sandbox holds only the tooling. Fails if
+#                                              any tool didn't install.
 #
 # Progress and warnings go to stderr. stdout carries requests to the wrapper, one per line:
 #   claude-login-needed   OpenCode's Claude subscription is on but claude isn't logged in; the
@@ -998,6 +1003,18 @@ agents="claude opencode codex copilot cursor devin docker-agent droid kiro"
 
 if [ "${1:-}" = --install-tools ]; then
     install_tools 2>&1 | tee "$tools_log"
+    exit 0
+fi
+if [ "${1:-}" = --template ]; then
+    install_tools > "$tools_log" 2>&1
+    if [ "$(tail -n 1 "$tools_log")" != "exit status 0" ]; then
+        echo "agent-sandbox: $(tail -n 1 "$tools_log" | sed 's/^exit status 1: //'). Log: $tools_log" >&2
+        exit 1
+    fi
+    # Every sandbox made from the template starts with this disk: the wrapper copies sandbox/ to
+    # a staging path that must not exist yet, and nothing of setup's should carry over.
+    rm -rf "$work"
+    sudo rm -rf "$stage" || { echo "agent-sandbox: couldn't remove $stage" >&2; exit 1; }
     exit 0
 fi
 if [ "${1:-}" != --agent ]; then

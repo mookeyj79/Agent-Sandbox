@@ -9,6 +9,8 @@ setup_fake_sbx() {
     export XDG_DATA_HOME="$HOME/.local/share"
     mkdir -p "$FAKE_SBX_DIR" "$HOME"
     : > "$FAKE_SBX_DIR/calls"
+    # Templates have their own tests (template.bats), which turn them back on.
+    export _AGENT_SANDBOX_TEMPLATE_MODE=off
     PATH="$REPO_ROOT/tests/fake-sbx:$PATH"
     # shellcheck source=agent-sandbox.sh  # paths are from the repo root, where CI runs
     source "$REPO_ROOT/agent-sandbox.sh"

@@ -48,6 +48,16 @@ All state lives under $FAKE_SBX_DIR:
                                (none: header only); a row whose scope is {sandbox} is printed once for
                                each sandbox there is, scoped to it
   secret-ls-fails            if present, `sbx secret ls` fails
+  kit-<agent>                the kit digest `sbx create` prints for <agent> on its Kit: line
+                               (default: one fixed digest for every agent)
+  templates                  the saved templates, one per line: <repository>:<tag> <image id> <agent>;
+                               `sbx template save` adds one, `sbx template ls` lists them and
+                               `sbx template rm <image id or repository:tag>` removes them
+  template-create-fails      if present, `sbx create -t` fails, even for a saved template
+                             `sbx create -t <tag>` also fails for a tag not in templates
+  template-setup-fails       if present, `setup.sh --template` fails
+  template-save-fails        if present, `sbx template save` fails
+  sandboxes/<name>/template  the template a sandbox was created from, if any
 """
 import json
 import os
@@ -193,13 +203,46 @@ def cmd_df(args):
     return 0
 
 
+DEFAULT_KIT = "7e9ba32e28ebf3935555214bc7cd694bb5f713c268e13d5ec0121cc7b4b6cd1b"
+
+
+def templates():
+    """The saved templates: [repository:tag, image id, agent] per line of the templates file."""
+    return [line.split() for line in read(os.path.join(STATE, "templates")).splitlines() if line.strip()]
+
+
+def write_templates(rows):
+    write(os.path.join(STATE, "templates"), "".join(" ".join(r) + "\n" for r in rows))
+
+
 def cmd_template(args):
     if args[:1] in (["rm"], ["remove"], ["delete"]):
         image = [a for a in args[1:] if not a.startswith("-")][0]
         if read(os.path.join(STATE, f"image-{image}")) == "fail":
             print(f"image {image}: in use", file=sys.stderr)
             return 1
+        write_templates([r for r in templates() if image not in (r[0], r[1])])
         print(f"\n  Removed template {image}\n")
+        return 0
+    if args[:1] == ["save"]:
+        name, tag = [a for a in args[1:] if not a.startswith("-")][:2]
+        if read(os.path.join(SANDBOXES, name, "status")) != "stopped":   # the real message
+            print(f"error: cannot save a running sandbox; stop it first with:\n  try: sbx stop {name}", file=sys.stderr)
+            return 1
+        if os.path.exists(os.path.join(STATE, "template-save-fails")):
+            print("error: snapshot failed", file=sys.stderr)
+            return 1
+        image = format(abs(hash(tag + str(time.time()))) % (16 ** 12), "012x")
+        write_templates([r for r in templates() if r[0] != tag] + [[tag, image, read(os.path.join(SANDBOXES, name, "agent"))]])
+        out(f"  ○ snapshotting image in sandbox {name}\nSaved template docker.io/library/{tag}\n"
+              f"  ✓ snapshotted image in sandbox {name} (1m12s)")
+        return 0
+    if args[:1] in (["ls"], ["list"]):
+        # Layout of the real table (docs/sbx-cli.md).
+        print(f"{'REPOSITORY':<42}{'TAG':<19}{'IMAGE ID':<15}{'FLAVOR':<11}CREATED")
+        for tag, image, agent in templates():
+            repo, t = tag.rsplit(":", 1)
+            print(f"{'docker.io/library/' + repo:<42}{t:<19}{image:<15}{agent:<11}27s")
         return 0
     print(f"fake sbx: unsupported template call {args}", file=sys.stderr)
     return 2
@@ -210,6 +253,11 @@ def out(text):
     sys.stdout.flush()
     sys.stdout.buffer.write((text + "\n").encode("utf-8"))
     sys.stdout.flush()
+
+
+def say(text):
+    """out(), for main(), where a local variable takes the name."""
+    out(text)
 
 
 def cmd_diagnose():
@@ -280,9 +328,19 @@ def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
 
     if cmd == "create":
+        template = None
+        if "-t" in args:
+            i = args.index("-t")
+            template = args[i + 1]
+            args = args[:i] + args[i + 2:]
         name = args[args.index("--name") + 1]
+        agent = args[args.index("--name") + 2]
         extra = args[args.index("--name") + 4:]   # after: --name <name> <agent> <workspace>
-        if os.path.exists(os.path.join(STATE, "workspace-sensitive")):   # the real message
+        if template and (os.path.exists(os.path.join(STATE, "template-create-fails"))
+                         or template not in [r[0] for r in templates()]):   # not captured
+            print(f"error: image {template} not found in the local image store", file=sys.stderr)
+            return 1
+        if os.path.exists(os.path.join(STATE, "workspace-sensitive")) and len(args) > args.index("--name") + 3:
             workspace = json.dumps(args[args.index("--name") + 3])
             print(f"error: mount {workspace} overlaps Sandboxes configuration, data, state or credentials; "
                   "choose a narrower host source or explicitly enable mounts.allowSensitiveState", file=sys.stderr)
@@ -302,8 +360,17 @@ def main(argv):
                           file=sys.stderr)
                 return 1
         write(os.path.join(SANDBOXES, name, "status"), "running")
-        write(os.path.join(SANDBOXES, name, "agent"), args[args.index("--name") + 2])
+        write(os.path.join(SANDBOXES, name, "agent"), agent)
         os.makedirs(os.path.join(SANDBOXES, name, "fs"), exist_ok=True)
+        if template:
+            write(os.path.join(SANDBOXES, name, "template"), template)
+        # The SANDBOX section of the real output (docs/sbx-cli.md), shortened.
+        kit = read(os.path.join(STATE, f"kit-{agent}"), DEFAULT_KIT)
+        say(f"  ○ {agent} — now ships as a kit; resolving docker.io/sbx/{agent}:latest\n\nSANDBOX\n"
+              f"  Name:       {name}\n  Agent:      {agent}\n  Kit:        docker.io/sbx/{agent}@sha256:{kit}")
+        if template:
+            say(f"  Image:      {template}")
+        say(f"\nIMAGE\n  ✓ image — ready\n\n  ✓ Created sandbox {name}")
         return 0
     if cmd == "cp":
         return cmd_cp(args[-2], args[-1])
@@ -313,6 +380,12 @@ def main(argv):
         write(os.path.join(SANDBOXES, name, "status"), "running")   # real sbx starts a stopped sandbox first
         # sandbox/setup.sh itself is tested in tests/setup.bats; the fake only does what the
         # wrappers see of it, the same for every agent.
+        if rest[1:3] == ["bash", "/tmp/agent-sandbox/setup.sh"] and rest[3:] == ["--template"]:
+            if os.path.exists(os.path.join(STATE, "template-setup-fails")):
+                print("agent-sandbox: failed to install: prek", file=sys.stderr)
+                return 1
+            shutil.rmtree(os.path.join(SANDBOXES, name, "fs", "tmp/agent-sandbox"), ignore_errors=True)
+            return 0
         if rest[1:3] == ["bash", "/tmp/agent-sandbox/setup.sh"]:
             if "--save" in rest:   # writes the agent's history to the staging out/
                 if (os.path.exists(os.path.join(STATE, "save-fails"))
