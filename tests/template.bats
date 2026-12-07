@@ -115,7 +115,7 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
     mkdir -p "$tdir"; touch "$tdir/claude.lock"
     agent-sandbox --agent claude 2>/dev/null
     [ -z "$(calls_matching 'agent-sandbox-template-')" ]
-    touch -d '2 hours ago' "$tdir/claude.lock"
+    touch -t 202001010000 "$tdir/claude.lock"   # long ago; BSD touch has no -d '2 hours ago'
     agent-sandbox --agent claude 2>/dev/null
     [ -n "$(calls_matching '^template save ')" ]
     [ ! -e "$tdir/claude.lock" ]
