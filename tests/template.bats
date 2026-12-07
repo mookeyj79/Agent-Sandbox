@@ -85,6 +85,11 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
     [ -n "$(calls_matching '^template save ')" ]
 }
 
+@test "the warning quotes sbx's error line even when stdout came after it" {
+    [ "$(_agent_sandbox_sbx_said $'error: request failed: 403\r\nIMAGE\n  ○ image — checking…')" = 'error: request failed: 403' ]
+    [ "$(_agent_sandbox_sbx_said $'one\n  two\n')" = two ]
+}
+
 @test "a failed save falls back to the normal start, removes the prep sandbox, and warns at the next start" {
     touch "$FAKE_SBX_DIR/template-save-fails"
     run agent-sandbox --agent claude
