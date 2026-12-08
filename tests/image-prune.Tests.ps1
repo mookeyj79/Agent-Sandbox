@@ -15,9 +15,9 @@ Describe 'Invoke-AgentSandboxImagePrune' {
         $lock = Join-Path $data 'images.lock'
         New-Item -ItemType Directory -Force $started, $tdir | Out-Null
         # claude and opencode were started recently; codex last ran long ago.
-        Set-AgentSandboxStarted claude
-        Set-AgentSandboxStarted opencode
-        Set-AgentSandboxStarted codex
+        Write-AgentSandboxStarted claude
+        Write-AgentSandboxStarted opencode
+        Write-AgentSandboxStarted codex
         (Get-Item (Join-Path $started 'codex')).LastWriteTime = (Get-Date).AddDays(-30)
         # Rows as `sbx df --verbose` shows them: one image can be listed tagged and untagged. Each
         # recent agent's newest image (claude 3h, opencode 5d) stays even when unused.
