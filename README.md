@@ -106,7 +106,7 @@ Outside a sandbox that prints nothing. OpenCode works the same way: run `opencod
 | Droid | `droid` | `droid --auto high` | Nothing |
 | Kiro CLI | `kiro` | `kiro-cli chat --trust-all-tools` | Nothing, not even the sign-in |
 
-Every agent gets the same sandbox: the same [skills](#-skills), the same tools (Chromium, ShellCheck, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions). Cursor has no guidance file to put the rules in. sbx doesn't give Docker Agent and Kiro the skills, so the wrapper copies them in at each start.
+Every agent gets the same sandbox: the same [skills](#-skills), the same tools (Chromium, ShellCheck, file, Node.js, Python 3, PowerShell, prek), the sandbox's working rules in its own guidance file, and read-only access to [earlier sessions](#earlier-sessions). Cursor has no guidance file to put the rules in. sbx doesn't give Docker Agent and Kiro the skills, so the wrapper copies them in at each start.
 
 `cursor` and `kiro` are the Cursor and Kiro IDE launchers on your machine, so they're left alone: run those agents with `agent-sandbox --agent cursor` or `--agent kiro`, or `cursor-local` / `kiro-local` on the host. `cursor-local` runs `cursor-agent`, or `agent` if that's what you have, and `docker-agent-local` falls back to `docker agent` when Docker's Docker Agent plugin is installed.
 

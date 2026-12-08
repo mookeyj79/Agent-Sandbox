@@ -17,7 +17,7 @@ setup() {
     printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/claude"
     chmod +x "$BATS_TEST_TMPDIR/bin/claude"
     # Chromium, ShellCheck, Python 3, PowerShell, prek and its pre-commit link already present, so the background install is skipped.
-    for t in chromium shellcheck python3 pwsh prek pre-commit; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
+    for t in chromium shellcheck file node python3 pwsh prek pre-commit; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
     # Stand-in for `gh api user`: id, login and name, as the --jq in setup prints them.
     printf '#!/bin/sh\nprintf "123\\tocto\\tOcto Cat\\n"\n' > "$BATS_TEST_TMPDIR/bin/gh"
     chmod +x "$BATS_TEST_TMPDIR/bin/gh"
@@ -188,6 +188,7 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
     [[ "$output" != *WARNING* ]]
     grep -q '^apt-get update$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 file nodejs-24$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'releases/download/v7.7.0/powershell-7.7.0-linux-' "$BATS_TEST_TMPDIR/curl.log"
     grep -q '^ln -sf /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'j178/prek/releases/latest/download/prek-[a-z0-9_]*-unknown-linux-gnu.tar.gz$' "$BATS_TEST_TMPDIR/curl.log"
