@@ -27,15 +27,9 @@ To edit an existing body, read it with stderr dropped: `gh api repos/<owner>/<re
 
 If the repo has no `.github/workflows/`, skip to step 4.
 
-Wait for the run on **the commit you pushed**, not the newest run on the branch. Right after a push, `gh pr checks` still shows the previous commit's jobs.
+Run `wait-ci.sh <n>` from this skill's folder, in the repo, as one Bash call with a 600000 ms timeout (`run_in_background` if CI usually takes longer than 10 minutes). It waits for the run on **the commit you pushed**, not the previous commit's jobs, then watches the checks. Use it for any CI wait, inside this skill or not: a hand-rolled `sleep` gets blocked.
 
-```bash
-sha=$(git rev-parse HEAD)
-for i in $(seq 24); do [ "$(gh run list --commit "$sha" --json status -q length)" -gt 0 ] && break; sleep 5; done
-gh pr checks <n> --watch --interval 15
-```
-
-Run it as one Bash call with a 600000 ms timeout. If no run starts within those two minutes, read the workflows' `on:` triggers: path filters can skip a commit entirely, which counts as no CI. A plain `sleep` before it gets blocked. If CI usually takes longer than 10 minutes, run it with `run_in_background` and wait for the notification.
+It exits 0 on green, 1 on red with the failing checks listed, and 3 when no run started for the commit in two minutes: read the workflows' `on:` triggers, since a path filter that skips the commit counts as no CI.
 
 Done when every check has finished. **Green** means all passed. **Red** means anything failed: get the failing lines with `gh run view --job <id> --log-failed`, then fix the problem and go back to step 1, or stop and report it. Never merge red. A cancelled or skipped-by-hand check is not green: rerun it (`gh run rerun <id>`).
 
