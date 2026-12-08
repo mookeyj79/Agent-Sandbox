@@ -181,7 +181,7 @@ Describe 'templates' {
             'docker.io/library/sandbox-kit-assembled 1111222233334444 cccc00000003 0 3d',
             'docker.io/sbx/claude <none> cccc00000003 0 3d')
         Remove-Item -Force (Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'images.lock')
-        Set-AgentSandboxStarted claude
+        Write-AgentSandboxStarted claude
         Invoke-AgentSandboxImagePrune 6>$null
         @(Get-SbxCall | Where-Object { $_ -like 'template rm*' }) | Should -Be @('template rm --force --no-input bbbb00000002')
     }

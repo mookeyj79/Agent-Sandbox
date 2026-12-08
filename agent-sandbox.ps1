@@ -128,7 +128,7 @@ $script:AgentSandboxImageDays = 7
 
 function Get-AgentSandboxDataDir { Join-Path $env:LOCALAPPDATA 'agent-sandbox' }
 
-function Set-AgentSandboxStarted {
+function Write-AgentSandboxStarted {
     # Record the agent's start, time of the file: <data>\agent-sandbox\started\<agent>.
     param([string]$Agent)
     $dir = Join-Path (Get-AgentSandboxDataDir) 'started'
@@ -145,7 +145,7 @@ function Invoke-AgentSandboxImagePrune {
     # agent not started for that long loses both, and its template is forgotten, so its next start
     # goes the normal way. Called just after this window's sandbox is created, so the image it runs
     # on is in use and kept. Starts at the same time don't get in each other's way: each start
-    # records its agent before creating its sandbox (Set-AgentSandboxStarted), and one cleanup runs
+    # records its agent before creating its sandbox (Write-AgentSandboxStarted), and one cleanup runs
     # at a time (a lock older than 10 minutes is from one that died); a start that finds the lock
     # taken skips it. State in <data>\agent-sandbox, shared with the bash wrapper: started\<agent>
     # (time of the agent's last start), images.lock.
@@ -784,7 +784,7 @@ function Invoke-AgentSandbox {
     Sync-AgentSandboxSkill $script:AgentSandboxDir
     Invoke-AgentSandboxSweep
     # Before the create, so a cleanup in another window keeps this agent's images.
-    Set-AgentSandboxStarted $Agent
+    Write-AgentSandboxStarted $Agent
 
     $path = (Get-Location).ProviderPath
     Move-AgentSandboxLegacyHistory $path
