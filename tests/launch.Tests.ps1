@@ -206,6 +206,28 @@ Describe 'launch' {
         Join-Path $boxes "$Id-$key-old1" | Should -Not -Exist
     }
 
+    It "removes a template build's prep sandbox left by a build that died, and not one a build is using" {
+        $tdir = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'templates'
+        New-Item -ItemType Directory -Force $tdir | Out-Null
+        New-FakeSandbox agent-sandbox-template-opencode stopped
+        New-FakeSandbox agent-sandbox-template-codex running
+        Set-Content (Join-Path $tdir 'codex.lock') $null
+        (Get-Item (Join-Path $tdir 'codex.lock')).LastWriteTime = (Get-Date).AddHours(-2)
+        New-FakeSandbox agent-sandbox-template-claude running
+        Set-Content (Join-Path $tdir 'claude.lock') $null
+        $out = (claude 6>&1) -join "`n"
+        $out | Should -Match 'removing leftover template build sandbox agent-sandbox-template-opencode'
+        Join-Path $boxes 'agent-sandbox-template-opencode' | Should -Not -Exist
+        Join-Path $boxes 'agent-sandbox-template-codex' | Should -Not -Exist
+        Join-Path $boxes 'agent-sandbox-template-claude' | Should -Exist
+    }
+
+    It "records <Id>'s start, for the image prune" -ForEach $rows {
+        agent-sandbox --agent $Id 6>$null | Out-Null
+        Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'started' | Join-Path -ChildPath $Id |
+            Should -Exist
+    }
+
     It 'defines claude-local to run the host claude, if there is one' {
         $bin = Join-Path $root 'hostbin'
         New-Item -ItemType Directory -Force $bin | Out-Null

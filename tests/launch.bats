@@ -245,6 +245,30 @@ host_claude() {
     done < <(agent_rows)
 }
 
+@test "removes a template build's prep sandbox left by a build that died, and not one a build is using" {
+    local tdir="$XDG_DATA_HOME/agent-sandbox/templates"
+    mkdir -p "$tdir"
+    make_sandbox agent-sandbox-template-opencode stopped
+    make_sandbox agent-sandbox-template-codex running
+    touch -t 202001010000 "$tdir/codex.lock"
+    make_sandbox agent-sandbox-template-claude running
+    : > "$tdir/claude.lock"
+    run claude
+    [[ "$output" == *"removing leftover template build sandbox agent-sandbox-template-opencode"* ]]
+    [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-opencode" ]
+    [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-codex" ]
+    [ -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
+}
+
+@test "records each agent's start, for the image prune" {
+    local id rest
+    while IFS=$'\t' read -r id rest; do
+        run agent-sandbox --agent "$id"
+        [ "$status" -eq 0 ]
+        [ -f "$XDG_DATA_HOME/agent-sandbox/started/$id" ]
+    done < <(agent_rows)
+}
+
 @test "AGENT_SANDBOX_NO_SANDBOX runs the host claude" {
     host_claude
     AGENT_SANDBOX_NO_SANDBOX=1 run claude -p hi
