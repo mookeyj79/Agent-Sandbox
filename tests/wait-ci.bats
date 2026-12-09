@@ -26,7 +26,8 @@ EOF
     cd "$BATS_TEST_TMPDIR"
 }
 
-ago() { date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
+# A timestamp $1 seconds ago, through jq: date -d is GNU only.
+ago() { jq -rn --argjson s "$1" '(now - $s) | floor | todate'; }
 
 # runs.json with one run: run <status> <conclusion> <seconds ago>
 run_is() {
@@ -68,6 +69,11 @@ run_is() {
     # Median 900 s, so the budget is 30 min and a 25-minute run is still within it.
     printf '[{"createdAt": "%s", "updatedAt": "%s"}, {"createdAt": "%s", "updatedAt": "%s"}, {"createdAt": "%s", "updatedAt": "%s"}]\n' \
         "$(ago 5000)" "$(ago 4400)" "$(ago 4000)" "$(ago 3100)" "$(ago 3000)" "$(ago 1800)" > "$fake/history.json"
-    run timeout 5 "$REPO_ROOT/skills/land/wait-ci.sh" --commit "$sha"
-    [ "$status" -eq 124 ]
+    # Still waiting two seconds in, rather than stalled (macOS has no timeout(1)).
+    "$REPO_ROOT/skills/land/wait-ci.sh" --commit "$sha" > "$BATS_TEST_TMPDIR/out" 2>&1 &
+    pid=$!
+    sleep 2
+    kill -0 "$pid"
+    kill "$pid"
+    [ ! -s "$BATS_TEST_TMPDIR/out" ]
 }
