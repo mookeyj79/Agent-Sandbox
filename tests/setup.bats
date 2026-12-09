@@ -417,6 +417,9 @@ exit 3
     grep -q 'never copy an author or email from `git log`' "$HOME/.claude/CLAUDE.md"
     grep -q 'Stop background tasks with TaskStop, or kill by PID' "$HOME/.claude/CLAUDE.md"
     grep -q '^- A hook blocks `rm -r` on the project folder' "$HOME/.claude/CLAUDE.md"
+    grep -q '^# Working with the user$' "$HOME/.claude/CLAUDE.md"
+    grep -q '^- End a turn that leaves work open with \*\*Recommended next step:\*\*' "$HOME/.claude/CLAUDE.md"
+    grep -q '^- Every wait has a budget' "$HOME/.claude/CLAUDE.md"
 }
 
 @test "commits as the GitHub account's noreply address" {

@@ -210,6 +210,14 @@ RULES
             claude) echo '- A hook blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
             opencode) echo '- A plugin blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
         esac
+        cat <<'RULES'
+
+# Working with the user
+
+- End a turn that leaves work open with **Recommended next step:** the one action you would take next, and the reason it comes next, in the reply itself.
+- An action the user deferred ("no PRs yet", "not done") stays parked until they raise it again. Close the turn on the work in hand.
+- Every wait has a budget. When CI, a subagent or a background command runs past it, tell the user what is still running, for how long, and what you will do about it, before they ask. The `land` skill's `wait-ci.sh` gives CI waits their budget.
+RULES
     } >> "$2"
 }
 

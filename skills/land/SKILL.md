@@ -27,9 +27,15 @@ To edit an existing body, read it with stderr dropped: `gh api repos/<owner>/<re
 
 If the repo has no `.github/workflows/`, skip to step 4.
 
-Run `wait-ci.sh <n>` from this skill's folder, in the repo, as one Bash call with a 600000 ms timeout (`run_in_background` if CI usually takes longer than 10 minutes). It waits for the run on **the commit you pushed**, not the previous commit's jobs, then watches the checks. Use it for any CI wait, inside this skill or not: a hand-rolled `sleep` gets blocked.
+Run `wait-ci.sh <n>` from this skill's folder, in the repo, as one Bash call with a 600000 ms timeout (`run_in_background` if CI usually takes longer than 10 minutes). It waits for the run on **the commit you pushed**, not the previous commit's jobs, then watches the checks. Use it for any CI wait, inside this skill or not: a hand-rolled `sleep` gets blocked, and a hand-rolled watch has no budget.
 
-It exits 0 on green, 1 on red with the failing checks listed, and 3 when no run started for the commit in two minutes: read the workflows' `on:` triggers, since a path filter that skips the commit counts as no CI.
+Every run gets a **budget**: twice the median of its workflow's recent successful runs, ten minutes at least. Exits:
+
+- **0** green.
+- **1** red, with the failing checks listed.
+- **2** the commit isn't a full sha it can resolve: `gh run list --commit` matches only full shas, so a short one waits forever.
+- **3** no run started for the commit in two minutes: read the workflows' `on:` triggers, since a path filter that skips the commit counts as no CI.
+- **4** **stalled**: a run passed its budget. Tell the user at once what the report lists (run, minutes, budget, each unfinished job and its step). A job marked `stuck` finished every step but GitHub never closed it: `gh run cancel <run>`, then `gh run rerun <run>`, and wait again. A job still on a step is slow, not stuck: say so, and wait again only if the user agrees.
 
 Done when every check has finished. **Green** means all passed. **Red** means anything failed: get the failing lines with `gh run view --job <id> --log-failed`, then fix the problem and go back to step 1, or stop and report it. Never merge red. A cancelled or skipped-by-hand check is not green: rerun it (`gh run rerun <id>`).
 
@@ -45,6 +51,6 @@ If auto mode's safety check refuses the merge, stop. Tell the user the PR is gre
 
 `git checkout <default> && git pull --ff-only && git fetch --prune`.
 
-When the PR's head was rebased onto the default branch's tip before merging, the merge commit holds the tree CI just passed: skip its runs, unless a workflow triggered only on the default branch does more than test (deploys, publishes, opens a follow-up PR). Otherwise, or for those workflows, watch the runs the merge commit starts (`gh run list --commit <merge sha>`) until they finish. A failed run goes in the report. A run that opens a follow-up PR (a bot's screenshot or lockfile PR) is part of this landing: wait for it, and land that PR through steps 3 and 4 before reporting.
+When the PR's head was rebased onto the default branch's tip before merging, the merge commit holds the tree CI just passed: skip its runs, unless a workflow triggered only on the default branch does more than test (deploys, publishes, opens a follow-up PR). Otherwise, or for those workflows, watch the runs the merge commit starts with `wait-ci.sh --commit <merge sha>`, which has the same exits. A failed run goes in the report. A run that opens a follow-up PR (a bot's screenshot or lockfile PR) is part of this landing: wait for it, and land that PR through steps 3 and 4 before reporting.
 
 Report in a few lines: PR link, merge commit, checks that ran (or "no CI"), and anything left unstaged or unverified, such as code CI doesn't exercise.
