@@ -50,17 +50,21 @@ if [ "$started" = 0 ]; then
 fi
 
 # A run's budget: twice the median of its workflow's last ten successful runs,
-# and never less than min_budget.
-declare -A budgets
+# and never less than min_budget. Cached as " <workflow>=<seconds>" pairs: macOS
+# bash 3.2 has no associative arrays.
+cache=" "
+# Sets limit; called outside a subshell so the cache survives.
 budget() {
-    local wf="$1" median
-    if [ -z "${budgets[$wf]:-}" ]; then
+    local wf="$1" median hit
+    hit="${cache##* "$wf"=}"
+    if [ "$hit" = "$cache" ]; then
         median="$(gh run list --workflow "$wf" --status success -L 10 --json createdAt,updatedAt \
             -q '[.[] | ((.updatedAt | fromdate) - (.createdAt | fromdate))] | sort | if length == 0 then 0 else .[length / 2 | floor] end' 2>/dev/null || echo 0)"
         median="${median%%.*}"
-        budgets[$wf]=$(( 2 * ${median:-0} > min_budget ? 2 * ${median:-0} : min_budget ))
+        hit=$(( 2 * ${median:-0} > min_budget ? 2 * ${median:-0} : min_budget ))
+        cache+="$wf=$hit "
     fi
-    echo "${budgets[$wf]}"
+    limit="${hit%% *}"
 }
 
 while :; do
@@ -71,7 +75,7 @@ while :; do
     while IFS=$'\t' read -r id wf name created; do
         [ -z "$id" ] && continue
         elapsed=$(( now - created ))
-        limit="$(budget "$wf")"
+        budget "$wf"
         if [ "$elapsed" -gt "$limit" ]; then
             stalled+="$name (run $id): $(( elapsed / 60 )) min, budget $(( limit / 60 )) min"$'\n'
             # A job whose steps have all finished but still shows in progress is stuck
