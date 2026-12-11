@@ -569,6 +569,14 @@ _agent_sandbox_template_on() { [ "${_AGENT_SANDBOX_TEMPLATE_MODE:-}" != off ]; }
 
 # The kit digest on the Kit: line of `sbx create`'s output $1, cut to 12 characters; empty if
 # there's none.
+# The line of sbx's output that says why it failed: its error line, else its last line. sbx writes
+# the error to stderr and the rest to stdout, so the error line isn't always last.
+_agent_sandbox_sbx_said() {
+    local lines
+    lines=$(printf '%s\n' "$1" | tr -d '\r' | sed 's/^[[:space:]]*//' | grep .)
+    printf '%s\n' "$lines" | grep '^error:' | tail -n 1 | grep . || printf '%s\n' "$lines" | tail -n 1
+}
+
 _agent_sandbox_kit_of() {
     printf '%s\n' "$1" | tr -d '\r' | sed -n 's/^[[:space:]]*Kit:[[:space:]].*@sha256:\([0-9a-f]\{12\}\).*/\1/p' | head -n 1
 }
@@ -711,7 +719,7 @@ _agent_sandbox_main() {
         else
             # A workspace sbx refuses fails the kit's create too, which says why.
             [[ "$out" == *"overlaps Sandboxes configuration"* ]] ||
-            echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't create $name from template $tag, so it starts from $id's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(printf '%s' "$out" | tr -d '\r' | grep . | tail -n 1)" >&2
+            echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't create $name from template $tag, so it starts from $id's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(_agent_sandbox_sbx_said "$out")" >&2
             sbx rm --force "$name" >/dev/null 2>&1
             tag=""
         fi

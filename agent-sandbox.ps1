@@ -765,8 +765,10 @@ function Invoke-AgentSandbox {
         else {
             # A workspace sbx refuses fails the kit's create too, which says why.
             $refused = ($out | Out-String) -match 'overlaps Sandboxes configuration'
+            # sbx writes its error to stderr and the rest to stdout, so the error line isn't always last.
             $said = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-            if (-not $refused) { Write-Host "$($script:AgentSandboxTag): WARNING: couldn't create $name from template $tag, so it starts from $Agent's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(if ($said) { $said[-1] })" -ForegroundColor Yellow }
+            [array]::Reverse($said)
+            if (-not $refused) { Write-Host "$($script:AgentSandboxTag): WARNING: couldn't create $name from template $tag, so it starts from $Agent's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(@(@($said | Where-Object { $_ -like 'error:*' }) + $said)[0])" -ForegroundColor Yellow }
             & sbx rm --force $name *> $null
             $tag = $null
         }

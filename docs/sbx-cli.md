@@ -421,9 +421,9 @@ The turn itself failed to sign in (`Authentication failed: invalid api key` from
 
 ## Templates: `sbx template save` and `sbx create -t` (#117)
 
-A template is a stopped sandbox's filesystem saved as an image in sbx's local store. Captured on sbx 0.55.0 on Windows with the `claude` kit (`host-checks/check-template-117.ps1`).
+A template is a stopped sandbox's filesystem saved as an image in sbx's local store. Captured on sbx 0.55.0 on Windows with the `claude` kit (`host-checks/check-template-117.ps1`, then `host-checks/check-template-calls-117.ps1`).
 
-**How the wrappers use them:** each agent has one template, `agent-sandbox-<agent>:<kit digest>`, where the digest is the first 12 characters after `sha256:` on `create`'s `Kit:` line (0.55 prints the whole digest). A start creates with `sbx create --no-input --name <name> -t <tag> <agent> <workspace> [mounts]`; if that `Kit:` line names another kit, the sandbox is removed and the start goes the normal way. After a normal start the template is rebuilt in the background: `sbx create --no-input --name agent-sandbox-template-<agent> <agent>` with no workspace (`create --help`: "Omit the path to create a sandbox without a workspace bind mount"), `sbx cp` of `sandbox/`, `setup.sh --template`, `sbx stop`, `sbx template save --no-input`, then `sbx rm --force`. `--no-input` is a global flag, listed in `template save --help`. Older templates of the agent with 0 CONTAINERS in `sbx df --verbose` are then removed by IMAGE ID; one still in use is left for the daily image prune. What `create -t` prints when it fails isn't captured; any failure falls back to the kit.
+**How the wrappers use them:** each agent has one template, `agent-sandbox-<agent>:<kit digest>`, where the digest is the first 12 characters after `sha256:` on `create`'s `Kit:` line (0.55 prints the whole digest). A start creates with `sbx create --no-input --name <name> -t <tag> <agent> <workspace> [mounts]`; if that `Kit:` line names another kit, the sandbox is removed and the start goes the normal way. After a normal start the template is rebuilt in the background: `sbx create --no-input --name agent-sandbox-template-<agent> <agent>` with no workspace (`create --help`: "Omit the path to create a sandbox without a workspace bind mount"), `sbx cp` of `sandbox/`, `setup.sh --template`, `sbx stop`, `sbx template save --no-input`, then `sbx rm --force`. `--no-input` is a global flag, listed in `template save --help`. Older templates of the agent with 0 CONTAINERS in `sbx df --verbose` are then removed by IMAGE ID; one still in use is left for the daily image prune. Any failure of `create -t` falls back to the kit, except a refused workspace ([below](#when-create--t-fails)).
 
 `sbx template` has `save`, `ls`, `rm`, `inspect`, `load` and `prune`. `sbx template save SANDBOX TAG` takes `-o/--output <tar>` to also export the image. Its help says the image the sandbox was created from must still be in the local store. `sbx create -t/--template <image>` sets the sandbox's image, and `--pull` defaults to `never` for a saved local snapshot.
 
@@ -483,7 +483,30 @@ docker.io/library/sandbox-kit-assembled   5aafdd24bb2a65a8   7fddeced4ef2   17s 
 
 `sbx template rm --force --no-input agent-sandbox-hc117:test` removed only that tag (`Removed template agent-sandbox-hc117:test`). The image stayed under its `sandbox-kit-assembled` tag, and the store didn't shrink. To remove a template's image completely, remove it by IMAGE ID, which removes all of its rows ([above](#disk-usage-sbx-df-sbx-prune-sbx-reset)). The daily image prune keeps an unused template while it is the newest image in its own repository.
 
-Not captured yet: whether a template sandbox picks up a newer kit image (the wrappers don't depend on it: they compare the `Kit:` line with the template's tag), what `sbx template inspect` shows, and what `sbx template prune` removes.
+**A sandbox with no workspace.** `sbx create --no-input --name hc117b-nows claude` took 7 s and printed the same SANDBOX block, with `Workspace:  none · no workspace bind mount` and the full `Kit:` digest. `sbx ls` shows `-` in WORKSPACE, and `sbx ls --json` lists only the skills store under `mounts`. `sbx exec` starts in an empty `/home/agent/workspace`. `sbx cp` into it, `sbx stop` and `sbx template save` all worked (the save took 3 s, as nothing was installed).
+
+**The wrappers' background build, on Windows.** The hidden `pwsh.exe` that `Invoke-AgentSandboxTemplateRebuild` starts built `agent-sandbox-claude:7e9ba32e28eb` in 177 s: it took and released the lock, wrote the `claude` file, left no warning, and removed the prep sandbox.
+
+### When `create -t` fails
+
+sbx prints the SANDBOX block, `Kit:` line included, before it checks the image, then fails with exit code 1 and leaves no sandbox behind. A tag that was never saved, and a template whose image was removed by IMAGE ID, both fail in under 2 s with:
+
+```
+IMAGE
+  ○ image — checking…
+error: request failed: 403 Forbidden: pull failed for image "agent-sandbox-hc117b:never-saved"
+```
+
+A workspace sbx refuses fails after the image check, with the same message as without `-t` ([`sbx create`](#sbx-create)):
+
+```
+  ✓ image — ready
+error: mount "C:\\Users\\<user>" overlaps Sandboxes configuration, data, state or credentials; choose a narrower host source or explicitly enable mounts.allowSensitiveState
+```
+
+`sbx template inspect` is cloud-only in 0.55: `error: 'template inspect' requires --cloud in v1; use 'template ls' for local templates in sandboxd's image store`.
+
+Not captured yet: whether a template sandbox picks up a newer kit image (the wrappers don't depend on it: they compare the `Kit:` line with the template's tag), and what `sbx template prune` removes. The `Kit:` line follows `resolving docker.io/sbx/claude:latest` with `-t` too, so it most likely names the newest kit rather than the template's; `check-template-calls-117.ps1` checks this when run again after a kit update.
 
 ## `sbx exec` on a stopped sandbox
 

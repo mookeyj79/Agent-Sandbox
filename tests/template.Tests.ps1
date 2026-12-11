@@ -88,7 +88,7 @@ Describe 'templates' {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'template-create-fails') | Out-Null
         Clear-SbxCall
         $said = agent-sandbox --agent claude 6>&1 | Out-String
-        $said | Should -BeLike "*WARNING: couldn't create claude-* from template agent-sandbox-claude:$kit, so it starts from claude's kit*sbx said: error: image*"
+        $said | Should -BeLike "*WARNING: couldn't create claude-* from template agent-sandbox-claude:$kit, so it starts from claude's kit*sbx said: error: request failed: 403 Forbidden: pull failed for image `"agent-sandbox-claude:$kit`"*"
         @(Get-SessionCreate | Where-Object { $_ -notlike '* -t *' }).Count | Should -Be 1
         Get-SbxCall | Where-Object { $_ -like 'exec -i* claude-* bash /tmp/agent-sandbox/launch.sh*' } | Should -Not -BeNullOrEmpty
         Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
