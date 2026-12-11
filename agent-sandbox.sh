@@ -367,16 +367,25 @@ _agent_sandbox_close() {
 
 # Sweep: close sandboxes left behind (window closed, crash).
 # Only *stopped* ones are touched; a running one may belong to another open window.
+# Also removes a template build's prep sandbox that outlived its build (a crash or reboot): one
+# whose agent's build lock is gone, or over an hour old, as the build itself counts it.
 _agent_sandbox_sweep() {
-    local name
+    local name list lock
     # `sbx ls` prints a table: SANDBOX AGENT STATUS PORTS WORKSPACE CREATED, where STATUS may
     # carry a dot first ("● running"). Name and status never contain spaces; the workspace can,
     # but it comes later. So the status is the 3rd or 4th word. (No --json here: that needs jq,
     # which isn't on stock macOS or Git Bash.)
-    sbx ls 2>/dev/null | awk '$3 == "stopped" || $4 == "stopped" { print $1 }' | while read -r name; do
+    list=$(sbx ls 2>/dev/null)
+    printf '%s\n' "$list" | awk '$3 == "stopped" || $4 == "stopped" { print $1 }' | while read -r name; do
         _agent_sandbox_agent_of "$name" >/dev/null || continue
         echo "agent-sandbox: cleaning up leftover sandbox $name" >&2
         _agent_sandbox_close "$name" || :   # kept and reported; retried next run
+    done
+    printf '%s\n' "$list" | awk '$1 ~ /^agent-sandbox-template-./ { print $1 }' | while read -r name; do
+        lock="$(_agent_sandbox_template_dir)/${name#agent-sandbox-template-}.lock"
+        [ -f "$lock" ] && [ -z "$(find "$lock" -mmin +60 2>/dev/null)" ] && continue
+        echo "agent-sandbox: removing leftover template build sandbox $name" >&2
+        sbx rm --force "$name" >/dev/null 2>&1 || :
     done
 }
 
@@ -484,37 +493,70 @@ EOF
 }
 
 # Image cleanup: sbx keeps every image it has pulled, and never deletes one, so a new sbx/claude
-# image every few days adds up to tens of GB (docs/sbx-cli.md). Once a day, remove each image
-# no sandbox uses, running or stopped, unless it is its repository's newest: each agent's kit
-# (sbx/claude, sbx/opencode, ...) keeps its latest image, so starting another agent never pulls
-# it again. Called just after this window's sandbox is created, so the image it runs on is in use
-# and kept.
-# State in $HOME: .agent-sandbox-images-pruned (time of the last cleanup).
-_agent_sandbox_prune_images() {
-    local stamp="$HOME/.agent-sandbox-images-pruned" ids id n
-    [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ] && return 0
-    date > "$stamp"
-    ids=$(_agent_sandbox_unused_images)
-    [ -n "$ids" ] || return 0
-    n=$(printf '%s\n' "$ids" | wc -l | tr -d ' ')
-    echo "$_AGENT_SANDBOX_TAG: removing $n unused sandbox images (checked once a day)" >&2
-    while IFS= read -r id; do
-        sbx template rm --force --no-input "$id" </dev/null >/dev/null 2>&1 ||
-            echo "$_AGENT_SANDBOX_TAG: couldn't remove image $id. To try now: sbx template rm $id" >&2
-    done <<EOF
-$ids
-EOF
+# image every few days adds up to tens of GB (docs/sbx-cli.md). At every start, remove each image
+# no sandbox uses, running or stopped, unless it is the newest image of an agent started in the
+# last $_AGENT_SANDBOX_IMAGE_DAYS days: that agent's kit (sbx/<agent>) and template
+# (agent-sandbox-<agent>) stay, so its next start pulls and builds nothing. An agent not started
+# for that long loses both, and its template is forgotten, so its next start goes the normal way.
+# Called just after this window's sandbox is created, so the image it runs on is in use and kept.
+# Starts at the same time don't get in each other's way: each start records its agent before
+# creating its sandbox (_agent_sandbox_mark_started), and one cleanup runs at a time (a lock
+# older than 10 minutes is from one that died); a start that finds the lock taken skips it.
+# State in <data>/agent-sandbox: started/<agent> (time of the agent's last start), images.lock.
+_AGENT_SANDBOX_IMAGE_DAYS=7
+
+_agent_sandbox_mark_started() {
+    local dir
+    dir="$(_agent_sandbox_data_home)/agent-sandbox/started"
+    mkdir -p "$dir" && : > "$dir/$1"
 }
 
-# Image IDs to remove, one per line, from the Images table of `sbx df --verbose`:
-# REPOSITORY TAG IMAGE-ID CREATED SIZE SHARED-SIZE UNIQUE-SIZE CONTAINERS. One image can show on
-# several rows (a tag and an untagged one, as sandbox-kit-assembled and the kit's sbx/<agent>);
-# it's in use if any of them has containers. An image counts in each of its repositories but
-# sandbox-kit-assembled, which every agent's kit shares, unless that is its only one. It is kept
-# if in use, or if no image in one of its repositories is newer by CREATED (an age such as 3h or
-# 2w; one that can't be read counts as new).
+_agent_sandbox_prune_images() {
+    local dir lock recent df ids id n agent
+    dir="$(_agent_sandbox_data_home)/agent-sandbox"
+    mkdir -p "$dir/started" || return 0
+    # The lock is a file made only if it doesn't exist (noclobber), as the PowerShell wrapper's.
+    lock="$dir/images.lock"
+    if ! (set -C; : > "$lock") 2>/dev/null; then
+        [ -n "$(find "$lock" -mmin +10 2>/dev/null)" ] || return 0
+        rm -f "$lock"
+        (set -C; : > "$lock") 2>/dev/null || return 0
+    fi
+    recent=$(find "$dir/started" -type f -mtime "-$_AGENT_SANDBOX_IMAGE_DAYS" -exec basename {} \; 2>/dev/null | tr '\n' ' ')
+    df=$(sbx df --verbose </dev/null 2>/dev/null | tr -d '\r')
+    if [[ "$df" == *"Images space usage"* ]]; then
+        ids=$(printf '%s\n' "$df" | _agent_sandbox_unused_images "$recent")
+        if [ -n "$ids" ]; then
+            n=$(printf '%s\n' "$ids" | wc -l | tr -d ' ')
+            echo "$_AGENT_SANDBOX_TAG: removing $n unused sandbox images" >&2
+            while IFS= read -r id; do
+                sbx template rm --force --no-input "$id" </dev/null >/dev/null 2>&1 ||
+                    echo "$_AGENT_SANDBOX_TAG: couldn't remove image $id. To try now: sbx template rm $id" >&2
+            done <<EOT
+$ids
+EOT
+        fi
+        # A template whose agent isn't recent was just removed, or soon will be.
+        for agent in "$dir"/templates/*; do
+            [ -f "$agent" ] || continue
+            agent="${agent##*/}"
+            case "$agent" in *.*) continue ;; esac
+            case " $recent " in *" $agent "*) ;; *) rm -f "$dir/templates/$agent" ;; esac
+        done
+    fi
+    rm -f "$lock"
+}
+
+# Image IDs to remove, one per line, from the Images table of `sbx df --verbose` on stdin:
+# REPOSITORY TAG IMAGE-ID CREATED SIZE SHARED-SIZE UNIQUE-SIZE CONTAINERS. $1 holds the agents
+# started recently, separated by spaces. One image can show on several rows (a tag and an
+# untagged one, as sandbox-kit-assembled and the kit's sbx/<agent>); it's in use if any of them
+# has containers. A repository belongs to an agent by its last part: <agent> (the kit) or
+# agent-sandbox-<agent> (its template); sandbox-kit-assembled, which every kit shares, belongs to
+# none. An image is kept if in use, or if it is the newest by CREATED (an age such as 3h or 2w;
+# one that can't be read counts as new) in a repository of a recent agent.
 _agent_sandbox_unused_images() {
-    sbx df --verbose </dev/null 2>/dev/null | awk '
+    awk -v recent=" $1 " '
         function age(t,   n, u) {
             if (!match(t, /^[0-9]+/)) return 0
             n = substr(t, 1, RLENGTH); u = substr(t, RLENGTH + 1)
@@ -527,19 +569,21 @@ _agent_sandbox_unused_images() {
             if (u == "y") return n * 31536000
             return 0
         }
+        function agent(repo,   a) {
+            a = repo; sub(/.*\//, "", a); sub(/^agent-sandbox-/, "", a)
+            return a
+        }
         /Images space usage/ { on = 1; next }
         /space usage/        { on = 0 }
         on && NF >= 8 && $3 ~ /^[0-9a-f]+$/ && $NF ~ /^[0-9]+$/ {
             id = $3
             if (!(id in old)) { order[++n] = id; old[id] = age($4) }
             if ($NF > 0) used[id] = 1
-            if ($1 ~ /sandbox-kit-assembled$/) kit[id] = $1
-            else repos[id] = repos[id] SUBSEP $1
+            if ($1 !~ /sandbox-kit-assembled$/ && index(recent, " " agent($1) " ")) repos[id] = repos[id] SUBSEP $1
         }
         END {
             for (i = 1; i <= n; i++) {
                 id = order[i]
-                if (!(id in repos)) repos[id] = SUBSEP kit[id]
                 k = split(substr(repos[id], 2), r, SUBSEP)
                 for (j = 1; j <= k; j++) if (!(r[j] in newest) || old[id] < newest[r[j]]) newest[r[j]] = old[id]
             }
@@ -655,7 +699,7 @@ _agent_sandbox_template_build() {
 # Remove agent $1's templates other than $2 (repository:tag) that no sandbox uses, from the
 # Images table of `sbx df --verbose` (see _agent_sandbox_unused_images), by image ID, as
 # removing a tag leaves the image behind under sandbox-kit-assembled (docs/sbx-cli.md). One in
-# use stays; the daily image prune removes it later, as it isn't its repository's newest.
+# use stays; the image prune at a later start removes it, as it isn't its repository's newest.
 _agent_sandbox_template_prune() {
     local image
     sbx df --verbose </dev/null 2>/dev/null | tr -d '\r' | awk -v repo="agent-sandbox-$1" -v keep="${2##*:}" '
@@ -679,6 +723,8 @@ _agent_sandbox_main() {
 
     _agent_sandbox_sync_skills "$_AGENT_SANDBOX_DIR"
     _agent_sandbox_sweep
+    # Before the create, so a cleanup in another window keeps this agent's images.
+    _agent_sandbox_mark_started "$id"
 
     local here name out
     if _agent_sandbox_is_windows; then here="$(pwd -W)"; else here="$PWD"; fi
