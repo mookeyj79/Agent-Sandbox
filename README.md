@@ -43,7 +43,7 @@ The install does every step in [Setup](docs/setup.md) for you:
 - First it asks which [agents](#-agents) you want, from a numbered list; agents it finds on your machine are ticked, and Claude is ticked on a first install. Enter keeps the ticked ones. Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile. When you choose both `claude` and `opencode`, it also asks whether OpenCode should use your Claude subscription (see [Claude subscription in OpenCode](#claude-subscription-in-opencode); `--opencode-claude-subscription` or `--no-opencode-claude-subscription` answer it without asking, `-OpenCodeClaudeSubscription` or `-NoOpenCodeClaudeSubscription` in PowerShell).
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
 - It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes. It doesn't sign you in to any agent: see [Signing in](#signing-in).
-- It clones this repo to `~/Agent-Sandbox` (set `AGENT_SANDBOX_DIR` to put it elsewhere), and loads the wrapper in every new terminal. If you run it from a clone, it uses that clone.
+- It clones this repo to `~/.agent-sandbox` and loads the wrapper from there in every new terminal. Set `AGENT_SANDBOX_DIR` to put the clone elsewhere. Running the install from a clone you already have doesn't make that clone the install: set `AGENT_SANDBOX_DIR` to it if that's what you want. A re-run keeps the clone your terminals already load, as long as it's still there.
 
 To choose the agents without being asked, pass them, separated by commas:
 
@@ -185,7 +185,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OLLAMA` | unset | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](#ollama) server's `host:port`, such as `localhost:11434`, whose models the agent can use. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
-| `AGENT_SANDBOX_DIR` | `~/Agent-Sandbox` | Install only: where to clone this repo. |
+| `AGENT_SANDBOX_DIR` | `~/.agent-sandbox` | Install only: where to clone this repo. Unset, a re-run keeps the clone already loaded. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Agent-Sandbox.git` | Install only: the repo to clone. |
 
 ### Claude's defaults

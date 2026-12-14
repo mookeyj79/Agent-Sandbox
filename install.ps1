@@ -11,8 +11,10 @@
 #
 #    1. Windows Hypervisor Platform must be on; when it isn't, says how and stops
 #    2. tools with winget: PowerShell 7, Git, the GitHub CLI and sbx
-#    3. the clone: the one this script runs from, else AGENT_SANDBOX_DIR
-#       (default ~\Agent-Sandbox), cloned when absent, fast-forwarded when not
+#    3. the clone: AGENT_SANDBOX_DIR, else the clone your shell already loads
+#       the wrapper from (when it's still there), else ~\.agent-sandbox; cloned
+#       when absent, fast-forwarded when not. Running this script from a clone
+#       doesn't make that clone the install: set AGENT_SANDBOX_DIR to it for that.
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
 #       policy yet, and the github secret as the command 'gh auth token'
@@ -286,31 +288,64 @@ if ($sbxVersion -match '(\d+\.\d+\.\d+)' -and [version]$Matches[1] -lt $SbxMin) 
     Write-InstallWarning "sbx $($Matches[1]) is older than $SbxMin, which the wrappers need; update it (README: Updating)"
 }
 
-# --- 3. The clone ---------------------------------------------------------------------
-$self = $null
-if ($PSCommandPath) {
-    $here = Split-Path -Parent $PSCommandPath
-    if (Test-Path -LiteralPath (Join-Path $here 'agent-sandbox.ps1')) { $self = $here }
-}
-if ($self) {
-    $Dir = $self
-    Write-Step "using the clone at $Dir"
-} else {
-    $Dir = $env:AGENT_SANDBOX_DIR
-    if (-not $Dir) { $Dir = Join-Path $InstallHome 'Agent-Sandbox' }
-    if (Test-Path -LiteralPath (Join-Path $Dir '.git')) {
-        Write-Step "updating $Dir"
-        $r = Invoke-Quiet { git -C $Dir pull --ff-only }
-        if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install "couldn't fast-forward $Dir; sort it out by hand, then re-run" }
-    } elseif (Test-Path -LiteralPath $Dir) {
-        Exit-Install "$Dir exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
-    } else {
-        Write-Step "cloning Agent-Sandbox into $Dir"
-        $r = Invoke-Quiet { git clone $Repo $Dir }
-        if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install 'git clone failed; fix the error above and re-run' }
+function Expand-HomePath([string]$Path) {
+    # A path from a hand-written line, with a leading ~, $HOME, ${HOME}, $env:USERPROFILE or $env:HOME expanded
+    foreach ($prefix in '~', '$HOME', '${HOME}', '$env:USERPROFILE', '$env:HOME') {
+        if ($Path.StartsWith($prefix + '\') -or $Path.StartsWith($prefix + '/')) { return $InstallHome + $Path.Substring($prefix.Length) }
     }
-    $Dir = (Resolve-Path -LiteralPath $Dir).ProviderPath
+    $Path
 }
+$handLoadPattern = '^\s*\.\s+(.*agent-sandbox\.ps1)\S*\s*(#.*)?$'
+
+# --- 3. The clone ---------------------------------------------------------------------
+function Get-LoadedClone {
+    # The clone a loaded wrapper's line names, when that clone is still there: our block's line
+    # in $target first, then a line of your own in any of $files. $null when there is none.
+    $inBlock = $false
+    foreach ($l in (Read-TextFile $target).Lines) {
+        if ($l -eq $BeginMark) { $inBlock = $true; continue }
+        if ($inBlock -and $l -eq $EndMark) { break }
+        if ($inBlock -and $l -match '^\.\s+(.*)$') {
+            $p = $Matches[1].Trim().Trim("'", '"').Replace("''", "'")
+            if (Test-Path -LiteralPath $p -PathType Leaf) { return Split-Path -Parent $p }
+            break
+        }
+    }
+    foreach ($f in $files) {
+        foreach ($line in (Get-OutsideBlock (Read-TextFile $f).Lines)) {
+            if ($line.Block -or $line.Text -notmatch $handLoadPattern) { continue }
+            $p = Expand-HomePath $Matches[1].Trim().Trim("'", '"')
+            if (Test-Path -LiteralPath $p -PathType Leaf) { return Split-Path -Parent $p }
+        }
+    }
+}
+$full = { param($x) [IO.Path]::GetFullPath($x).TrimEnd('\', '/') }
+$self = if ($PSCommandPath) { Split-Path -Parent $PSCommandPath } else { $null }
+if ($env:AGENT_SANDBOX_DIR) {
+    $Dir = $env:AGENT_SANDBOX_DIR
+} else {
+    $Dir = Get-LoadedClone
+    if ($Dir) {
+        Write-Step "keeping the clone your shell loads, at $Dir (set AGENT_SANDBOX_DIR to move it)"
+    } else {
+        $Dir = Join-Path $InstallHome '.agent-sandbox'
+    }
+}
+if ($self -and (Test-Path -LiteralPath $Dir -PathType Container) -and
+    (& $full (Resolve-Path -LiteralPath $Dir).ProviderPath) -eq (& $full $self)) {
+    Write-Step "using the clone at $Dir, which this script runs from"   # yours to update, maybe on a branch
+} elseif (Test-Path -LiteralPath (Join-Path $Dir '.git')) {
+    Write-Step "updating $Dir"
+    $r = Invoke-Quiet { git -C $Dir pull --ff-only }
+    if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install "couldn't fast-forward $Dir; sort it out by hand, then re-run" }
+} elseif (Test-Path -LiteralPath $Dir) {
+    Exit-Install "$Dir exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
+} else {
+    Write-Step "cloning Agent-Sandbox into $Dir"
+    $r = Invoke-Quiet { git clone $Repo $Dir }
+    if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install 'git clone failed; fix the error above and re-run' }
+}
+$Dir = (Resolve-Path -LiteralPath $Dir).ProviderPath
 $Wrapper = Join-Path $Dir 'agent-sandbox.ps1'
 if (-not (Test-Path -LiteralPath $Wrapper)) { Exit-Install "$Dir has no agent-sandbox.ps1; is it an Agent-Sandbox clone?" }
 
@@ -368,13 +403,8 @@ if ($diagnosis -notmatch $authPattern) {
 
 # --- 6. The wrapper in new shells -----------------------------------------------------
 function Test-SameClone([string]$Path) {
-    $p = $Path
-    foreach ($prefix in '~', '$HOME', '${HOME}', '$env:USERPROFILE', '$env:HOME') {
-        if ($p.StartsWith($prefix + '\') -or $p.StartsWith($prefix + '/')) { $p = $InstallHome + $p.Substring($prefix.Length); break }
-    }
-    $d = Split-Path -Parent $p
+    $d = Split-Path -Parent (Expand-HomePath $Path)
     if (-not $d -or -not (Test-Path -LiteralPath $d)) { return $false }
-    $full = { param($x) [IO.Path]::GetFullPath($x).TrimEnd('\', '/') }
     (& $full (Resolve-Path -LiteralPath $d).ProviderPath) -eq (& $full $Dir)
 }
 
@@ -382,7 +412,7 @@ $loaded = $false
 $loadedAt = 0
 foreach ($f in $files) {
     foreach ($line in (Get-OutsideBlock (Read-TextFile $f).Lines)) {
-        if ($line.Block -or $line.Text -notmatch '^\s*\.\s+(.*agent-sandbox\.ps1)\S*\s*(#.*)?$') { continue }
+        if ($line.Block -or $line.Text -notmatch $handLoadPattern) { continue }
         $path = $Matches[1].Trim().Trim("'", '"')
         if (-not (Test-SameClone $path)) {
             Exit-Install "$f already loads a wrapper from another clone ($path, line $($line.Number)). Remove that line, or re-run with AGENT_SANDBOX_DIR set to that clone."
