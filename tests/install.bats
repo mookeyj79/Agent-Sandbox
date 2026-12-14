@@ -40,7 +40,7 @@ setup() {
     unset AGENT_SANDBOX_DIR NOWHERE_ROLE NOWHERE_DIR
     os debian 13
     touch "$AGENT_SANDBOX_KVM" "$AGENT_SANDBOX_TTY"
-    clone=$HOME/Agent-Sandbox
+    clone=$HOME/.agent-sandbox
 }
 
 os() { printf 'ID=%s\nVERSION_ID="%s"\n' "$1" "$2" >"$AGENT_SANDBOX_OS_RELEASE"; }
@@ -266,19 +266,30 @@ nowhere() {
     ready
     nowhere
     git clone -q "$origin" "$clone"
-    echo "source ~/Agent-Sandbox/agent-sandbox.sh" >>"$HOME/.zshrc"
+    echo "source ~/.agent-sandbox/agent-sandbox.sh" >>"$HOME/.zshrc"
     install
     [ "$status" -eq 0 ]
     [[ "$output" == *"$HOME/.zshrc also loads the wrapper (line 3)"*"remove that line"* ]]
     grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.config/nowhere/local.zsh"
 }
 
-@test "a wrapper loaded from another clone stops the install" {
+@test "a wrapper loaded by hand from another clone that's still there: that clone is kept" {
+    ready
+    git clone -q "$origin" "$BATS_TEST_TMPDIR/other"
+    echo ". '$BATS_TEST_TMPDIR/other/agent-sandbox.sh'" >"$HOME/.bashrc"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"keeping the clone your shell loads, at $BATS_TEST_TMPDIR/other"* ]]
+    [ ! -e "$clone" ]
+    [ "$(tail -n 1 "$HOME/.bashrc")" = ". '$BATS_TEST_TMPDIR/other/agent-sandbox.sh'" ]
+}
+
+@test "a wrapper loaded by hand from a clone other than AGENT_SANDBOX_DIR stops the install" {
     ready
     git clone -q "$origin" "$BATS_TEST_TMPDIR/other"
     echo ". '$BATS_TEST_TMPDIR/other/agent-sandbox.sh'" >"$HOME/.bashrc"
     cp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
-    install
+    AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/b install
     [ "$status" -eq 1 ]
     [[ "$output" == *"agent-sandbox install: $HOME/.bashrc already loads a wrapper from another clone"*"AGENT_SANDBOX_DIR"* ]]
     cmp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
@@ -342,13 +353,46 @@ nowhere() {
     [ ! -e "$AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list" ]
 }
 
-@test "run from a clone, it uses that clone" {
+@test "run from a clone, it still installs into ~/.agent-sandbox" {
     ready
     run bash "$REPO_ROOT/install.sh"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"using the clone at $REPO_ROOT"* ]]
+    [[ "$output" == *"cloning Agent-Sandbox into $clone"* ]]
+    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
+}
+
+@test "run from a clone with AGENT_SANDBOX_DIR set to it, it uses that clone as it is" {
+    ready
+    AGENT_SANDBOX_DIR=$REPO_ROOT run bash "$REPO_ROOT/install.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"using the clone at $REPO_ROOT, which this script runs from"* ]]
+    [[ "$output" != *"updating"* ]]
     [ ! -e "$clone" ]
     grep -qx "source '$REPO_ROOT/agent-sandbox.sh'" "$HOME/.bashrc"
+}
+
+@test "a re-run keeps the clone the block loads, while it's still there" {
+    ready
+    AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/a install
+    [ "$status" -eq 0 ]
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"keeping the clone your shell loads, at $BATS_TEST_TMPDIR/a"* ]]
+    [[ "$output" == *"updating $BATS_TEST_TMPDIR/a"* ]]
+    [ ! -e "$clone" ]
+    grep -qx "source '$BATS_TEST_TMPDIR/a/agent-sandbox.sh'" "$HOME/.bashrc"
+}
+
+@test "a re-run after the block's clone was deleted installs into ~/.agent-sandbox" {
+    ready
+    AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/a install
+    [ "$status" -eq 0 ]
+    rm -rf "$BATS_TEST_TMPDIR/a"
+    install
+    [ "$status" -eq 0 ]
+    [ -f "$clone/agent-sandbox.sh" ]
+    [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
+    grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
 }
 
 @test "a folder in the clone's place that isn't a clone stops the install" {

@@ -13,8 +13,10 @@
 #    1. KVM: /dev/kvm must exist; adds you to the kvm group when you aren't in it
 #    2. tools with apt: git, curl, gh (from GitHub's repository; the distro's is
 #       too old), sbx (Docker's repository on Ubuntu, the release .deb on Debian)
-#    3. the clone: the one this script runs from, else AGENT_SANDBOX_DIR
-#       (default ~/Agent-Sandbox), cloned when absent, fast-forwarded when not
+#    3. the clone: AGENT_SANDBOX_DIR, else the clone your shell already loads
+#       the wrapper from (when it's still there), else ~/.agent-sandbox; cloned
+#       when absent, fast-forwarded when not. Running this script from a clone
+#       doesn't make that clone the install: set AGENT_SANDBOX_DIR to it for that.
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
 #       policy yet, and the github secret as the command 'gh auth token'
@@ -369,28 +371,77 @@ if [ -n "$SBX_VERSION" ] && ! version_ge "$SBX_VERSION" "$SBX_MIN"; then
     warn "sbx $SBX_VERSION is older than $SBX_MIN, which the wrappers need; update it (README: Updating)"
 fi
 
+# Lines outside our block that already source agent-sandbox.sh, as "<line number><tab><path>"
+hand_loads() {
+    [ -f "$1" ] || return 0
+    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+        !skip && $0 == b { skip = e; next }
+        skip { if ($0 == skip) skip = ""; next }
+        /^[[:space:]]*(source|\.)[[:space:]]+/ && /agent-sandbox\.sh/ {
+            p = $0
+            sub(/^[[:space:]]*(source|\.)[[:space:]]+/, "", p)
+            sub(/[[:space:]]+#.*$/, "", p)
+            sub(/[[:space:]]+$/, "", p)
+            gsub(/["\047]/, "", p)
+            print FNR "\t" p
+        }' "$1"
+}
+# A path from a hand-written line, with a leading ~, $HOME or ${HOME} expanded
+home_path() {
+    local p=$1
+    # shellcheck disable=SC2088,SC2016  # a literal ~ or $HOME, as a hand-written line has them
+    case "$p" in
+        "~/"*) p=$HOME/${p#"~/"} ;;
+        '$HOME/'*) p=$HOME/${p#'$HOME/'} ;;
+        '${HOME}/'*) p=$HOME/${p#'${HOME}/'} ;;
+    esac
+    printf '%s' "$p"
+}
+
 # --- 3. The clone ---------------------------------------------------------------------
+# The clone a loaded wrapper's line names, when that clone is still there: our block's line in
+# $TARGET first, then a line of your own in any of $FILES. Empty when there is none.
+loaded_clone() {
+    local f line path=""
+    [ ! -f "$TARGET" ] || path=$(awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+        $0 == b { s = 1; next }
+        s && $0 == e { s = 0; next }
+        s && sub(/^source[[:space:]]+/, "") { gsub(/["\047]/, ""); print; exit }' "$TARGET")
+    [ -z "$path" ] || [ ! -f "$path" ] || { dirname "$path"; return; }
+    for f in "${FILES[@]}"; do
+        while IFS=$'\t' read -r line path; do
+            [ -n "$line" ] || continue
+            path=$(home_path "$path")
+            [ ! -f "$path" ] || { dirname "$path"; return; }
+        done < <(hand_loads "$f")
+    done
+}
 SELF=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
-    SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-    [ -f "$SELF/agent-sandbox.sh" ] || SELF=""
+    SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 fi
-if [ -n "$SELF" ]; then
-    DIR=$SELF
-    step "using the clone at $DIR"
+if [ -n "${AGENT_SANDBOX_DIR:-}" ]; then
+    DIR=$AGENT_SANDBOX_DIR
 else
-    DIR=${AGENT_SANDBOX_DIR:-$HOME/Agent-Sandbox}
-    if [ -d "$DIR/.git" ]; then
-        step "updating $DIR"
-        git -C "$DIR" pull --ff-only || die "couldn't fast-forward $DIR; sort it out by hand, then re-run"
-    elif [ -e "$DIR" ]; then
-        die "$DIR exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
+    DIR=$(loaded_clone)
+    if [ -n "$DIR" ]; then
+        step "keeping the clone your shell loads, at $DIR (set AGENT_SANDBOX_DIR to move it)"
     else
-        step "cloning Agent-Sandbox into $DIR"
-        git clone "$REPO" "$DIR" || die "git clone failed; fix the error above and re-run"
+        DIR=$HOME/.agent-sandbox
     fi
-    DIR=$(cd "$DIR" && pwd)
 fi
+if [ -n "$SELF" ] && [ -d "$DIR" ] && [ "$(cd "$DIR" && pwd -P)" = "$SELF" ]; then
+    step "using the clone at $DIR, which this script runs from"   # yours to update, maybe on a branch
+elif [ -d "$DIR/.git" ]; then
+    step "updating $DIR"
+    git -C "$DIR" pull --ff-only || die "couldn't fast-forward $DIR; sort it out by hand, then re-run"
+elif [ -e "$DIR" ]; then
+    die "$DIR exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
+else
+    step "cloning Agent-Sandbox into $DIR"
+    git clone "$REPO" "$DIR" || die "git clone failed; fix the error above and re-run"
+fi
+DIR=$(cd "$DIR" && pwd)
 case "$DIR" in *"'"*) die "the clone's path must not contain a single quote: $DIR" ;; esac
 [ -f "$DIR/agent-sandbox.sh" ] || die "$DIR has no agent-sandbox.sh; is it an Agent-Sandbox clone?"
 
@@ -444,29 +495,9 @@ else
 fi
 
 # --- 6. The wrapper in new shells -----------------------------------------------------
-# Lines outside our block that already source agent-sandbox.sh, as "<line number><tab><path>"
-hand_loads() {
-    [ -f "$1" ] || return 0
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-        !skip && $0 == b { skip = e; next }
-        skip { if ($0 == skip) skip = ""; next }
-        /^[[:space:]]*(source|\.)[[:space:]]+/ && /agent-sandbox\.sh/ {
-            p = $0
-            sub(/^[[:space:]]*(source|\.)[[:space:]]+/, "", p)
-            sub(/[[:space:]]+#.*$/, "", p)
-            sub(/[[:space:]]+$/, "", p)
-            gsub(/["\047]/, "", p)
-            print FNR "\t" p
-        }' "$1"
-}
 same_clone() {
-    local p=$1 d
-    # shellcheck disable=SC2088,SC2016  # a literal ~ or $HOME, as a hand-written line has them
-    case "$p" in
-        "~/"*) p=$HOME/${p#"~/"} ;;
-        '$HOME/'*) p=$HOME/${p#'$HOME/'} ;;
-        '${HOME}/'*) p=$HOME/${p#'${HOME}/'} ;;
-    esac
+    local p d
+    p=$(home_path "$1")
     d=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) || return 1
     [ "$d" = "$(cd "$DIR" && pwd -P)" ]
 }
