@@ -276,6 +276,26 @@ The install counts you as signed in only on an `Authentication <mark> authentica
 
 `-f` / `--force` overwrites an existing secret without asking, so the install runs `sbx secret set github --command 'gh auth token' -f --no-input` on every run. `-t` puts the value in shell history. `sbx secret set github --command --help` doesn't show help: it stores `--help` as the command, and the verify step fails.
 
+### `sbx settings set`
+
+From [Docker's docs](https://docs.docker.com/ai/sandboxes/configuration/settings/), not captured: `sbx settings set KEY VALUE` sets a user override for every sandbox on the machine. It takes `--no-input`, and fails when an administrator constraint conflicts. The install turns on three settings, all `false` by default and all applied to running sandboxes within seconds:
+
+- `clipboard.textCopy`: processes in a sandbox can write text to the host clipboard. While it's off, the sandbox's `xclip` and `wl-copy` fail with `clipboard text copy is disabled; enable it on the host with: sbx settings set clipboard.textCopy true` (captured). On Linux the host needs a graphical session and `wl-copy` or `xclip`.
+- `clipboard.imagePaste`: processes in a sandbox can read images from the host clipboard.
+- `claude.remoteControl`: Claude Code's `/remote-control` works in a sandbox; its credentials stay on the host.
+
+## `sbx policy approval`
+
+From [Docker's docs](https://docs.docker.com/ai/governance/local/approvals/), not captured. `agent-sandbox --allow-all-network` uses both commands, with `--no-input`.
+
+```
+$ sbx policy approval ls
+APPROVAL                                              SANDBOX      TITLE                 DETAIL                                                                              OPTIONS
+network:cWtN-4xUrNjxh4ouezcstgjrky6Rg57QfeRe3WEkyyY   my-sandbox   api.example.com:443   Protocol: TCP Resource type: domain approval required by policy "default network"   allow (Allow), dismiss (Dismiss)
+```
+
+`sbx policy approval respond <id> --option allow` adds a rule for that one destination and port (or method and path, when an HTTP rule matched), in that sandbox only. The blocked request isn't retried. Answering an approval that is no longer pending fails. A request a deny rule matches is blocked without an approval. `ls` also has `--json` and `-q` (IDs only).
+
 ## `sbx create`
 
 The wrappers run `sbx create --no-input --name <name> claude <workspace> [<host>:<path>:ro ...]`. Real output from sbx 0.55.0 on Linux Mint, with the wrappers' two history mounts:
@@ -796,6 +816,7 @@ The wrappers also call these. Their behaviour is known only from the wrappers wo
 
 For the install, still to capture on a real machine:
 
+- what `sbx settings set` prints;
 - the `Authentication` and `Global network policy` lines of `sbx diagnose` when signed out, and on a fresh install with no policy;
 - what `sbx policy init balanced` does when a policy already exists;
 - how `sbx secret ls` shows a secret stored with `--command`;

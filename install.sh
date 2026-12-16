@@ -20,6 +20,9 @@
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
 #       policy yet, and the github secret as the command 'gh auth token'
+#       Then sbx's own settings, off by default: copying text to this machine's
+#       clipboard, pasting images from it, and Claude's /remote-control. Every
+#       sandbox gets them; --no-sbx-settings leaves them as they are.
 #    6. the wrapper in new shells: a marked block, with the chosen agents as
 #       AGENT_SANDBOX_AGENTS, in Nowhere's local override
 #       (~/.config/nowhere/local.zsh, with a 'goto as' bookmark) when Nowhere is
@@ -86,8 +89,8 @@ parse_agents() {
     PARSED=$out
 }
 
-usage="usage: install.sh [--agents id,id...] [--[no-]opencode-claude-subscription]   (the header of install.sh lists its steps)"
-CHOSEN="" FROM_FLAG="" SUB="" SUB_FROM_FLAG=""
+usage="usage: install.sh [--agents id,id...] [--[no-]opencode-claude-subscription] [--no-sbx-settings]   (the header of install.sh lists its steps)"
+CHOSEN="" FROM_FLAG="" SUB="" SUB_FROM_FLAG="" SBX_SETTINGS=1
 while [ $# -gt 0 ]; do
     case "$1" in
         -h | --help) echo "$usage"; exit 0 ;;
@@ -95,6 +98,7 @@ while [ $# -gt 0 ]; do
         --agents=*) CHOSEN=${1#*=} FROM_FLAG=1; shift ;;
         --opencode-claude-subscription) SUB=1 SUB_FROM_FLAG=1; shift ;;
         --no-opencode-claude-subscription) SUB=0 SUB_FROM_FLAG=1; shift ;;
+        --no-sbx-settings) SBX_SETTINGS=""; shift ;;
         *) echo "$usage" >&2; exit 2 ;;
     esac
 done
@@ -492,6 +496,17 @@ else
     else
         left "$SECRET_CMD   # after gh auth login"
     fi
+fi
+
+# sbx's own settings, for every sandbox on this machine; they don't need the sign-in.
+if [ -n "$SBX_SETTINGS" ]; then
+    step "turning on clipboard copy, image paste and Claude's remote control (--no-sbx-settings skips this)"
+    for key in clipboard.textCopy clipboard.imagePaste claude.remoteControl; do
+        sbx settings set "$key" true --no-input </dev/null ||
+            { warn "couldn't turn on the sbx setting $key"; left "sbx settings set $key true"; }
+    done
+else
+    step "sbx settings: left as they are (--no-sbx-settings)"
 fi
 
 # --- 6. The wrapper in new shells -----------------------------------------------------

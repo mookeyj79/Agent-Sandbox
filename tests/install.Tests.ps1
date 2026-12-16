@@ -333,6 +333,29 @@ Describe 'install.ps1' {
         Get-BlockCount $ProfilePath | Should -Be 1
     }
 
+    It "turns on sbx's clipboard and remote-control settings, unless -NoSbxSettings" {
+        Set-Ready
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        Get-SbxCallLike 'settings*' | Should -Be @('settings set clipboard.textCopy true --no-input',
+            'settings set clipboard.imagePaste true --no-input', 'settings set claude.remoteControl true --no-input')
+        Clear-Content (Join-Path $env:FAKE_SBX_DIR 'calls')
+        Invoke-Install -Params @{ NoSbxSettings = $true }
+        $Failure | Should -BeNullOrEmpty
+        Get-SbxCallLike 'settings*' | Should -HaveCount 0
+    }
+
+    It "an sbx setting that fails doesn't stop the others or the install" {
+        Set-Ready
+        Set-Content (Join-Path $env:FAKE_SBX_DIR 'settings-fails') 'clipboard.textCopy'
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        Get-SbxCallLike 'settings*' | Should -HaveCount 3
+        $Output | Should -Match "agent-sandbox install: couldn't turn on the sbx setting clipboard.textCopy"
+        $Output | Should -Match '(?s)Still to do.*sbx settings set clipboard.textCopy true'
+        $Output | Should -Not -Match 'sbx settings set clipboard.imagePaste true'
+    }
+
     It 'run from a clone, it still installs into ~\.agent-sandbox' {
         Set-Ready
         Invoke-Install -FromClone

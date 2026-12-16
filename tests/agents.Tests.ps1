@@ -74,8 +74,42 @@ Describe 'agent-sandbox' {
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
+    Context '--allow-all-network' {
+        BeforeEach {
+            $approvals = Join-Path $env:FAKE_SBX_DIR 'approvals'
+            Set-Content $approvals "network:aa-1_A box-a api.example.com:443`nnetwork:bb2 box-ab cdn.example.com:443"
+        }
+
+        It 'approves every waiting request' {
+            $out = (agent-sandbox --allow-all-network 6>&1) -join "`n"
+            $LASTEXITCODE | Should -Be 0
+            Get-SbxCall | Should -Be @('policy approval ls --no-input',
+                'policy approval respond network:aa-1_A --option allow --no-input', 'policy approval respond network:bb2 --option allow --no-input')
+            $out | Should -Match '(?s)allowed api.example.com:443 in box-a.*allowed cdn.example.com:443 in box-ab'
+            (agent-sandbox --allow-all-network 6>&1) -join "`n" | Should -Match 'no network requests are waiting'
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        It "approves only the named sandbox's requests" {
+            agent-sandbox --allow-all-network box-a 6>$null
+            "$(Get-Content $approvals)".Trim() | Should -Be 'network:bb2 box-ab cdn.example.com:443'
+        }
+
+        It "carries on past a request it can't approve, and fails" {
+            Set-Content (Join-Path $env:FAKE_SBX_DIR 'approval-fails') 'network:aa-1_A'
+            $out = (agent-sandbox --allow-all-network 6>&1) -join "`n"
+            $LASTEXITCODE | Should -Be 1
+            $out | Should -Match "ERROR: couldn't allow api.example.com:443 in box-a.*sbx policy approval respond network:aa-1_A --option allow"
+            $out | Should -Match 'allowed cdn.example.com:443 in box-ab'
+            New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'approval-ls-fails') | Out-Null
+            (agent-sandbox --allow-all-network 6>&1) -join "`n" | Should -Match "ERROR: couldn't list the waiting requests"
+            $LASTEXITCODE | Should -Be 1
+        }
+    }
+
     It 'reports a usage error so scripts can tell: an error record and LASTEXITCODE 2' {
-        foreach ($call in @(@(), @('--agent', 'claud'), @('--agent'), @('--name', 'x', '--agent', 'claude'))) {
+        foreach ($call in @(@(), @('--agent', 'claud'), @('--agent'), @('--name', 'x', '--agent', 'claude'),
+                @('--allow-all-network', '--agent', 'claude'), @('--allow-all-network', '--agent'), @('--allow-all-network', 'a', 'b'))) {
             $global:LASTEXITCODE = 0
             $out = @(Invoke-NonStop { agent-sandbox @call 2>&1 6>$null })
             $global:LASTEXITCODE | Should -Be 2 -Because "agent-sandbox $call"

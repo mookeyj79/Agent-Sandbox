@@ -43,6 +43,7 @@ The install does every step in [Setup](docs/setup.md) for you:
 - First it asks which [agents](#-agents) you want, from a numbered list; agents it finds on your machine are ticked, and Claude is ticked on a first install. Enter keeps the ticked ones. Your choice is saved as `AGENT_SANDBOX_AGENTS` in your shell profile. When you choose both `claude` and `opencode`, it also asks whether OpenCode should use your Claude subscription (see [Claude subscription in OpenCode](#claude-subscription-in-opencode); `--opencode-claude-subscription` or `--no-opencode-claude-subscription` answer it without asking, `-OpenCodeClaudeSubscription` or `-NoOpenCodeClaudeSubscription` in PowerShell).
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
 - It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes. It doesn't sign you in to any agent: see [Signing in](#signing-in).
+- It turns on three `sbx` settings for every sandbox on your machine: copying text to your clipboard, pasting images from it, and Claude's `/remote-control`. With them on, anything running in a sandbox can write text to your clipboard and read images from it. To leave the settings as they are, pass `--no-sbx-settings` (`-NoSbxSettings` in PowerShell), on re-runs too. Turn one off with `sbx settings set <name> false`: `clipboard.textCopy`, `clipboard.imagePaste` or `claude.remoteControl`.
 - It clones this repo to `~/.agent-sandbox` and loads the wrapper from there in every new terminal. Set `AGENT_SANDBOX_DIR` to put the clone elsewhere. Running the install from a clone you already have doesn't make that clone the install: set `AGENT_SANDBOX_DIR` to it if that's what you want. A re-run keeps the clone your terminals already load, as long as it's still there.
 
 To choose the agents without being asked, pass them, separated by commas:
@@ -165,6 +166,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 | `opencode -c` | Continue the newest OpenCode session from this folder. |
 | `claude "do X"` | Start with a prompt. Every argument goes to the agent unchanged. |
 | `agent-sandbox --agent <id> ...` | The same as `<id> ...`, for scripts, and for any agent, chosen or not: every argument after the agent id goes to the agent unchanged. Without `--agent` it lists the agents, with the chosen ones marked. |
+| `agent-sandbox --allow-all-network [sandbox]` | Approve every blocked network request waiting now, in all sandboxes or only the named one (`sbx ls` shows names). Run it in a second terminal, then have the agent retry. Each approval stays for that site and sandbox; new sites still ask, unless you [allow them all](#network-access). |
 | `<id>-local ...` | Run the agent installed on the host, with the same arguments. Only there if that agent is on your `PATH` when the terminal opens. |
 | `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, even when `claude-local` isn't there. |
 | `$env:AGENT_SANDBOX_NO_SANDBOX='1'` / `export AGENT_SANDBOX_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |
@@ -201,6 +203,22 @@ $env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE = 'auto'      # auto | bypassPermissio
 `unset` keeps the sandbox's own default (bash also accepts an empty string). For the permission mode, that default is `bypassPermissions`. The defaults themselves are at the top of `sandbox/setup.sh`.
 
 **Why auto and not bypass?** The sandbox protects your machine, but your project folder is mounted read-write and GitHub is reachable. Auto mode runs routine work without prompts and still blocks risky actions like deleting the project or force-pushing. Choose `bypassPermissions` only if your work is always committed and pushed.
+
+### Network access
+
+By default a sandbox reaches only a standard list of sites (AI APIs, package managers, code hosts), and any other site waits for your approval. `agent-sandbox --allow-all-network` approves what's waiting now.
+
+To allow every public site without asking, run this on your host. It's optional, and the install doesn't do it:
+
+```bash
+sbx policy allow network "**"
+```
+
+It applies to every sandbox, including new ones. With it on, an agent misled by a malicious page could send your project's files to any site. Add the deny rules in [`NETWORK-POLICY.md`](NETWORK-POLICY.md#3-apply-the-rules) as well, to keep sandboxes off the rest of your local network. To go back to approving sites:
+
+```bash
+sbx policy rm network --resource "**"
+```
 
 ### Earlier sessions
 
@@ -367,7 +385,7 @@ Each run of an agent:
 
 - **Host agent config isn't used:** your host's `~/.claude` (global settings, status line, plugins, MCP servers, memory) and OpenCode config stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) *is* used.
 - **Separate history:** `--resume` doesn't mix host and sandboxed sessions, or sessions from different folders. Agents can still [read them](#earlier-sessions).
-- **Pasting images** is off by default. Turn it on with `sbx settings set clipboard.imagePaste true`.
+- **Clipboard:** copying text out and pasting images in work only with `clipboard.textCopy` and `clipboard.imagePaste` on. The install turns them on; by hand, run `sbx settings set <name> true`.
 - **Linux only inside:** Windows tools (`powershell.exe`, host `.exe` files) aren't available. PowerShell 7 for Linux (`pwsh`) is.
 - **Blocked traffic:** local-network UDP (mDNS/SSDP) and ICMP (`ping`).
 
