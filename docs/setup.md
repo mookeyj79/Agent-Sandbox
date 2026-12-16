@@ -199,6 +199,18 @@ Allow a host with `sbx policy allow network example.com`. See blocked requests w
 
 Doing a lot of web research, or need an agent to reach a service on your machine? [NETWORK-POLICY.md](../NETWORK-POLICY.md) shows how to allow public websites and your machine's localhost while blocking the rest of your local network.
 
+To approve everything waiting at once, run `agent-sandbox --allow-all-network`, with a sandbox name to approve only that one's requests.
+
+### Clipboard and remote control
+
+Off by default in `sbx`. The install turns them on; by hand:
+
+```
+sbx settings set clipboard.textCopy true      # sandboxes can copy text to your clipboard
+sbx settings set clipboard.imagePaste true    # sandboxes can read images from your clipboard
+sbx settings set claude.remoteControl true    # Claude's /remote-control works
+```
+
 ## 5. GitHub access
 
 ```
