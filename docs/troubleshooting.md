@@ -11,7 +11,8 @@
 | `error: not signed in to Docker` | `sbx login` |
 | OpenCode starts signed out | On the host, run `sbx secret set openai --oauth` (ChatGPT) or `sbx secret set openai` (API key), then start `opencode` again. See [Signing in](../README.md#signing-in). |
 | `git push` fails: `could not read Username`, or the GitHub token is rejected | On the host, check `gh auth status` (run `gh auth login` if it's signed out), then `sbx secret set github --command 'gh auth token' -f`. Exit the agent and start it again. |
-| Requests to a site fail or hang | `sbx policy approval ls`, or `sbx policy allow network <host>` |
+| Requests to a site fail or hang | `sbx policy approval ls`, then `agent-sandbox --allow-all-network` to approve what it lists, or `sbx policy allow network <host>`. Then retry the request. |
+| Copying from the agent says it worked, but nothing is on your clipboard | `sbx settings set clipboard.textCopy true`. In a Linux terminal, paste text with Ctrl+Shift+V. |
 | "not a tty" errors in Git Bash | Use Git Bash inside Windows Terminal, not the old mintty window. |
 | `couldn't mount earlier sessions` on startup | `sbx` rejected the read-only mounts, so the agent started without them and the rest works as normal. The message includes the reason. These mounts need `sbx` 0.51.0 or newer, so check `sbx version` first and [upgrade](../README.md#updating) if it's older. |
 | `couldn't save history from <name>` | The sandbox was kept so its sessions aren't lost, and each run of an agent retries the save. If it keeps failing and you don't need those sessions, run `sbx rm --force <name>`. |

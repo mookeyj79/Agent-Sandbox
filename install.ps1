@@ -18,6 +18,9 @@
 #    4. sign-ins: gh auth login and sbx login, each only when not signed in
 #    5. sandbox settings: sbx policy init balanced when there is no global
 #       policy yet, and the github secret as the command 'gh auth token'
+#       Then sbx's own settings, off by default: copying text to this machine's
+#       clipboard, pasting images from it, and Claude's /remote-control. Every
+#       sandbox gets them; -NoSbxSettings leaves them as they are.
 #    6. the wrapper in new shells: a marked block, with the chosen agents as
 #       AGENT_SANDBOX_AGENTS, in Nowhere's local override
 #       (~\.config\nowhere\local.ps1, with a 'goto as' bookmark) when Nowhere is
@@ -40,7 +43,9 @@ param(
     [string[]]$Agents,
     # Answer "Use your Claude subscription in OpenCode?" without asking: yes, or no
     [switch]$OpenCodeClaudeSubscription,
-    [switch]$NoOpenCodeClaudeSubscription
+    [switch]$NoOpenCodeClaudeSubscription,
+    # Leave sbx's clipboard and remote-control settings as they are
+    [switch]$NoSbxSettings
 )
 
 $ErrorActionPreference = 'Stop'
@@ -398,6 +403,17 @@ if ($diagnosis -notmatch $authPattern) {
         if ($r.ExitCode -ne 0) { Write-Host $r.Output; Write-InstallWarning "couldn't store the github secret"; $Left.Add($secretCmd) }
     } else {
         $Left.Add("$secretCmd   # after gh auth login")
+    }
+}
+
+# sbx's own settings, for every sandbox on this machine; they don't need the sign-in.
+if ($NoSbxSettings) {
+    Write-Step 'sbx settings: left as they are (-NoSbxSettings)'
+} else {
+    Write-Step "turning on clipboard copy, image paste and Claude's remote control (-NoSbxSettings skips this)"
+    foreach ($key in 'clipboard.textCopy', 'clipboard.imagePaste', 'claude.remoteControl') {
+        $r = Invoke-Quiet { sbx settings set $key true --no-input }
+        if ($r.ExitCode -ne 0) { Write-Host $r.Output; Write-InstallWarning "couldn't turn on the sbx setting $key"; $Left.Add("sbx settings set $key true") }
     }
 }
 

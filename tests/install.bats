@@ -314,6 +314,30 @@ nowhere() {
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
 }
 
+@test "turns on sbx's clipboard and remote-control settings, unless --no-sbx-settings" {
+    ready
+    install
+    [ "$status" -eq 0 ]
+    [ "$(sbx_calls '^settings')" = "settings set clipboard.textCopy true --no-input
+settings set clipboard.imagePaste true --no-input
+settings set claude.remoteControl true --no-input" ]
+    : >"$FAKE_SBX_DIR/calls"
+    install --no-sbx-settings
+    [ "$status" -eq 0 ]
+    [ -z "$(sbx_calls '^settings')" ]
+}
+
+@test "an sbx setting that fails doesn't stop the others or the install" {
+    ready
+    echo clipboard.textCopy >"$FAKE_SBX_DIR/settings-fails"
+    install
+    [ "$status" -eq 0 ]
+    [ "$(sbx_calls '^settings' | grep -c .)" -eq 3 ]
+    [[ "$output" == *"agent-sandbox install: couldn't turn on the sbx setting clipboard.textCopy"* ]]
+    [[ "$output" == *"Still to do"*"sbx settings set clipboard.textCopy true"* ]]
+    [[ "$output" != *"sbx settings set clipboard.imagePaste true"* ]]
+}
+
 @test "GitHub's repository listed by another file (Nowhere's) is kept, not added twice" {
     mkdir -p "$AGENT_SANDBOX_APT_DIR/sources.list.d"
     printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"

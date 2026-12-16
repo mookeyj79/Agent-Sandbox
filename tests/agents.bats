@@ -64,9 +64,44 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
     [ -z "$(sbx_calls)" ]
 }
 
+approvals() { printf '%s\n' 'network:aa-1_A box-a api.example.com:443' 'network:bb2 box-ab cdn.example.com:443' >"$FAKE_SBX_DIR/approvals"; }
+
+@test "--allow-all-network approves every waiting request" {
+    approvals
+    run agent-sandbox --allow-all-network
+    [ "$status" -eq 0 ]
+    [ "$(sbx_calls)" = "policy approval ls --no-input
+policy approval respond network:aa-1_A --option allow --no-input
+policy approval respond network:bb2 --option allow --no-input" ]
+    [[ "$output" == *"allowed api.example.com:443 in box-a"*"allowed cdn.example.com:443 in box-ab"* ]]
+    run agent-sandbox --allow-all-network
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no network requests are waiting"* ]]
+}
+
+@test "--allow-all-network <sandbox> approves only that sandbox's requests" {
+    approvals
+    run agent-sandbox --allow-all-network box-a
+    [ "$status" -eq 0 ]
+    [ "$(cat "$FAKE_SBX_DIR/approvals")" = "network:bb2 box-ab cdn.example.com:443" ]
+}
+
+@test "--allow-all-network carries on past a request it can't approve, and fails" {
+    approvals
+    echo network:aa-1_A >"$FAKE_SBX_DIR/approval-fails"
+    run agent-sandbox --allow-all-network
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"ERROR: couldn't allow api.example.com:443 in box-a"*"sbx policy approval respond network:aa-1_A --option allow"* ]]
+    [[ "$output" == *"allowed cdn.example.com:443 in box-ab"* ]]
+    touch "$FAKE_SBX_DIR/approval-ls-fails"
+    run agent-sandbox --allow-all-network
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"ERROR: couldn't list the waiting requests"* ]]
+}
+
 @test "usage errors exit 2" {
     local call
-    for call in "" "--agent claud" "--agent" "--name x --agent claude"; do
+    for call in "" "--agent claud" "--agent" "--name x --agent claude" "--allow-all-network --agent claude" "--allow-all-network --agent" "--allow-all-network a b"; do
         # shellcheck disable=SC2086  # split on purpose
         run agent-sandbox $call
         [ "$status" -eq 2 ]

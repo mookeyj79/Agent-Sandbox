@@ -8,6 +8,8 @@
 # Usage: agent-sandbox --agent <id> [args...]   runs agent <id> (any in the table below), passing
 #        every later argument to it unchanged. Nothing may come before --agent: that place is
 #        kept for wrapper flags.
+#   agent-sandbox --allow-all-network [sandbox]   approves the blocked network requests waiting
+#                                      now, in every sandbox or only that one; later ones still ask
 #   <id> [args...]                     the same, for each chosen agent: the ids in
 #                                      AGENT_SANDBOX_AGENTS (comma-separated; unset means claude)
 #   So with Claude chosen, cd into a project and run `claude`, `claude --resume`, `claude "fix the bug"`, ...
@@ -766,15 +768,55 @@ _agent_sandbox_chosen() {
     return 1
 }
 
+# agent-sandbox --allow-all-network [sandbox]: allow every network request waiting for approval, in
+# every sandbox or only the named one. sbx keeps each as a rule for that destination and sandbox;
+# a request made later still asks, and one a deny rule blocks never waits here.
+_agent_sandbox_allow_network() {
+    local only="${1-}" out rows id box title failed=0
+    if ! out="$(sbx policy approval ls --no-input 2>&1 </dev/null)"; then
+        echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't list the waiting requests; retry with: sbx policy approval ls. sbx said: $out" >&2
+        return 1
+    fi
+    rows="$(printf '%s\n' "$out" | awk -v box="$only" '$1 ~ /^network:/ && (box == "" || $2 == box) { print $1 "\t" $2 "\t" $3 }')"
+    if [ -z "$rows" ]; then
+        echo "agent-sandbox: no network requests are waiting for approval${only:+ in $only}"
+        return 0
+    fi
+    while IFS=$'\t' read -r id box title; do
+        if out="$(sbx policy approval respond "$id" --option allow --no-input 2>&1 </dev/null)"; then
+            echo "agent-sandbox: allowed $title in $box"
+        else
+            echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't allow $title in $box; retry with: sbx policy approval respond $id --option allow. sbx said: $out" >&2
+            failed=1
+        fi
+    done <<EOF
+$rows
+EOF
+    return "$failed"
+}
+
 # The entry point: agent-sandbox --agent <id> [args...]. Every argument after the id goes to the
-# agent unchanged. Nothing may come before --agent yet: that place is kept for wrapper flags.
+# agent unchanged. Nothing else may come before --agent: that place is kept for wrapper flags.
 agent-sandbox() {
     local a id ids=""
     for id in $(_agent_sandbox_agent_ids); do ids="${ids:+$ids, }$id"; done
+    if [ "${1-}" = --allow-all-network ]; then
+        case "${2-}" in -*) set -- "$1" "$2" extra ;; esac   # a flag isn't a sandbox name
+        if [ $# -gt 2 ]; then
+            echo "$_AGENT_SANDBOX_TAG: ERROR: --allow-all-network takes at most a sandbox name, and can't be combined with --agent. Run: agent-sandbox --allow-all-network [sandbox]" >&2
+            return 2
+        fi
+        if ! command -v sbx >/dev/null 2>&1; then
+            echo "$_AGENT_SANDBOX_TAG: ERROR: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/" >&2
+            return 127
+        fi
+        _agent_sandbox_allow_network "${2-}"
+        return
+    fi
     if [ "${1-}" != --agent ]; then
         for a in "$@"; do
             [ "$a" = --agent ] || continue
-            echo "$_AGENT_SANDBOX_TAG: ERROR: '$1' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]" >&2
+            echo "$_AGENT_SANDBOX_TAG: ERROR: '$1' before --agent is reserved for wrapper flags, and that isn't one. Put --agent first: agent-sandbox --agent <id> [args...]" >&2
             return 2
         done
         {

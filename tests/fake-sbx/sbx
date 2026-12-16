@@ -41,6 +41,11 @@ All state lives under $FAKE_SBX_DIR:
   policy-set                 if present, the global network policy is initialized; `sbx policy init`
                                creates it
   policy-init-fails          if present, `sbx policy init` fails
+  approvals                  the requests waiting for approval, one per line: <id> <sandbox> <title>;
+                               `sbx policy approval respond <id> --option allow` removes one
+  approval-ls-fails          if present, `sbx policy approval ls` fails
+  approval-fails             the id `sbx policy approval respond` fails for
+  settings-fails             the key `sbx settings set` fails for
   secret-github              the github secret's source, as `sbx secret set github --command` stored it
   secret-fails               if present, `sbx secret set` fails its verify step, as when the command
                                does
@@ -301,7 +306,34 @@ def cmd_policy(args):
             return 1
         write(os.path.join(STATE, "policy-set"), args[1] if len(args) > 1 else "")
         return 0
+    if args[:2] == ["approval", "ls"]:
+        if os.path.exists(os.path.join(STATE, "approval-ls-fails")):   # not captured
+            print("error: daemon unavailable", file=sys.stderr)
+            return 1
+        # Layout of the documented table (docs/sbx-cli.md).
+        print(f"{'APPROVAL':<54}{'SANDBOX':<13}{'TITLE':<22}{'DETAIL':<50}OPTIONS")
+        for line in read(os.path.join(STATE, "approvals")).splitlines():
+            approval, box, title = line.split()
+            print(f"{approval:<53} {box:<12} {title:<21} {'Protocol: TCP Resource type: domain':<49} allow (Allow), dismiss (Dismiss)")
+        return 0
+    if args[:2] == ["approval", "respond"] and args[3:5] == ["--option", "allow"]:
+        rows = read(os.path.join(STATE, "approvals")).splitlines()
+        if args[2] == read(os.path.join(STATE, "approval-fails")) or args[2] not in [r.split()[0] for r in rows]:
+            print("error: approval is no longer pending", file=sys.stderr)   # not captured
+            return 1
+        write(os.path.join(STATE, "approvals"), "".join(r + "\n" for r in rows if r.split()[0] != args[2]))
+        return 0
     print(f"fake sbx: unsupported policy call {args}", file=sys.stderr)
+    return 2
+
+
+def cmd_settings(args):
+    if args[:1] == ["set"] and len([a for a in args if not a.startswith("-")]) == 3:
+        if args[1] == read(os.path.join(STATE, "settings-fails")):   # not captured
+            print(f"error: {args[1]} is set by your administrator", file=sys.stderr)
+            return 1
+        return 0
+    print(f"fake sbx: unsupported settings call {args}", file=sys.stderr)
     return 2
 
 
@@ -447,6 +479,8 @@ def main(argv):
         return cmd_login(args)
     if cmd == "policy":
         return cmd_policy(args)
+    if cmd == "settings":
+        return cmd_settings(args)
     if cmd == "secret":
         return cmd_secret(args)
     print(f"fake sbx: unsupported command {argv}", file=sys.stderr)

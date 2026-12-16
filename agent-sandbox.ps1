@@ -6,6 +6,8 @@
 # Usage: agent-sandbox --agent <id> [args...]   runs agent <id> (any in the table below), passing
 #        every later argument to it unchanged. Nothing may come before --agent: that place is
 #        kept for wrapper flags.
+#   agent-sandbox --allow-all-network [sandbox]   approves the blocked network requests waiting
+#                                      now, in every sandbox or only that one; later ones still ask
 #   <id> [args...]                     the same, for each chosen agent: the ids in
 #                                      $env:AGENT_SANDBOX_AGENTS (comma-separated; unset means claude)
 #   So with Claude chosen, cd into a project and run `claude`, `claude --resume`, `claude "fix the bug"`, ...
@@ -682,18 +684,58 @@ function Write-AgentSandboxUsageError {
     Write-Error -Message "$($script:AgentSandboxTag): ERROR: $Message" -Category InvalidArgument
 }
 
+function Invoke-AgentSandboxNetworkApproval {
+    # agent-sandbox --allow-all-network [sandbox]: allow every network request waiting for
+    # approval, in every sandbox or only the named one. sbx keeps each as a rule for that
+    # destination and sandbox; a request made later still asks, and one a deny rule blocks never
+    # waits here. $LASTEXITCODE is 1 when the list or any approval failed.
+    param([string]$Only)
+    $ErrorActionPreference = 'Continue'   # Windows PowerShell turns redirected stderr into errors
+    $out = @(& sbx policy approval ls --no-input 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "$($script:AgentSandboxTag): ERROR: couldn't list the waiting requests; retry with: sbx policy approval ls. sbx said: $($out -join ' ')" -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $failed = 0
+    $found = $false
+    foreach ($line in $out) {
+        $id, $box, $title = @($line.Trim() -split '\s+')[0..2]
+        if ($id -cnotlike 'network:*' -or ($Only -and $box -cne $Only)) { continue }
+        $found = $true
+        $said = @(& sbx policy approval respond $id --option allow --no-input 2>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "agent-sandbox: allowed $title in $box"
+        }
+        else {
+            Write-Host "$($script:AgentSandboxTag): ERROR: couldn't allow $title in $box; retry with: sbx policy approval respond $id --option allow. sbx said: $($said -join ' ')" -ForegroundColor Red
+            $failed = 1
+        }
+    }
+    if (-not $found) { Write-Host "agent-sandbox: no network requests are waiting for approval$(if ($Only) { " in $Only" })" }
+    $global:LASTEXITCODE = $failed
+}
+
 function agent-sandbox {
     # The entry point: agent-sandbox --agent <id> [args...]. Every argument after the id goes to
-    # the agent unchanged. Nothing may come before --agent yet: that place is kept for wrapper flags.
+    # the agent unchanged. Nothing else may come before --agent: that place is kept for wrapper flags.
     # A usage error is an error record plus $LASTEXITCODE 2, as close to bash's exit 2 as a function
     # gets without closing the user's shell, so a script can tell. The caller's
     # $ErrorActionPreference decides whether the error is thrown; $LASTEXITCODE is set first.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
     param()
     $ids = @($script:AgentSandboxAgents.Keys)
+    if ($args.Count -gt 0 -and $args[0] -ceq '--allow-all-network') {
+        if ($args.Count -gt 2 -or "$($args[1])".StartsWith('-')) {
+            Write-AgentSandboxUsageError "--allow-all-network takes at most a sandbox name, and can't be combined with --agent. Run: agent-sandbox --allow-all-network [sandbox]"
+            return
+        }
+        Invoke-AgentSandboxNetworkApproval "$($args[1])"
+        return
+    }
     if ($args.Count -eq 0 -or $args[0] -cne '--agent') {
         if ($args -ccontains '--agent') {
-            Write-AgentSandboxUsageError "'$($args[0])' before --agent is reserved for wrapper flags, and none exist yet. Put --agent first: agent-sandbox --agent <id> [args...]"
+            Write-AgentSandboxUsageError "'$($args[0])' before --agent is reserved for wrapper flags, and that isn't one. Put --agent first: agent-sandbox --agent <id> [args...]"
             return
         }
         # The list first: with $ErrorActionPreference = 'Stop' the error ends the function.
