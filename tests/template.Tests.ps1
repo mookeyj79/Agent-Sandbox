@@ -20,7 +20,9 @@ Describe 'templates' {
         @(Get-ChildItem -Directory (Join-Path $RepoRoot 'skills') | ForEach-Object Name) + $script:AgentSandboxSkillRepos |
             Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added')
         Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated') (Get-Date -Format o)
-        Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-images-pruned') (Get-Date -Format o)
+        # A cleanup already running elsewhere: the image prune skips.
+        New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'agent-sandbox') | Out-Null
+        Set-Content (Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'images.lock') $null
         $project = Join-Path $root 'My Project'
         New-Item -ItemType Directory -Force $project | Out-Null
         Push-Location $project
@@ -150,7 +152,9 @@ Describe 'templates' {
         $said | Should -Not -BeLike '*from template*'
     }
 
-    It 'the sweep leaves a stopped prep sandbox alone' {
+    It 'the sweep leaves a stopped prep sandbox alone while its build holds the lock (it is stopped to be saved)' {
+        New-Item -ItemType Directory -Force $tdir | Out-Null
+        Set-Content (Join-Path $tdir 'claude.lock') $null
         $env:_AGENT_SANDBOX_TEMPLATE_MODE = 'off'
         New-FakeSandbox 'agent-sandbox-template-claude' 'stopped'
         agent-sandbox --agent claude 6>$null
@@ -176,7 +180,8 @@ Describe 'templates' {
             'docker.io/library/sandbox-kit-assembled 5aafdd24bb2a65a8 bbbb00000002 0 1w',
             'docker.io/library/sandbox-kit-assembled 1111222233334444 cccc00000003 0 3d',
             'docker.io/sbx/claude <none> cccc00000003 0 3d')
-        Remove-Item -Force (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-images-pruned')
+        Remove-Item -Force (Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'images.lock')
+        Write-AgentSandboxStarted claude
         Invoke-AgentSandboxImagePrune 6>$null
         @(Get-SbxCall | Where-Object { $_ -like 'template rm*' }) | Should -Be @('template rm --force --no-input bbbb00000002')
     }

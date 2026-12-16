@@ -10,7 +10,8 @@ setup() {
     { for s in "$REPO_ROOT"/skills/*/; do basename "$s"; done
       printf '%s\n' "${_AGENT_SANDBOX_SKILL_REPOS[@]}"; } > "$HOME/.agent-sandbox-skills-added"
     date > "$HOME/.agent-sandbox-skills-updated"
-    date > "$HOME/.agent-sandbox-images-pruned"
+    # A cleanup already running elsewhere: the image prune skips.
+    mkdir -p "$XDG_DATA_HOME/agent-sandbox" && : > "$XDG_DATA_HOME/agent-sandbox/images.lock"
     project="$BATS_TEST_TMPDIR/My Project"
     mkdir -p "$project"
     cd "$project"
@@ -142,7 +143,8 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
     [[ "$output" != *"from template"* ]]
 }
 
-@test "the sweep leaves a stopped prep sandbox alone" {
+@test "the sweep leaves a stopped prep sandbox alone while its build holds the lock (it is stopped to be saved)" {
+    mkdir -p "$tdir" && : > "$tdir/claude.lock"
     make_sandbox agent-sandbox-template-claude stopped
     _AGENT_SANDBOX_TEMPLATE_MODE=off run agent-sandbox --agent claude
     [ -z "$(calls_matching '^exec agent-sandbox-template-claude ')" ]
@@ -155,7 +157,8 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
         'docker.io/library/sandbox-kit-assembled 5aafdd24bb2a65a8 bbbb00000002 0 1w' \
         'docker.io/library/sandbox-kit-assembled 1111222233334444 cccc00000003 0 3d' \
         'docker.io/sbx/claude <none> cccc00000003 0 3d' > "$FAKE_SBX_DIR/images"
-    rm "$HOME/.agent-sandbox-images-pruned"
+    rm "$XDG_DATA_HOME/agent-sandbox/images.lock"
+    mkdir -p "$XDG_DATA_HOME/agent-sandbox/started" && : > "$XDG_DATA_HOME/agent-sandbox/started/claude"
     run _agent_sandbox_prune_images
     [ "$(calls_matching '^template rm')" = 'template rm --force --no-input bbbb00000002' ]
 }

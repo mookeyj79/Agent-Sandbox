@@ -123,25 +123,67 @@ function Invoke-AgentSandboxSkillPrune {
     }
 }
 
+# Image cleanup: see Invoke-AgentSandboxImagePrune. Days an agent's images outlive its last start.
+$script:AgentSandboxImageDays = 7
+
+function Get-AgentSandboxDataDir { Join-Path $env:LOCALAPPDATA 'agent-sandbox' }
+
+function Write-AgentSandboxStarted {
+    # Record the agent's start, time of the file: <data>\agent-sandbox\started\<agent>.
+    param([string]$Agent)
+    $dir = Join-Path (Get-AgentSandboxDataDir) 'started'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Set-Content -Path (Join-Path $dir $Agent) -Value $null
+}
+
 function Invoke-AgentSandboxImagePrune {
     # Image cleanup: sbx keeps every image it has pulled, and never deletes one, so a new
-    # sbx/claude image every few days adds up to tens of GB (docs/sbx-cli.md). Once a day, remove
-    # each image no sandbox uses, running or stopped, unless it is its repository's newest: each
-    # agent's kit (sbx/claude, sbx/opencode, ...) keeps its latest image, so starting another agent
-    # never pulls it again. Called just after this window's sandbox is created, so the image it
-    # runs on is in use and kept.
-    # State in $script:AgentSandboxStateDir: .agent-sandbox-images-pruned (time of the last cleanup).
-    $stamp = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-images-pruned'
-    if ((Test-Path $stamp) -and (Get-Item $stamp -Force).LastWriteTime -gt (Get-Date).AddHours(-24)) { return }
-    Set-Content -Path $stamp -Value (Get-Date -Format o)
-    $ids = @(Get-AgentSandboxUnusedImage)
-    if (-not $ids) { return }
-    Write-Host "$($script:AgentSandboxTag): removing $($ids.Count) unused sandbox images (checked once a day)" -ForegroundColor DarkGray
-    foreach ($id in $ids) {
-        & sbx template rm --force --no-input $id *> $null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "$($script:AgentSandboxTag): couldn't remove image $id. To try now: sbx template rm $id" -ForegroundColor Yellow
+    # sbx/claude image every few days adds up to tens of GB (docs/sbx-cli.md). At every start,
+    # remove each image no sandbox uses, running or stopped, unless it is the newest image of an
+    # agent started in the last $script:AgentSandboxImageDays days: that agent's kit (sbx/<agent>)
+    # and template (agent-sandbox-<agent>) stay, so its next start pulls and builds nothing. An
+    # agent not started for that long loses both, and its template is forgotten, so its next start
+    # goes the normal way. Called just after this window's sandbox is created, so the image it runs
+    # on is in use and kept. Starts at the same time don't get in each other's way: each start
+    # records its agent before creating its sandbox (Write-AgentSandboxStarted), and one cleanup runs
+    # at a time (a lock older than 10 minutes is from one that died); a start that finds the lock
+    # taken skips it. State in <data>\agent-sandbox, shared with the bash wrapper: started\<agent>
+    # (time of the agent's last start), images.lock.
+    $dir = Get-AgentSandboxDataDir
+    $startedDir = Join-Path $dir 'started'
+    New-Item -ItemType Directory -Force -Path $startedDir | Out-Null
+    # The lock is a file made only if it doesn't exist (CreateNew), as the bash wrapper's.
+    $lock = Join-Path $dir 'images.lock'
+    if ((Test-Path $lock) -and (Get-Item $lock -Force).LastWriteTime -lt (Get-Date).AddMinutes(-10)) {
+        Remove-Item $lock -Force -ErrorAction SilentlyContinue
+    }
+    try { [IO.File]::Open($lock, [IO.FileMode]::CreateNew).Dispose() } catch { return }
+    try {
+        $since = (Get-Date).AddDays(-$script:AgentSandboxImageDays)
+        $recent = @(Get-ChildItem -File -Force $startedDir | Where-Object { $_.LastWriteTime -gt $since } | ForEach-Object Name)
+        $df = @(& sbx df --verbose 2>$null)
+        if (-not ($df -match 'Images space usage')) { return }
+        $ids = @(Get-AgentSandboxUnusedImage $df $recent)
+        if ($ids) {
+            Write-Host "$($script:AgentSandboxTag): removing $($ids.Count) unused sandbox images" -ForegroundColor DarkGray
+            foreach ($id in $ids) {
+                & sbx template rm --force --no-input $id *> $null
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "$($script:AgentSandboxTag): couldn't remove image $id. To try now: sbx template rm $id" -ForegroundColor Yellow
+                }
+            }
         }
+        # A template whose agent isn't recent was just removed, or soon will be.
+        $tdir = Join-Path $dir 'templates'
+        if (Test-Path $tdir) {
+            foreach ($f in @(Get-ChildItem -File -Force $tdir | Where-Object { $_.Name -notmatch '\.' })) {
+                if ($recent -cnotcontains $f.Name) { Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue }
+            }
+        }
+    }
+    finally {
+        Remove-Item $lock -Force -ErrorAction SilentlyContinue
+        $global:LASTEXITCODE = 0
     }
 }
 
@@ -154,20 +196,21 @@ function Get-AgentSandboxImageAge {
 }
 
 function Get-AgentSandboxUnusedImage {
-    # Image IDs to remove, from the Images table of `sbx df --verbose`:
-    # REPOSITORY TAG IMAGE-ID CREATED SIZE SHARED-SIZE UNIQUE-SIZE CONTAINERS. One image can show
-    # on several rows (a tag and an untagged one, as sandbox-kit-assembled and the kit's
-    # sbx/<agent>); it's in use if any of them has containers. An image counts in each of its
-    # repositories but sandbox-kit-assembled, which every agent's kit shares, unless that is its
-    # only one. It is kept if in use, or if no image in one of its repositories is newer by
-    # CREATED. Read the way the bash wrapper reads it.
+    # Image IDs to remove, from $Df, the lines of `sbx df --verbose`, whose Images table is
+    # REPOSITORY TAG IMAGE-ID CREATED SIZE SHARED-SIZE UNIQUE-SIZE CONTAINERS. $Recent holds the
+    # agents started recently. One image can show on several rows (a tag and an untagged one, as
+    # sandbox-kit-assembled and the kit's sbx/<agent>); it's in use if any of them has containers.
+    # A repository belongs to an agent by its last part: <agent> (the kit) or
+    # agent-sandbox-<agent> (its template); sandbox-kit-assembled, which every kit shares, belongs
+    # to none. An image is kept if in use, or if it is the newest by CREATED in a repository of a
+    # recent agent. Read the way the bash wrapper reads it.
+    param([object[]]$Df, [string[]]$Recent)
     $on = $false
     $used = @{}
     $age = @{}
     $repos = @{}
-    $kit = @{}
     $order = [Collections.Generic.List[string]]::new()
-    foreach ($line in @(& sbx df --verbose 2>$null)) {
+    foreach ($line in @($Df)) {
         if ($line -match 'Images space usage') { $on = $true; continue }
         if ($line -match 'space usage') { $on = $false; continue }
         $f = -split $line
@@ -175,11 +218,11 @@ function Get-AgentSandboxUnusedImage {
         $id = $f[2]
         if (-not $age.ContainsKey($id)) { $order.Add($id); $age[$id] = Get-AgentSandboxImageAge $f[3]; $repos[$id] = @() }
         if ([int]$f[-1] -gt 0) { $used[$id] = $true }
-        if ($f[0] -match 'sandbox-kit-assembled$') { $kit[$id] = $f[0] } else { $repos[$id] += $f[0] }
+        $agent = ($f[0] -split '/')[-1] -creplace '^agent-sandbox-', ''
+        if ($f[0] -notmatch 'sandbox-kit-assembled$' -and @($Recent) -ccontains $agent) { $repos[$id] += $f[0] }
     }
     $newest = @{}
     foreach ($id in $order) {
-        if (-not $repos[$id]) { $repos[$id] = @($kit[$id]) }
         foreach ($r in $repos[$id]) {
             if (-not $newest.ContainsKey($r) -or $age[$id] -lt $newest[$r]) { $newest[$r] = $age[$id] }
         }
@@ -513,8 +556,17 @@ function Close-AgentSandbox {
 function Invoke-AgentSandboxSweep {
     # Sweep: close sandboxes left behind (window closed with X, crash).
     # Only *stopped* ones are touched; a running one may belong to another open window.
+    # Also removes a template build's prep sandbox that outlived its build (a crash or reboot): one
+    # whose agent's build lock is gone, or over an hour old, as the build itself counts it.
     $list = & sbx ls --json 2>$null | ConvertFrom-Json -ErrorAction SilentlyContinue
     foreach ($s in @($list)) {
+        if ($s.name -cmatch '^agent-sandbox-template-(.+)$') {
+            $lock = Join-Path (Get-AgentSandboxTemplateDir) "$($Matches[1]).lock"
+            if ((Test-Path $lock) -and (Get-Item $lock -Force).LastWriteTime -ge (Get-Date).AddHours(-1)) { continue }
+            Write-Host "agent-sandbox: removing leftover template build sandbox $($s.name)" -ForegroundColor DarkGray
+            & sbx rm --force $s.name *> $null
+            continue
+        }
         if ($s.status -ne 'stopped' -or -not (Get-AgentSandboxAgent $s.name)) { continue }
         Write-Host "agent-sandbox: cleaning up leftover sandbox $($s.name)" -ForegroundColor DarkGray
         $null = Close-AgentSandbox $s.name
@@ -645,7 +697,7 @@ function Invoke-AgentSandboxTemplatePrune {
     # Remove the agent's templates other than $Tag (repository:tag) that no sandbox uses, from
     # the Images table of `sbx df --verbose` (see Get-AgentSandboxUnusedImage), by image ID, as
     # removing a tag leaves the image behind under sandbox-kit-assembled (docs/sbx-cli.md). One
-    # in use stays; the daily image prune removes it later, as it isn't its repository's newest.
+    # in use stays; the image prune at a later start removes it, as it isn't its repository's newest.
     param([string]$Agent, [string]$Tag)
     $repo = "agent-sandbox-$Agent"
     $keep = ($Tag -split ':')[-1]
@@ -731,6 +783,8 @@ function Invoke-AgentSandbox {
 
     Sync-AgentSandboxSkill $script:AgentSandboxDir
     Invoke-AgentSandboxSweep
+    # Before the create, so a cleanup in another window keeps this agent's images.
+    Write-AgentSandboxStarted $Agent
 
     $path = (Get-Location).ProviderPath
     Move-AgentSandboxLegacyHistory $path

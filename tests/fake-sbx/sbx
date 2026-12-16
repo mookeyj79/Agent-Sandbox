@@ -35,6 +35,7 @@ All state lives under $FAKE_SBX_DIR:
   images                     the Images table rows for `sbx df --verbose`, one per line:
                                <repository> <tag> <image id> <containers> [<created>, default 2w]
   image-<id>                 if it says fail, `sbx template rm <id>` fails
+  df-fails                   if present, `sbx df` fails with only an error line
   version                    what `sbx version` prints (default: v0.54.1 and a commit)
   signed-in                  if present, sbx diagnose reports you signed in; `sbx login` creates it
   login-fails                if present, `sbx login` fails and signs nobody in
@@ -188,6 +189,9 @@ def cmd_skills(args):
 
 
 def cmd_df(args):
+    if os.path.exists(os.path.join(STATE, "df-fails")):
+        print("error: request failed", file=sys.stderr)
+        return 1
     # Layout of the real `sbx df --verbose`, captured in docs/sbx-cli.md.
     print("\n  Images space usage")
     print("  REPOSITORY                                TAG                IMAGE ID       CREATED   SIZE      SHARED SIZE   UNIQUE SIZE   CONTAINERS")
