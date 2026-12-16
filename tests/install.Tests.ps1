@@ -115,7 +115,7 @@ Describe 'install.ps1' {
         $script:ProfilePath = Join-Path $HomeDir 'Documents/PowerShell/Microsoft.PowerShell_profile.ps1'
         $env:AGENT_SANDBOX_PROFILE = $ProfilePath
         $script:LocalPath = Join-Path $HomeDir '.config/nowhere/local.ps1'
-        $script:Clone = Join-Path $HomeDir 'Agent-Sandbox'
+        $script:Clone = Join-Path $HomeDir '.agent-sandbox'
         foreach ($v in 'AGENT_SANDBOX_DIR', 'NOWHERE_ROLE', 'NOWHERE_DIR') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
         $env:AGENT_SANDBOX_TTY = 'none'   # no terminal, unless a test types answers (Set-Answer)
 
@@ -277,20 +277,35 @@ Describe 'install.ps1' {
         Set-Ready
         Set-Nowhere
         git clone -q $Origin $Clone
-        Add-Content $ProfilePath ". ~/Agent-Sandbox/agent-sandbox.ps1"
+        Add-Content $ProfilePath ". ~/.agent-sandbox/agent-sandbox.ps1"
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
         $Output | Should -Match ([regex]::Escape("$ProfilePath also loads the wrapper (line 3)") + '.*remove that line')
         Get-Content $LocalPath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
     }
 
-    It 'a wrapper loaded from another clone stops the install' {
+    It "a wrapper loaded by hand from another clone that's still there: that clone is kept" {
+        Set-Ready
+        $other = Join-Path $Root 'other'
+        git clone -q $Origin $other
+        New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
+        $line = ". '$(Join-Path $other 'agent-sandbox.ps1')'"
+        Set-Content $ProfilePath $line
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        $Output | Should -Match ([regex]::Escape("keeping the clone your shell loads, at $other"))
+        $Clone | Should -Not -Exist
+        (Get-Content $ProfilePath)[-1] | Should -Be $line
+    }
+
+    It 'a wrapper loaded by hand from a clone other than AGENT_SANDBOX_DIR stops the install' {
         Set-Ready
         $other = Join-Path $Root 'other'
         git clone -q $Origin $other
         New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
         Set-Content $ProfilePath ". '$(Join-Path $other 'agent-sandbox.ps1')'"
         $before = Get-Content $ProfilePath -Raw
+        $env:AGENT_SANDBOX_DIR = Join-Path $Root 'b'
         Invoke-Install
         $Failure | Should -BeLike "agent-sandbox install: $ProfilePath already loads a wrapper from another clone*AGENT_SANDBOX_DIR*"
         Get-Content $ProfilePath -Raw | Should -BeExactly $before
@@ -318,13 +333,51 @@ Describe 'install.ps1' {
         Get-BlockCount $ProfilePath | Should -Be 1
     }
 
-    It 'run from a clone, it uses that clone' {
+    It 'run from a clone, it still installs into ~\.agent-sandbox' {
         Set-Ready
         Invoke-Install -FromClone
         $Failure | Should -BeNullOrEmpty
-        $Output | Should -Match ([regex]::Escape("using the clone at $RepoRoot"))
+        $Output | Should -Match ([regex]::Escape("cloning Agent-Sandbox into $Clone"))
+        Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
+    }
+
+    It 'run from a clone with AGENT_SANDBOX_DIR set to it, it uses that clone as it is' {
+        Set-Ready
+        $env:AGENT_SANDBOX_DIR = $RepoRoot
+        Invoke-Install -FromClone
+        $Failure | Should -BeNullOrEmpty
+        $Output | Should -Match ([regex]::Escape("using the clone at $RepoRoot, which this script runs from"))
+        $Output | Should -Not -Match 'updating'
         $Clone | Should -Not -Exist
         Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $RepoRoot 'agent-sandbox.ps1')'"
+    }
+
+    It "a re-run keeps the clone the block loads, while it's still there" {
+        Set-Ready
+        $a = Join-Path $Root 'a'
+        $env:AGENT_SANDBOX_DIR = $a
+        Invoke-Install
+        Remove-Item env:AGENT_SANDBOX_DIR
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        $Output | Should -Match ([regex]::Escape("keeping the clone your shell loads, at $a"))
+        $Output | Should -Match ([regex]::Escape("updating $a"))
+        $Clone | Should -Not -Exist
+        Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $a 'agent-sandbox.ps1')'"
+    }
+
+    It "a re-run after the block's clone was deleted installs into ~\.agent-sandbox" {
+        Set-Ready
+        $a = Join-Path $Root 'a'
+        $env:AGENT_SANDBOX_DIR = $a
+        Invoke-Install
+        Remove-Item env:AGENT_SANDBOX_DIR
+        Remove-Item -Recurse -Force $a
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        Join-Path $Clone 'agent-sandbox.ps1' | Should -Exist
+        Get-BlockCount $ProfilePath | Should -Be 1
+        Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
     }
 
     It "a folder in the clone's place that isn't a clone stops the install" {

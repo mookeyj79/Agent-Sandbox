@@ -210,6 +210,14 @@ RULES
             claude) echo '- A hook blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
             opencode) echo '- A plugin blocks `rm -r` on the project folder, a folder at its top, or a repo inside it. When the user asks for that deletion, they run it themselves with `! rm -rf <path>`.' ;;
         esac
+        cat <<'RULES'
+
+# Working with the user
+
+- End a turn that leaves work open with **Recommended next step:** the one action you would take next, and the reason it comes next, in the reply itself.
+- An action the user deferred ("no PRs yet", "not done") stays parked until they raise it again. Close the turn on the work in hand.
+- Every wait has a budget. When CI, a subagent or a background command runs past it, tell the user what is still running, for how long, and what you will do about it, before they ask. The `land` skill's `wait-ci.sh` gives CI waits their budget.
+RULES
     } >> "$2"
 }
 
@@ -249,7 +257,7 @@ ignore_sbx_files() {
 }
 
 # ---- Tooling ------------------------------------------------------------------------------
-# Installs Chromium, ShellCheck, PowerShell and prek, which the image lacks, and Python 3 if it is missing. Prints "exit status 0" last on success.
+# Installs Chromium, ShellCheck, file, Node.js, PowerShell and prek, which the image lacks, and Python 3 if it is missing. Prints "exit status 0" last on success.
 install_tools() {
     local failed="" i
     # The image ships with empty package lists, so nothing installs until an update succeeds.
@@ -265,6 +273,10 @@ install_tools() {
     icu="$(apt-cache pkgnames libicu | grep -E '^libicu[0-9]+$' | sort -V | tail -n 1)"
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck python3 ${icu:+"$icu"} ||
         failed="$failed chromium shellcheck python3"
+    # file (Debian) and Node.js (the Docker Hardened Images repo's nodejs-24): sessions kept
+    # reaching for both, and installing them mid-session draws auto mode's refusals.
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 file nodejs-24 ||
+        failed="$failed file nodejs-24"
     # PowerShell from its GitHub release (github.com is always reachable: git needs it), not
     # Microsoft's apt repo, which sandbox network policies may block.
     local arch tag tgz
@@ -304,7 +316,7 @@ install_tools() {
 tools_pid=""
 start_tools() {
     local t
-    for t in chromium shellcheck python3 pwsh prek pre-commit; do
+    for t in chromium shellcheck file node python3 pwsh prek pre-commit; do
         command -v "$t" >/dev/null 2>&1 || break
         [ "$t" = pre-commit ] && return 0
     done
