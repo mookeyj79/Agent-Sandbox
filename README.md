@@ -372,7 +372,7 @@ Each run of an agent:
 ## <img src=".github/assets/icon-updating.png" width="40" alt=""> Updating
 
 - **Skills** update automatically: the wrapper runs `sbx skills update` in the background at most once a day. To update now: `sbx skills update`.
-- **Claude Code** updates inside each sandbox before it starts, so a new session is already on the latest version. If the update fails, Claude starts on the image's version.
+- **Claude Code** updates inside each sandbox before it starts, so a new session is already on the latest version. The start that finds a new version downloads it, then rebuilds the agent's template with it in the background (at most once a day), so later starts don't download it again. OpenCode works the same way. If the update fails, Claude starts on the image's version.
 - **OpenCode** updates inside each sandbox before it starts, to the newest 2.x (never to a new major version). If the update fails, OpenCode starts on the image's version.
 - **`sbx`:**
   - Windows: `winget upgrade Docker.sbx`

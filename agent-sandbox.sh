@@ -266,8 +266,8 @@ _agent_sandbox_secrets() {
 }
 
 # What sandbox/setup.sh printed on stdout while preparing sandbox $1: claude-login-needed asks for
-# the login warning, which only the wrapper can give (it knows the sandbox's name). Anything else
-# is passed on.
+# the login warning, which only the wrapper can give (it knows the sandbox's name), and
+# agent-updated sets agent_updated, the caller's. Anything else is passed on.
 _agent_sandbox_setup_said() {
     local line
     [ -n "$2" ] || return 0
@@ -275,6 +275,7 @@ _agent_sandbox_setup_said() {
         case "$line" in
             claude-login-needed)
                 echo "$_AGENT_SANDBOX_TAG: WARNING: Claude isn't logged in in $1, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $1 claude auth login" >&2 ;;
+            agent-updated) agent_updated=1 ;;
             *) printf '%s\n' "$line" ;;
         esac
     done <<EOF
@@ -558,11 +559,14 @@ _agent_sandbox_unused_images() {
 
 # ---- Templates ----------------------------------------------------------------------------
 # Each agent's sandboxes start from a template: a sandbox from the agent's kit with the tooling
-# installed, saved as an image (docs/sbx-cli.md, "Templates"), so setup has nothing to install.
-# The tag names the kit and the tooling it was built from, agent-sandbox-<agent>:<kit digest>-<hash
-# of sandbox/tools.sh>, and the one in use is kept in <data>/agent-sandbox/templates/<agent>. A
-# start whose kit or tooling differs from the template's, or with no template, goes the normal way and then rebuilds it, without waiting for
-# the build. A template problem never stops a start: it falls back to the kit, with a warning.
+# installed and the agent updated, saved as an image (docs/sbx-cli.md, "Templates"), so setup has
+# nothing to install. The tag names the kit and the tooling it was built from, and the day,
+# agent-sandbox-<agent>:<kit digest>-<hash of sandbox/tools.sh>-<yyyymmdd>, and the one in use is
+# kept in <data>/agent-sandbox/templates/<agent>. A start whose kit or tooling differs from the
+# template's, or with no template, goes the normal way and then rebuilds it, without waiting for
+# the build. A start that finds the agent has a newer version uses the template, updates the agent
+# for itself and rebuilds the template the same way, unless it was built today. A template
+# problem never stops a start: it falls back to the kit, with a warning.
 # _AGENT_SANDBOX_TEMPLATE_MODE is for the tests: off (no templates), sync (build in the
 # foreground); anything else builds in the background.
 _agent_sandbox_template_dir() { printf '%s/agent-sandbox/templates' "$(_agent_sandbox_data_home)"; }
@@ -591,8 +595,8 @@ _agent_sandbox_tools_suffix() {
     printf -- '-%s' "${h:0:8}"
 }
 
-# Agent $1's template tag for kit $2 and today's tooling.
-_agent_sandbox_template_tag() { printf 'agent-sandbox-%s:%s%s' "$1" "$2" "$(_agent_sandbox_tools_suffix)"; }
+# Agent $1's template tag for kit $2 and today's tooling, without the "-<date>" it was built on.
+_agent_sandbox_template_base() { printf 'agent-sandbox-%s:%s%s' "$1" "$2" "$(_agent_sandbox_tools_suffix)"; }
 
 # Agent $1's template tag, empty if it has none.
 _agent_sandbox_template_current() {
@@ -648,10 +652,10 @@ _agent_sandbox_template_build() {
     else
         kit="$(_agent_sandbox_kit_of "$out")" || :
         [ -n "$kit" ] || kit="$2"
-        tag="$(_agent_sandbox_template_tag "$id" "$kit")"
+        tag="$(_agent_sandbox_template_base "$id" "$kit")-$(date +%Y%m%d)"
         if ! sbx cp "$(_agent_sandbox_hostpath "$_AGENT_SANDBOX_DIR/sandbox")" "$prep:$_AGENT_SANDBOX_STAGE" >/dev/null 2>&1; then
             why="sbx cp of sandbox/ into $prep"
-        elif ! sbx exec "$prep" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --template </dev/null >"$dir/$id.log" 2>&1; then
+        elif ! sbx exec "$prep" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --template "$id" </dev/null >"$dir/$id.log" 2>&1; then
             why="installing the tooling (log: $dir/$id.log)"
         elif ! sbx stop "$prep" >/dev/null 2>&1; then
             why="sbx stop $prep"
@@ -717,14 +721,16 @@ _agent_sandbox_main() {
     _agent_sandbox_template_warning "$id"
     # From the agent's template if it has one for today's tooling and the kit sbx resolves now; else the normal way,
     # after which the template is rebuilt (rebuild_kit holds that start's kit).
-    local tag="" kit rebuild_kit=""
+    # A template the agent has outgrown still starts this session, which has just updated the agent,
+    # and is rebuilt too, at most once a day.
+    local tag="" kit="" rebuild_kit="" agent_updated=""
     _agent_sandbox_template_on && tag="$(_agent_sandbox_template_current "$id")"
     # Built with other tooling: setup would install what's missing at every start.
-    [[ "$tag" == *"$(_agent_sandbox_tools_suffix)" ]] || tag=""
+    [[ "${tag%-*}" == *"$(_agent_sandbox_tools_suffix)" ]] || tag=""
     if [ -n "$tag" ]; then
         if out="$(sbx create --no-input --name "$name" -t "$tag" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
             kit="$(_agent_sandbox_kit_of "$out")"
-            if [ -n "$kit" ] && [ "$(_agent_sandbox_template_tag "$id" "$kit")" != "$tag" ]; then
+            if [ -n "$kit" ] && [ "$(_agent_sandbox_template_base "$id" "$kit")" != "${tag%-*}" ]; then
                 # The kit has changed since the template was built.
                 sbx rm --force "$name" >/dev/null 2>&1
                 tag=""
@@ -761,6 +767,11 @@ _agent_sandbox_main() {
 
     _agent_sandbox_prune_images
     _agent_sandbox_prepare "$name" || return 1
+    # The current template, not $tag: another window may have rebuilt it since.
+    if [ -n "$tag" ] && [ -n "$agent_updated" ] &&
+       [[ "$(_agent_sandbox_template_current "$id")" != *"-$(date +%Y%m%d)" ]]; then
+        rebuild_kit="$kit"
+    fi
     # After setup, so the build's install doesn't slow this one's.
     _agent_sandbox_template_rebuild "$id" "$rebuild_kit"
 

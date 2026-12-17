@@ -265,7 +265,7 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
 
 @test "--template installs the tooling, then removes the staging folder and setup's work folder" {
     stub_installer
-    run bash "$stage/setup.sh" --template
+    run bash "$stage/setup.sh" --template claude
     [ "$status" -eq 0 ]
     grep -q 'chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -qx "rm -rf $stage" "$BATS_TEST_TMPDIR/sudo.log"
@@ -274,10 +274,59 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
 
 @test "--template fails, keeping the staging folder, when a tool didn't install" {
     stub_installer prek
-    run bash "$stage/setup.sh" --template
+    run bash "$stage/setup.sh" --template claude
     [ "$status" -ne 0 ]
     [[ "$output" == *"failed to install: prek"* ]]
     ! grep -q "^rm -rf $stage" "$BATS_TEST_TMPDIR/sudo.log"
+}
+
+# A claude whose update moves it from 2.1.1 to 2.1.2 and leaves what the real one does in ~.
+updating_claude() {
+    cat > "$BATS_TEST_TMPDIR/bin/claude" <<'SH'
+#!/bin/sh
+v="$HOME/claude-version"
+case "$1" in
+    --version) cat "$v" 2>/dev/null || echo 2.1.1 ;;
+    update)
+        echo 2.1.2 > "$v"; echo '{"machineID":"m","userID":"u"}' > "$HOME/.claude.json"
+        mkdir -p "$HOME/.claude/backups"; cp "$HOME/.claude.json" "$HOME/.claude/backups/" ;;
+esac
+SH
+}
+
+@test "--template updates the agent, without keeping the IDs claude writes" {
+    stub_installer
+    updating_claude
+    run bash "$stage/setup.sh" --template claude
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOME/claude-version")" = 2.1.2 ]
+    [ ! -e "$HOME/.claude.json" ]
+    [ ! -e "$HOME/.claude/backups" ]
+    # What the kit put there stays.
+    rm "$HOME/claude-version"
+    echo '{"kit":1}' > "$HOME/.claude.json"
+    run bash "$stage/setup.sh" --template claude
+    [ "$(cat "$HOME/.claude.json")" = '{"kit":1}' ]
+}
+
+@test "--template needs an agent it knows, and one without an update step still works" {
+    stub_installer
+    run bash "$stage/setup.sh" --template
+    [ "$status" -eq 2 ]
+    run bash "$stage/setup.sh" --template nope
+    [ "$status" -eq 2 ]
+    updating_claude
+    run bash "$stage/setup.sh" --template codex
+    [ "$status" -eq 0 ]
+    [ ! -e "$HOME/claude-version" ]
+}
+
+@test "agent-updated is printed only when the Claude update changed the version" {
+    updating_claude
+    run_setup = = = > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
+    grep -qx agent-updated "$BATS_TEST_TMPDIR/stdout"
+    run_setup = = = > "$BATS_TEST_TMPDIR/stdout" 2>/dev/null
+    ! grep -q agent-updated "$BATS_TEST_TMPDIR/stdout"
 }
 
 @test "skips the install when all are already there" {
@@ -972,6 +1021,7 @@ upgrades() { grep '^opencode \[upgrade\]' "$FAKE_TOOLS_DIR/calls" || true; }
     run bash "$stage/setup.sh" --agent opencode
     [ "$status" -eq 0 ]
     [ "$(upgrades)" = 'opencode [upgrade] [2.10.0]' ]
+    [[ $'\n'"$output"$'\n' == *$'\nagent-updated\n'* ]]
 }
 
 @test "leaves OpenCode alone when it is already the newest 2.x" {
@@ -981,6 +1031,7 @@ upgrades() { grep '^opencode \[upgrade\]' "$FAKE_TOOLS_DIR/calls" || true; }
     run bash "$stage/setup.sh" --agent opencode
     [ "$status" -eq 0 ]
     [ -z "$(upgrades)" ]
+    [[ "$output" != *agent-updated* ]]
 }
 
 @test "a failed or timed-out OpenCode update only warns, keeping the kit's version" {
