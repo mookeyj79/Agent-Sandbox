@@ -124,7 +124,7 @@ sudo usermod -aG kvm "$USER"
 id -nG | grep -w kvm    # after logging back in: prints your groups, including kvm
 ```
 
-**macOS:** Sonoma 14 or newer, on Apple silicon.
+**macOS:** Sonoma 14 or newer, on Apple silicon. CI doesn't test the wrapper on macOS.
 
 You don't need Docker Desktop or Docker Engine. You do need [Git](https://git-scm.com/), to clone the scripts, and the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`, for [GitHub access](#5-github-access). The [install](../README.md#install) puts both on for you; [By hand](#by-hand) has the commands for each OS. On Ubuntu and Debian, install `gh` from GitHub's repository as shown there: the `gh` in the distro's own repositories (2.45/2.46) no longer works with GitHub's API.
 

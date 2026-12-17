@@ -15,7 +15,9 @@ setup() {
     mkdir -p "$project"
     cd "$project"
     tdir="$XDG_DATA_HOME/agent-sandbox/templates"
-    kit=7e9ba32e28eb   # the fake's default kit digest, cut to 12
+    tools="$(git -C "$REPO_ROOT" hash-object sandbox/tools.sh | cut -c1-8)"
+    kit=7e9ba32e28eb-$tools   # the fake's default kit digest, cut to 12, and the tooling's hash
+    new=0123456789ab-$tools   # the same for the changed kit
 }
 
 calls_matching() { sbx_calls | grep -E "$1" || true; }
@@ -64,13 +66,29 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
     # Tried from the stale template, saw the new kit, and started again from the kit.
     [ "$(session_creates | grep -c -- ' -t ')" -eq 1 ]
     [ "$(session_creates | grep -vc -- ' -t ')" -eq 1 ]
-    [ -n "$(calls_matching '^template save --no-input agent-sandbox-template-claude agent-sandbox-claude:0123456789ab$')" ]
+    [ -n "$(calls_matching "^template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$new\$")" ]
     [ -n "$(calls_matching "^template rm --force --no-input $old_image\$")" ]
-    [ "$(templates)" = agent-sandbox-claude:0123456789ab ]
-    [ "$(cat "$tdir/claude")" = agent-sandbox-claude:0123456789ab ]
+    [ "$(templates)" = "agent-sandbox-claude:$new" ]
+    [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$new" ]
     : > "$FAKE_SBX_DIR/calls"
     agent-sandbox --agent claude 2>/dev/null
-    [[ "$(session_creates)" == *" -t agent-sandbox-claude:0123456789ab claude "* ]]
+    [[ "$(session_creates)" == *" -t agent-sandbox-claude:$new claude "* ]]
+}
+
+@test "changed tooling: one normal start, without trying the old template, then a rebuild" {
+    agent-sandbox --agent claude 2>/dev/null
+    # As a template from before the tooling changed, or from before its hash was in the tag.
+    local old
+    for old in 7e9ba32e28eb-00000000 7e9ba32e28eb; do
+        echo "agent-sandbox-claude:$old" > "$tdir/claude"
+        : > "$FAKE_SBX_DIR/calls"
+        run agent-sandbox --agent claude
+        [ "$status" -eq 0 ]
+        [[ "$output" != *WARNING* ]]
+        [ "$(session_creates | wc -l)" -eq 1 ]
+        [ "$(session_creates | grep -c -- ' -t ')" -eq 0 ]
+        [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
+    done
 }
 
 @test "a failed create from the template falls back to the kit with a warning, then rebuilds" {
@@ -135,7 +153,7 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
     agent-sandbox --agent claude 2>/dev/null
     [ -n "$(calls_matching '^template save ')" ]
     [ -z "$(calls_matching '^template rm')" ]
-    [ "$(templates | sort)" = $'agent-sandbox-claude:0123456789ab\nagent-sandbox-claude:'"$kit" ]
+    [ "$(templates | sort)" = "$(printf '%s\n' "agent-sandbox-claude:$new" "agent-sandbox-claude:$kit")" ]
 }
 
 @test "a workspace sbx refuses gives sbx's reason, without a template warning" {

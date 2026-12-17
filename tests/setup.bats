@@ -16,8 +16,9 @@ setup() {
     # Stand-in for `claude update`.
     printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/claude"
     chmod +x "$BATS_TEST_TMPDIR/bin/claude"
-    # Chromium, ShellCheck, Python 3, PowerShell, prek and its pre-commit link already present, so the background install is skipped.
-    for t in chromium shellcheck file node python3 pwsh prek pre-commit; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
+    # All the tooling (sandbox/tools.sh) already present, so the background install is skipped.
+    for t in chromium shellcheck file node npm bun bats gitleaks python3 pwsh prek pre-commit; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
+    mkdir -p "$HOME/.local/share/powershell/Modules/Pester" "$HOME/.local/share/powershell/Modules/PSScriptAnalyzer"
     # Stand-in for `gh api user`: id, login and name, as the --jq in setup prints them.
     printf '#!/bin/sh\nprintf "123\\tocto\\tOcto Cat\\n"\n' > "$BATS_TEST_TMPDIR/bin/gh"
     chmod +x "$BATS_TEST_TMPDIR/bin/gh"
@@ -147,7 +148,8 @@ MD
 }
 
 # Stands in for sudo (logging each command), apt-cache and curl; $1 is the step that fails, if any:
-# chromium (the apt install of Chromium, ShellCheck and Python 3), powershell or prek (the release download).
+# chromium (the apt install of Chromium, ShellCheck and Python 3), gitleaks (the apt install of the
+# rest), powershell or prek (the release download), or modules (the PowerShell Gallery).
 stub_installer() {
     # setup.sh runs only inside the (Linux) sandbox.
     [ "$(uname -s)" = Linux ] || skip "Linux only"
@@ -163,7 +165,12 @@ stub_installer() {
     cat > "$BATS_TEST_TMPDIR/bin/sudo" <<SH
 #!/bin/sh
 echo "\$*" >> "$BATS_TEST_TMPDIR/sudo.log"
-case "\$*" in *"apt-get install"*" $fail"*) exit 1 ;; esac
+case "\$*" in
+    *"apt-get install"*" $fail"*) exit 1 ;;
+    *" /usr/bin/pwsh")   # PowerShell is there once it's linked
+        printf '#!/bin/sh\necho "\$*" >> "%s"\n[ "%s" != modules ]\n' "$BATS_TEST_TMPDIR/pwsh.log" "$fail" > "$BATS_TEST_TMPDIR/bin/pwsh"
+        chmod +x "$BATS_TEST_TMPDIR/bin/pwsh" ;;
+esac
 exit 0
 SH
     printf '#!/bin/sh\nprintf "libicu-dev\\nlibicu74\\nlibicu76\\n"\n' > "$BATS_TEST_TMPDIR/bin/apt-cache"
@@ -181,14 +188,15 @@ SH
 
 tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
 
-@test "installs Chromium, ShellCheck, PowerShell and prek before returning" {
+@test "installs all the tooling before returning" {
     stub_installer
     run run_setup = = =
     [ "$(tools_result)" = "exit status 0" ]
     [[ "$output" != *WARNING* ]]
     grep -q '^apt-get update$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
-    grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 file nodejs-24$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 file nodejs-24 npm-12 bun bats gitleaks python3-yaml$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -q 'Install-PSResource Pester, PSScriptAnalyzer ' "$BATS_TEST_TMPDIR/pwsh.log"
     grep -q 'releases/download/v7.7.0/powershell-7.7.0-linux-' "$BATS_TEST_TMPDIR/curl.log"
     grep -q '^ln -sf /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'j178/prek/releases/latest/download/prek-[a-z0-9_]*-unknown-linux-gnu.tar.gz$' "$BATS_TEST_TMPDIR/curl.log"
@@ -202,6 +210,31 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
     [[ "$output" == *"WARNING: failed to install: prek"* ]]
     grep -q 'chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q '/usr/bin/pwsh$' "$BATS_TEST_TMPDIR/sudo.log"
+}
+
+@test "a failed apt install names what's missing" {
+    stub_installer gitleaks
+    run run_setup = = =
+    [[ "$output" == *"WARNING: failed to install: file nodejs-24 npm-12 bun bats gitleaks python3-yaml."* ]]
+}
+
+@test "a failed PowerShell module install still installs the rest and warns" {
+    stub_installer modules
+    run run_setup = = =
+    [[ "$output" == *"WARNING: failed to install: pester psscriptanalyzer."* ]]
+    grep -q '^ln -sf /usr/local/bin/prek /usr/local/bin/pre-commit$' "$BATS_TEST_TMPDIR/sudo.log"
+}
+
+@test "a missing PowerShell module or PyYAML starts the install" {
+    rmdir "$HOME/.local/share/powershell/Modules/Pester"
+    run bash -c '. "$1"; tools_installed' _ "$stage/tools.sh"
+    [ "$status" -ne 0 ]
+    mkdir "$HOME/.local/share/powershell/Modules/Pester"
+    run bash -c '. "$1"; tools_installed' _ "$stage/tools.sh"
+    [ "$status" -eq 0 ]
+    printf '#!/bin/sh\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/python3"   # import yaml fails
+    run bash -c '. "$1"; tools_installed' _ "$stage/tools.sh"
+    [ "$status" -ne 0 ]
 }
 
 @test "a failed PowerShell download still installs Chromium and warns how to retry" {

@@ -257,69 +257,16 @@ ignore_sbx_files() {
 }
 
 # ---- Tooling ------------------------------------------------------------------------------
-# Installs Chromium, ShellCheck, file, Node.js, PowerShell and prek, which the image lacks, and Python 3 if it is missing. Prints "exit status 0" last on success.
-install_tools() {
-    local failed="" i
-    # The image ships with empty package lists, so nothing installs until an update succeeds.
-    # Something else in the sandbox runs apt-get at startup, so retry while it holds apt's lock
-    # (and in case the network isn't ready yet), for up to 3 minutes.
-    for i in $(seq 18); do
-        sudo apt-get update && break
-        [ "$i" = 18 ] && failed=" apt-get-update"
-        sleep 10
-    done
-    # libicu for PowerShell, which needs ICU and gets none from a tarball.
-    local icu
-    icu="$(apt-cache pkgnames libicu | grep -E '^libicu[0-9]+$' | sort -V | tail -n 1)"
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck python3 ${icu:+"$icu"} ||
-        failed="$failed chromium shellcheck python3"
-    # file (Debian) and Node.js (the Docker Hardened Images repo's nodejs-24): sessions kept
-    # reaching for both, and installing them mid-session draws auto mode's refusals.
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 file nodejs-24 ||
-        failed="$failed file nodejs-24"
-    # PowerShell from its GitHub release (github.com is always reachable: git needs it), not
-    # Microsoft's apt repo, which sandbox network policies may block.
-    local arch tag tgz
-    case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) arch=unsupported ;; esac
-    tag="$(curl -fsSI https://github.com/PowerShell/PowerShell/releases/latest |
-        sed -n 's|^[Ll]ocation: .*/tag/v\([0-9.]*\).*|\1|p')"
-    tgz="$work/powershell.tar.gz"
-    if [ -n "$tag" ] && [ "$arch" != unsupported ] &&
-       curl -fsSL --max-time 300 -o "$tgz" "https://github.com/PowerShell/PowerShell/releases/download/v$tag/powershell-$tag-linux-$arch.tar.gz" &&
-       sudo mkdir -p /opt/microsoft/powershell/7 &&
-       sudo tar -xzf "$tgz" -C /opt/microsoft/powershell/7 &&
-       sudo chmod +x /opt/microsoft/powershell/7/pwsh &&
-       sudo ln -sf /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh; then
-        rm -f "$tgz"
-    else
-        failed="$failed powershell"
-    fi
-    # prek, a drop-in for pre-commit that runs the same .pre-commit-config.yaml, also from its
-    # GitHub release: one binary, with no Python environment to keep.
-    local ptgz="$work/prek.tar.gz" ptriple
-    case "$(uname -m)" in x86_64|aarch64) ptriple="$(uname -m)-unknown-linux-gnu" ;; *) ptriple="" ;; esac
-    if [ -n "$ptriple" ] &&
-       curl -fsSL --max-time 300 -o "$ptgz" "https://github.com/j178/prek/releases/latest/download/prek-$ptriple.tar.gz" &&
-       sudo tar -xzf "$ptgz" -C /usr/local/bin --strip-components=1 --no-same-owner "prek-$ptriple/prek"; then
-        rm -f "$ptgz"
-        # Hooks that `pre-commit install` wrote (in another sandbox, or on the host) fall back to
-        # `pre-commit` on PATH: let prek, a drop-in for it, answer to that name.
-        command -v pre-commit >/dev/null 2>&1 || sudo ln -sf /usr/local/bin/prek /usr/local/bin/pre-commit
-    else
-        failed="$failed prek"
-    fi
-    if [ -z "$failed" ]; then echo "exit status 0"; else echo "exit status 1: failed to install:$failed"; fi
-}
+# install_tools and tools_installed. Its own file, as the wrappers put its hash in the template's
+# tag: a change to the tooling rebuilds the templates.
+# shellcheck source=sandbox/tools.sh
+. "$stage/tools.sh"
 
 # Start the install if anything is missing, setting tools_pid for finish_tools. (Not run in a
 # $(...) subshell: only this shell can wait for its own background jobs.)
 tools_pid=""
 start_tools() {
-    local t
-    for t in chromium shellcheck file node python3 pwsh prek pre-commit; do
-        command -v "$t" >/dev/null 2>&1 || break
-        [ "$t" = pre-commit ] && return 0
-    done
+    tools_installed && return 0
     echo "agent-sandbox: install tooling" >&2
     install_tools > "$tools_log" 2>&1 &
     tools_pid=$!

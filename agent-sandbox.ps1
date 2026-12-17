@@ -526,9 +526,10 @@ function Invoke-AgentSandboxSweep {
 # ---- Templates ----------------------------------------------------------------------------
 # Each agent's sandboxes start from a template: a sandbox from the agent's kit with the tooling
 # installed, saved as an image (docs/sbx-cli.md, "Templates"), so setup has nothing to install.
-# The tag names the kit it was built from, agent-sandbox-<agent>:<kit digest>, and the one in use
-# is kept in %LOCALAPPDATA%\agent-sandbox\templates\<agent>, shared with the bash wrapper. A start
-# whose kit differs from the template's, or with no template, goes the normal way and then
+# The tag names the kit and the tooling it was built from, agent-sandbox-<agent>:<kit digest>-<hash
+# of sandbox/tools.sh>, and the one in use is kept in
+# %LOCALAPPDATA%\agent-sandbox\templates\<agent>, shared with the bash wrapper. A start whose kit
+# or tooling differs from the template's, or with no template, goes the normal way and then
 # rebuilds it, without waiting for the build. A template problem never stops a start: it falls
 # back to the kit, with a warning. $env:_AGENT_SANDBOX_TEMPLATE_MODE is for the tests: off (no
 # templates), sync (build in the foreground); anything else builds in the background.
@@ -547,9 +548,18 @@ function Get-AgentSandboxKit {
     $null
 }
 
+function Get-AgentSandboxToolsSuffix {
+    # "-" and the first 8 characters of the hash of sandbox/tools.sh, which installs the tooling;
+    # empty if git can't hash it.
+    $h = "$(& git -C $script:AgentSandboxDir hash-object sandbox/tools.sh 2>$null)"
+    $global:LASTEXITCODE = 0
+    if ($h.Length -ge 8) { '-' + $h.Substring(0, 8) } else { '' }
+}
+
 function Get-AgentSandboxTemplateTag {
+    # The agent's template tag for kit $Kit and today's tooling.
     param([string]$Agent, [string]$Kit)
-    "agent-sandbox-${Agent}:$Kit"
+    "agent-sandbox-${Agent}:$Kit$(Get-AgentSandboxToolsSuffix)"
 }
 
 function Get-AgentSandboxTemplateCurrent {
@@ -790,9 +800,11 @@ function Invoke-AgentSandbox {
 
     Write-Host "$($script:AgentSandboxTag): starting $name" -ForegroundColor DarkGray
     Write-AgentSandboxTemplateWarning $Agent
-    # From the agent's template if it has one for the kit sbx resolves now; else the normal way,
+    # From the agent's template if it has one for today's tooling and the kit sbx resolves now; else the normal way,
     # after which the template is rebuilt ($rebuildKit holds that start's kit).
     $tag = if (Test-AgentSandboxTemplateOn) { Get-AgentSandboxTemplateCurrent $Agent } else { $null }
+    # Built with other tooling: setup would install what's missing at every start.
+    if ($tag -and -not $tag.EndsWith((Get-AgentSandboxToolsSuffix))) { $tag = $null }
     $rebuildKit = $null
     if ($tag) {
         $out = & sbx create --no-input --name $name -t $tag $Agent $path @mounts 2>&1

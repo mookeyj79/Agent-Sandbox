@@ -25,7 +25,9 @@ Describe 'templates' {
         New-Item -ItemType Directory -Force $project | Out-Null
         Push-Location $project
         $tdir = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'templates'
-        $kit = '7e9ba32e28eb'   # the fake's default kit digest, cut to 12
+        $tools = "$(& git -C $RepoRoot hash-object sandbox/tools.sh)".Substring(0, 8)
+        $kit = "7e9ba32e28eb-$tools"   # the fake's default kit digest, cut to 12, and the tooling's hash
+        $new = "0123456789ab-$tools"   # the same for the changed kit
         $boxes = Join-Path $env:FAKE_SBX_DIR 'sandboxes'
         Remove-Item env:AGENT_SANDBOX_SHARE_HISTORY -ErrorAction SilentlyContinue
         function Get-SessionCreate { @(Get-SbxCall | Where-Object { $_ -like 'create *' -and $_ -notlike '*agent-sandbox-template-*' }) }
@@ -75,12 +77,27 @@ Describe 'templates' {
         $creates = @(Get-SessionCreate)
         @($creates | Where-Object { $_ -like '* -t *' }).Count | Should -Be 1
         @($creates | Where-Object { $_ -notlike '* -t *' }).Count | Should -Be 1
-        Get-SbxCall | Where-Object { $_ -ceq 'template save --no-input agent-sandbox-template-claude agent-sandbox-claude:0123456789ab' } | Should -Not -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -ceq "template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$new" } | Should -Not -BeNullOrEmpty
         Get-SbxCall | Where-Object { $_ -ceq "template rm --force --no-input $oldImage" } | Should -Not -BeNullOrEmpty
-        Get-Template | Should -Be @('agent-sandbox-claude:0123456789ab')
+        Get-Template | Should -Be @("agent-sandbox-claude:$new")
         Clear-SbxCall
         agent-sandbox --agent claude 6>$null
-        @(Get-SessionCreate)[0] | Should -BeLike '* -t agent-sandbox-claude:0123456789ab claude *'
+        @(Get-SessionCreate)[0] | Should -BeLike "* -t agent-sandbox-claude:$new claude *"
+    }
+
+    It 'changed tooling: one normal start, without trying the old template, then a rebuild' {
+        agent-sandbox --agent claude 6>$null
+        # As a template from before the tooling changed, or from before its hash was in the tag.
+        foreach ($old in '7e9ba32e28eb-00000000', '7e9ba32e28eb') {
+            Set-Content (Join-Path $tdir 'claude') "agent-sandbox-claude:$old"
+            Clear-SbxCall
+            $said = agent-sandbox --agent claude 6>&1 | Out-String
+            $said | Should -Not -BeLike '*WARNING*'
+            $creates = @(Get-SessionCreate)
+            $creates.Count | Should -Be 1
+            $creates[0] | Should -Not -BeLike '* -t *'
+            (Get-Content -Raw (Join-Path $tdir 'claude')).Trim() | Should -Be "agent-sandbox-claude:$kit"
+        }
     }
 
     It 'a failed create from the template falls back to the kit with a warning, then rebuilds' {
@@ -139,7 +156,7 @@ Describe 'templates' {
         agent-sandbox --agent claude 6>$null
         Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
         Get-SbxCall | Where-Object { $_ -like 'template rm*' } | Should -BeNullOrEmpty
-        Get-Template | Sort-Object | Should -Be @('agent-sandbox-claude:0123456789ab', "agent-sandbox-claude:$kit")
+        Get-Template | Sort-Object | Should -Be @("agent-sandbox-claude:$new", "agent-sandbox-claude:$kit")
     }
 
     It "a workspace sbx refuses gives sbx's reason, without a template warning" {
@@ -165,7 +182,7 @@ Describe 'templates' {
         Get-SbxCall | Where-Object { $_ -like '*agent-sandbox-template-*' } | Should -BeNullOrEmpty
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
             $WindowStyle -eq 'Hidden' -and $ArgumentList[-2] -eq '-EncodedCommand' -and
-            [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1])) -like "*agent-sandbox.ps1'; *Invoke-AgentSandboxTemplateBuild 'claude' '$kit'"
+            [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1])) -like "*agent-sandbox.ps1'; *Invoke-AgentSandboxTemplateBuild 'claude' '7e9ba32e28eb'"
         }
     }
 

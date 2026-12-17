@@ -559,9 +559,9 @@ _agent_sandbox_unused_images() {
 # ---- Templates ----------------------------------------------------------------------------
 # Each agent's sandboxes start from a template: a sandbox from the agent's kit with the tooling
 # installed, saved as an image (docs/sbx-cli.md, "Templates"), so setup has nothing to install.
-# The tag names the kit it was built from, agent-sandbox-<agent>:<kit digest>, and the one in use
-# is kept in <data>/agent-sandbox/templates/<agent>. A start whose kit differs from the
-# template's, or with no template, goes the normal way and then rebuilds it, without waiting for
+# The tag names the kit and the tooling it was built from, agent-sandbox-<agent>:<kit digest>-<hash
+# of sandbox/tools.sh>, and the one in use is kept in <data>/agent-sandbox/templates/<agent>. A
+# start whose kit or tooling differs from the template's, or with no template, goes the normal way and then rebuilds it, without waiting for
 # the build. A template problem never stops a start: it falls back to the kit, with a warning.
 # _AGENT_SANDBOX_TEMPLATE_MODE is for the tests: off (no templates), sync (build in the
 # foreground); anything else builds in the background.
@@ -583,7 +583,16 @@ _agent_sandbox_kit_of() {
     printf '%s\n' "$1" | tr -d '\r' | sed -n 's/^[[:space:]]*Kit:[[:space:]].*@sha256:\([0-9a-f]\{12\}\).*/\1/p' | head -n 1
 }
 
-_agent_sandbox_template_tag() { printf 'agent-sandbox-%s:%s' "$1" "$2"; }
+# "-" and the first 8 characters of the hash of sandbox/tools.sh, which installs the tooling; empty
+# if git can't hash it.
+_agent_sandbox_tools_suffix() {
+    local h
+    h="$(git -C "$_AGENT_SANDBOX_DIR" hash-object sandbox/tools.sh 2>/dev/null)" || return 0
+    printf -- '-%s' "${h:0:8}"
+}
+
+# Agent $1's template tag for kit $2 and today's tooling.
+_agent_sandbox_template_tag() { printf 'agent-sandbox-%s:%s%s' "$1" "$2" "$(_agent_sandbox_tools_suffix)"; }
 
 # Agent $1's template tag, empty if it has none.
 _agent_sandbox_template_current() {
@@ -706,10 +715,12 @@ _agent_sandbox_main() {
 
     echo "$_AGENT_SANDBOX_TAG: starting $name" >&2
     _agent_sandbox_template_warning "$id"
-    # From the agent's template if it has one for the kit sbx resolves now; else the normal way,
+    # From the agent's template if it has one for today's tooling and the kit sbx resolves now; else the normal way,
     # after which the template is rebuilt (rebuild_kit holds that start's kit).
     local tag="" kit rebuild_kit=""
     _agent_sandbox_template_on && tag="$(_agent_sandbox_template_current "$id")"
+    # Built with other tooling: setup would install what's missing at every start.
+    [[ "$tag" == *"$(_agent_sandbox_tools_suffix)" ]] || tag=""
     if [ -n "$tag" ]; then
         if out="$(sbx create --no-input --name "$name" -t "$tag" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
             kit="$(_agent_sandbox_kit_of "$out")"
