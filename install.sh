@@ -77,7 +77,9 @@ parse_agents() {
         [ -n "$item" ] || continue
         if [ -z "${2:-}" ] && [[ "$item" =~ ^[0-9]+$ ]] && [ "$item" -ge 1 ] && [ "$item" -le ${#ids[@]} ]; then
             pick[${ids[item - 1]}]=1
-        elif agent_ids | grep -qxF -- "$item"; then
+        # Not `agent_ids | grep -q`: grep quits at the match, and under pipefail the SIGPIPE that can
+        # give agent_ids fails the test now and then.
+        elif [[ " ${ids[*]} " == *" $item "* ]]; then
             pick[$item]=1
         else
             BAD=$item
@@ -286,7 +288,7 @@ step "checking KVM"
 [ -e "$KVM" ] || die "$KVM is missing, and sbx runs each sandbox as a KVM microVM. Turn on virtualization (Intel VT-x / AMD-V) in the BIOS/UEFI, or nested virtualization if this machine is a VM, then re-run."
 RELOGIN=""
 ME=$(id -un)
-in_kvm() { id -nG "$@" | tr ' ' '\n' | grep -qx kvm; }
+in_kvm() { [[ " $(id -nG "$@") " == *" kvm "* ]]; }   # no grep -q pipe, as in parse_agents
 if [ "$(id -u)" -ne 0 ]; then
     if ! in_kvm "$ME"; then
         step "adding $ME to the kvm group"
