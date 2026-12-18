@@ -26,12 +26,20 @@ Describe 'templates' {
         Push-Location $project
         $tdir = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'templates'
         $tools = "$(& git -C $RepoRoot hash-object sandbox/tools.sh)".Substring(0, 8)
-        $kit = "7e9ba32e28eb-$tools"   # the fake's default kit digest, cut to 12, and the tooling's hash
-        $new = "0123456789ab-$tools"   # the same for the changed kit
+        $base = "7e9ba32e28eb-$tools"
+        $kit = "$base-$(Get-Date -Format yyyyMMdd)"   # the fake's default kit digest, cut to 12, the tooling's hash and today
+        $new = "0123456789ab-$tools-$(Get-Date -Format yyyyMMdd)"   # the same for the changed kit
         $boxes = Join-Path $env:FAKE_SBX_DIR 'sandboxes'
         Remove-Item env:AGENT_SANDBOX_SHARE_HISTORY -ErrorAction SilentlyContinue
         function Get-SessionCreate { @(Get-SbxCall | Where-Object { $_ -like 'create *' -and $_ -notlike '*agent-sandbox-template-*' }) }
         function Get-Template { @(Get-Content (Join-Path $env:FAKE_SBX_DIR 'templates') -ErrorAction SilentlyContinue | ForEach-Object { ($_ -split ' ')[0] }) }
+        function Set-BuiltOn($Day) {
+            # Make claude's template one built on $Day.
+            $f = Join-Path $env:FAKE_SBX_DIR 'templates'
+            Set-FakeFile $f ((Get-Content -Raw $f) -replace "agent-sandbox-claude:$kit", "agent-sandbox-claude:$base-$Day")
+            Set-Content (Join-Path $tdir 'claude') "agent-sandbox-claude:$base-$Day"
+            Clear-SbxCall
+        }
         function Clear-SbxCall { Set-Content (Join-Path $env:FAKE_SBX_DIR 'calls') -Value $null }
     }
     AfterEach {
@@ -48,7 +56,7 @@ Describe 'templates' {
         @(Get-SessionCreate)[0] | Should -BeLike "create --no-input --name $Id-* $Id $project *"
         $calls -ceq "create --no-input --name $prep $Id" | Should -Not -BeNullOrEmpty
         $calls -like "cp *sandbox ${prep}:/tmp/agent-sandbox" | Should -Not -BeNullOrEmpty
-        $calls -ceq "exec $prep bash /tmp/agent-sandbox/setup.sh --template" | Should -Not -BeNullOrEmpty
+        $calls -ceq "exec $prep bash /tmp/agent-sandbox/setup.sh --template $Id" | Should -Not -BeNullOrEmpty
         @($calls | Where-Object { $_ -like "*$prep*" -and $_ -match '^(stop|template save|rm --force)' } | ForEach-Object { ($_ -split ' ')[0..1] -join ' ' }) |
             Should -Be @('rm --force', "stop $prep", 'template save', 'rm --force')
         $calls -ceq "template save --no-input $prep agent-sandbox-${Id}:$kit" | Should -Not -BeNullOrEmpty
@@ -87,8 +95,8 @@ Describe 'templates' {
 
     It 'changed tooling: one normal start, without trying the old template, then a rebuild' {
         agent-sandbox --agent claude 6>$null
-        # As a template from before the tooling changed, or from before its hash was in the tag.
-        foreach ($old in '7e9ba32e28eb-00000000', '7e9ba32e28eb') {
+        # As a template from before the tooling changed, or from before its hash or the day was in the tag.
+        foreach ($old in '7e9ba32e28eb-00000000-20260101', $base, '7e9ba32e28eb') {
             Set-Content (Join-Path $tdir 'claude') "agent-sandbox-claude:$old"
             Clear-SbxCall
             $said = agent-sandbox --agent claude 6>&1 | Out-String
@@ -98,6 +106,34 @@ Describe 'templates' {
             $creates[0] | Should -Not -BeLike '* -t *'
             (Get-Content -Raw (Join-Path $tdir 'claude')).Trim() | Should -Be "agent-sandbox-claude:$kit"
         }
+    }
+
+    It 'an updated agent: the start uses the old template, then rebuilds it' {
+        agent-sandbox --agent claude 6>$null
+        Set-BuiltOn '20260101'
+        Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'prepare-says') 'agent-updated'
+        $out = agent-sandbox --agent claude 6>&1 | Out-String
+        $out | Should -Not -BeLike '*agent-updated*'
+        $creates = @(Get-SessionCreate)
+        $creates.Count | Should -Be 1
+        $creates[0] | Should -BeLike "* -t agent-sandbox-claude:$base-20260101 claude *"
+        (Get-Content -Raw (Join-Path $tdir 'claude')).Trim() | Should -Be "agent-sandbox-claude:$kit"
+        # This session runs on the old image, so the rebuild leaves it for the daily image prune.
+        Get-SbxCall | Where-Object { $_ -like 'template rm*' } | Should -BeNullOrEmpty
+    }
+
+    It "an updated agent rebuilds the template once a day, and an old template alone doesn't" {
+        agent-sandbox --agent claude 6>$null
+        Clear-SbxCall
+        $says = Join-Path $env:FAKE_SBX_DIR 'prepare-says'
+        Set-FakeFile $says 'agent-updated'
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'template save*' } | Should -BeNullOrEmpty
+        Remove-Item $says
+        Set-BuiltOn '20260101'
+        agent-sandbox --agent claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'template save*' } | Should -BeNullOrEmpty
+        @(Get-SessionCreate)[0] | Should -BeLike "* -t agent-sandbox-claude:$base-20260101 claude *"
     }
 
     It 'a failed create from the template falls back to the kit with a warning, then rebuilds' {

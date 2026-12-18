@@ -18,16 +18,19 @@
 #                                              script, for the wrapper to copy to the history
 #                                              store (nothing, for an agent without one)
 #        bash setup.sh --install-tools          install the tooling again by hand
-#        bash setup.sh --template               in the wrappers' template sandbox: install the
-#                                              tooling, then delete this staging folder and
-#                                              setup's work folder, so the template saved from
-#                                              the sandbox holds only the tooling. The
-#                                              install's output goes to stderr. Fails if any
-#                                              tool didn't install.
+#        bash setup.sh --template <id>          in the wrappers' template sandbox: install the
+#                                              tooling and update the agent, then delete this
+#                                              staging folder and setup's work folder, so the
+#                                              template saved from the sandbox holds nothing
+#                                              else. The install's output goes to stderr. Fails
+#                                              if any tool didn't install; a failed agent update
+#                                              only warns.
 #
 # Progress and warnings go to stderr. stdout carries requests to the wrapper, one per line:
 #   claude-login-needed   OpenCode's Claude subscription is on but claude isn't logged in; the
 #                         wrapper says how to log in, naming the sandbox
+#   agent-updated         the agent had a newer version than the sandbox started with, so its
+#                         template is behind
 #
 # Exits non-zero if the sandbox isn't fit to start the agent in (history not restored, settings
 # not written), or the history couldn't be saved; the wrappers then stop, or keep the sandbox.
@@ -283,9 +286,26 @@ finish_tools() {
 
 # Update Claude Code now, so the session starts on the latest version instead of updating in the
 # background and asking for a /restart. A failed update just leaves the image's version in place.
+# Prints agent-updated if the version changed.
 update_claude() {
+    local was
     echo "agent-sandbox: updating Claude Code" >&2
-    timeout 180 claude update >/dev/null 2>&1 || echo "agent-sandbox: update failed, continuing with $(claude --version)" >&2
+    was="$(claude --version 2>/dev/null)"
+    timeout 180 claude update >/dev/null 2>&1 || echo "agent-sandbox: update failed, continuing with $was" >&2
+    [ "$(claude --version 2>/dev/null)" = "$was" ] || echo agent-updated
+}
+
+# Update agent $1, if it's one setup updates, in the template's sandbox. claude writes a machine and
+# a user ID to ~/.claude.json as it updates: put back what was there, so no two sandboxes share them.
+update_agent_in_template() {
+    local f="$HOME/.claude.json" had_backups=""
+    command -v "update_$1" >/dev/null 2>&1 || return 0
+    rm -f "$work/claude.json"
+    if [ -f "$f" ]; then cp -p "$f" "$work/claude.json"; fi
+    if [ -e "$c/backups" ]; then had_backups=1; fi
+    "update_$1" >/dev/null
+    if [ -f "$work/claude.json" ]; then cp -p "$work/claude.json" "$f"; else rm -f "$f"; fi
+    [ -n "$had_backups" ] || rm -rf "$c/backups"   # copies of ~/.claude.json
 }
 
 # ---- Settings -----------------------------------------------------------------------------
@@ -758,7 +778,7 @@ set_opencode_permission_mode() {
 # Update OpenCode to the newest 2.x.y of @opencode/cli on the npm registry, so the session gets
 # fixes the kit doesn't have yet. A move to 3.x is never automatic. When opencode.ai (where
 # `opencode upgrade` comes from) is unreachable, the binary comes from the npm registry instead.
-# Any failure only warns, leaving the kit's version in place.
+# Any failure only warns, leaving the kit's version in place. Prints agent-updated after an update.
 update_opencode() {
     local meta v now
     echo "agent-sandbox: updating OpenCode" >&2
@@ -777,12 +797,12 @@ update_opencode() {
     if curl -fsS --max-time 10 -o /dev/null https://opencode.ai/install 2>/dev/null; then
         # Stock macOS, where the tests also run, has no timeout(1).
         if command -v timeout >/dev/null 2>&1; then
-            timeout 180 opencode upgrade "$v" >/dev/null 2>&1 && return 0
+            timeout 180 opencode upgrade "$v" >/dev/null 2>&1 && echo agent-updated && return 0
         else
-            opencode upgrade "$v" >/dev/null 2>&1 && return 0
+            opencode upgrade "$v" >/dev/null 2>&1 && echo agent-updated && return 0
         fi
     else
-        install_opencode_from_npm "$meta" "$v" && return 0
+        install_opencode_from_npm "$meta" "$v" && echo agent-updated && return 0
     fi
     echo "agent-sandbox: WARNING: couldn't update OpenCode to $v, continuing with $now. To retry: opencode upgrade $v" >&2
 }
@@ -966,9 +986,14 @@ if [ "${1:-}" = --install-tools ]; then
     exit 0
 fi
 if [ "${1:-}" = --template ]; then
+    case " $agents " in
+        *" ${2:-} "*) ;;
+        *) echo "agent-sandbox: usage: bash setup.sh --template <id>, with one of: $agents" >&2; exit 2 ;;
+    esac
     # The install's output goes to stderr too: the wrapper keeps it, as the sandbox is removed.
     install_tools 2>&1 | tee "$tools_log" >&2
     [ "$(tail -n 1 "$tools_log")" = "exit status 0" ] || exit 1
+    update_agent_in_template "$2"
     # Every sandbox made from the template starts with this disk: the wrapper copies sandbox/ to
     # a staging path that must not exist yet, and nothing of setup's should carry over.
     rm -rf "$work"

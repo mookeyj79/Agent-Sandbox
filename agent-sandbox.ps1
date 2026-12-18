@@ -391,12 +391,14 @@ function Copy-AgentSandboxSkill {
 
 function Write-AgentSandboxSetupSaid {
     # What sandbox/setup.sh printed on stdout while preparing $Sandbox: claude-login-needed asks
-    # for the login warning, which only the wrapper can give (it knows the sandbox's name).
-    # Anything else is passed on.
+    # for the login warning, which only the wrapper can give (it knows the sandbox's name), and
+    # agent-updated sets $script:AgentSandboxAgentUpdated. Anything else is passed on.
     param([string]$Sandbox, [object[]]$Lines)
     foreach ($line in $Lines) {
         if ($line -ceq 'claude-login-needed') {
             Write-Host "$($script:AgentSandboxTag): WARNING: Claude isn't logged in in $Sandbox, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $Sandbox claude auth login" -ForegroundColor Yellow
+        } elseif ($line -ceq 'agent-updated') {
+            $script:AgentSandboxAgentUpdated = $true
         } else {
             Write-Output $line | Out-Host
         }
@@ -525,13 +527,15 @@ function Invoke-AgentSandboxSweep {
 
 # ---- Templates ----------------------------------------------------------------------------
 # Each agent's sandboxes start from a template: a sandbox from the agent's kit with the tooling
-# installed, saved as an image (docs/sbx-cli.md, "Templates"), so setup has nothing to install.
-# The tag names the kit and the tooling it was built from, agent-sandbox-<agent>:<kit digest>-<hash
-# of sandbox/tools.sh>, and the one in use is kept in
-# %LOCALAPPDATA%\agent-sandbox\templates\<agent>, shared with the bash wrapper. A start whose kit
+# installed and the agent updated, saved as an image (docs/sbx-cli.md, "Templates"), so setup has
+# nothing to install. The tag names the kit and the tooling it was built from, and the day,
+# agent-sandbox-<agent>:<kit digest>-<hash of sandbox/tools.sh>-<yyyymmdd>, and the one in use is
+# kept in %LOCALAPPDATA%\agent-sandbox\templates\<agent>, shared with the bash wrapper. A start whose kit
 # or tooling differs from the template's, or with no template, goes the normal way and then
 # rebuilds it, without waiting for the build. A template problem never stops a start: it falls
-# back to the kit, with a warning. $env:_AGENT_SANDBOX_TEMPLATE_MODE is for the tests: off (no
+# back to the kit, with a warning. A start that finds the agent has a newer version uses the
+# template, updates the agent for itself and rebuilds the template the same way, unless it was
+# built today. $env:_AGENT_SANDBOX_TEMPLATE_MODE is for the tests: off (no
 # templates), sync (build in the foreground); anything else builds in the background.
 
 function Get-AgentSandboxTemplateDir { Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'templates' }
@@ -556,8 +560,11 @@ function Get-AgentSandboxToolsSuffix {
     if ($h.Length -ge 8) { '-' + $h.Substring(0, 8) } else { '' }
 }
 
-function Get-AgentSandboxTemplateTag {
-    # The agent's template tag for kit $Kit and today's tooling.
+function Get-AgentSandboxToday { [DateTime]::Now.ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture) }
+
+function Get-AgentSandboxTemplateBase {
+    # The agent's template tag for kit $Kit and today's tooling, without the '-<date>' it was
+    # built on.
     param([string]$Agent, [string]$Kit)
     "agent-sandbox-${Agent}:$Kit$(Get-AgentSandboxToolsSuffix)"
 }
@@ -621,11 +628,11 @@ function Invoke-AgentSandboxTemplateBuild {
         else {
             $seen = Get-AgentSandboxKit $out
             if ($seen) { $Kit = $seen }
-            $tag = Get-AgentSandboxTemplateTag $Agent $Kit
+            $tag = "$(Get-AgentSandboxTemplateBase $Agent $Kit)-$(Get-AgentSandboxToday)"
             & sbx cp (Join-Path $script:AgentSandboxDir 'sandbox') "${prep}:$($script:AgentSandboxStage)" *> $null
             if ($LASTEXITCODE -ne 0) { $why = "sbx cp of sandbox/ into $prep" }
             if (-not $why) {
-                & sbx exec $prep bash "$($script:AgentSandboxStage)/setup.sh" --template *> $log
+                & sbx exec $prep bash "$($script:AgentSandboxStage)/setup.sh" --template $Agent *> $log
                 if ($LASTEXITCODE -ne 0) { $why = "installing the tooling (log: $log)" }
             }
             if (-not $why) {
@@ -804,13 +811,17 @@ function Invoke-AgentSandbox {
     # after which the template is rebuilt ($rebuildKit holds that start's kit).
     $tag = if (Test-AgentSandboxTemplateOn) { Get-AgentSandboxTemplateCurrent $Agent } else { $null }
     # Built with other tooling: setup would install what's missing at every start.
-    if ($tag -and -not $tag.EndsWith((Get-AgentSandboxToolsSuffix))) { $tag = $null }
+    if ($tag -and -not ($tag -replace '-[^-]*$').EndsWith((Get-AgentSandboxToolsSuffix))) { $tag = $null }
+    # A template the agent has outgrown still starts this session, which has just updated the
+    # agent, and is rebuilt too, at most once a day.
     $rebuildKit = $null
+    $kit = $null
+    $script:AgentSandboxAgentUpdated = $false
     if ($tag) {
         $out = & sbx create --no-input --name $name -t $tag $Agent $path @mounts 2>&1
         if ($LASTEXITCODE -eq 0) {
             $kit = Get-AgentSandboxKit $out
-            if ($kit -and (Get-AgentSandboxTemplateTag $Agent $kit) -cne $tag) {
+            if ($kit -and (Get-AgentSandboxTemplateBase $Agent $kit) -cne ($tag -replace '-[^-]*$')) {
                 # The kit has changed since the template was built.
                 & sbx rm --force $name *> $null
                 $tag = $null
@@ -846,6 +857,9 @@ function Invoke-AgentSandbox {
     try {
         Invoke-AgentSandboxImagePrune
         if (-not (Initialize-AgentSandbox $name)) { return }
+        # The current template, not $tag: another window may have rebuilt it since.
+        if ($tag -and $script:AgentSandboxAgentUpdated -and
+            -not "$(Get-AgentSandboxTemplateCurrent $Agent)".EndsWith("-$(Get-AgentSandboxToday)")) { $rebuildKit = $kit }
         # After setup, so the build's install doesn't slow this one's.
         Invoke-AgentSandboxTemplateRebuild $Agent $rebuildKit
 

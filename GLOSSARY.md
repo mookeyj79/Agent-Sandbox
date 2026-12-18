@@ -41,7 +41,7 @@ Copy this repo's `sandbox/` folder and the project's history into a new sandbox,
 _Avoid_: setup (that's the script), init, bootstrap
 
 **Template**:
-An agent's sandbox from its kit with the tooling installed, saved as an image (`agent-sandbox-<agent>:<kit digest>-<tooling hash>`), that later sandboxes for that agent start from. The wrapper builds it in a separate prep sandbox that never runs the agent, so it holds nothing private, and rebuilds it when the kit or the tooling (`sandbox/tools.sh`) changes.
+An agent's sandbox from its kit with the tooling installed and the agent updated, saved as an image (`agent-sandbox-<agent>:<kit digest>-<tooling hash>-<date>`), that later sandboxes for that agent start from. The wrapper builds it in a separate prep sandbox that never runs the agent, so it holds nothing private, and rebuilds it when the kit or the tooling (`sandbox/tools.sh`) changes, or, at most once a day, when the agent has a newer version.
 _Avoid_: snapshot, base image, cache
 
 **Staging folder**:

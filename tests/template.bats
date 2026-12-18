@@ -16,8 +16,9 @@ setup() {
     cd "$project"
     tdir="$XDG_DATA_HOME/agent-sandbox/templates"
     tools="$(git -C "$REPO_ROOT" hash-object sandbox/tools.sh | cut -c1-8)"
-    kit=7e9ba32e28eb-$tools   # the fake's default kit digest, cut to 12, and the tooling's hash
-    new=0123456789ab-$tools   # the same for the changed kit
+    base=7e9ba32e28eb-$tools
+    kit=$base-$(date +%Y%m%d)   # the fake's default kit digest, cut to 12, the tooling's hash and today
+    new=0123456789ab-$tools-$(date +%Y%m%d)   # the same for the changed kit
 }
 
 calls_matching() { sbx_calls | grep -E "$1" || true; }
@@ -34,7 +35,7 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
         [[ "$(session_creates)" == "create --no-input --name $id-"*" $id $project "* ]]
         [ "$(calls_matching "^create .*--name $prep ")" = "create --no-input --name $prep $id" ]
         [ -n "$(calls_matching "^cp .*/sandbox $prep:/tmp/agent-sandbox\$")" ]
-        [ -n "$(calls_matching "^exec $prep bash /tmp/agent-sandbox/setup.sh --template\$")" ]
+        [ -n "$(calls_matching "^exec $prep bash /tmp/agent-sandbox/setup.sh --template $id\$")" ]
         # Stopped before it's saved; removed whatever happened.
         [ "$(calls_matching "$prep" | grep -E '^(stop|template save|rm --force)' | cut -d' ' -f1-2)" = $'rm --force\nstop '"$prep"$'\ntemplate save\nrm --force' ]
         [ -n "$(calls_matching "^template save --no-input $prep agent-sandbox-$id:$kit\$")" ]
@@ -77,9 +78,9 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
 
 @test "changed tooling: one normal start, without trying the old template, then a rebuild" {
     agent-sandbox --agent claude 2>/dev/null
-    # As a template from before the tooling changed, or from before its hash was in the tag.
+    # As a template from before the tooling changed, or from before its hash or the day was in the tag.
     local old
-    for old in 7e9ba32e28eb-00000000 7e9ba32e28eb; do
+    for old in 7e9ba32e28eb-00000000-20260101 "$base" 7e9ba32e28eb; do
         echo "agent-sandbox-claude:$old" > "$tdir/claude"
         : > "$FAKE_SBX_DIR/calls"
         run agent-sandbox --agent claude
@@ -89,6 +90,40 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
         [ "$(session_creates | grep -c -- ' -t ')" -eq 0 ]
         [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
     done
+}
+
+# Make claude's template one built on day $1.
+built_on() {
+    sed -i.bak "s/agent-sandbox-claude:$kit/agent-sandbox-claude:$base-$1/" "$FAKE_SBX_DIR/templates"
+    echo "agent-sandbox-claude:$base-$1" > "$tdir/claude"
+    : > "$FAKE_SBX_DIR/calls"
+}
+
+@test "an updated agent: the start uses the old template, then rebuilds it" {
+    agent-sandbox --agent claude 2>/dev/null
+    built_on 20260101
+    echo agent-updated > "$FAKE_SBX_DIR/prepare-says"
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    [[ "$output" != *agent-updated* ]]
+    [ "$(session_creates | wc -l)" -eq 1 ]
+    [[ "$(session_creates)" == *" -t agent-sandbox-claude:$base-20260101 claude "* ]]
+    [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
+    # This session runs on the old image, so the rebuild leaves it for the daily image prune.
+    [ -z "$(calls_matching '^template rm')" ]
+}
+
+@test "an updated agent rebuilds the template once a day, and an old template alone doesn't" {
+    agent-sandbox --agent claude 2>/dev/null
+    : > "$FAKE_SBX_DIR/calls"
+    echo agent-updated > "$FAKE_SBX_DIR/prepare-says"
+    agent-sandbox --agent claude 2>/dev/null
+    [ -z "$(calls_matching '^template save')" ]
+    rm "$FAKE_SBX_DIR/prepare-says"
+    built_on 20260101
+    agent-sandbox --agent claude 2>/dev/null
+    [ -z "$(calls_matching '^template save')" ]
+    [[ "$(session_creates)" == *" -t agent-sandbox-claude:$base-20260101 claude "* ]]
 }
 
 @test "a failed create from the template falls back to the kit with a warning, then rebuilds" {
