@@ -35,6 +35,8 @@
 #
 # AGENT_SANDBOX_OLLAMA=<host>:<port> gives OpenCode an ollama provider for that Ollama server
 # (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
+# Not set, setup detects a server at this machine's localhost:11434, silently when there's none;
+# "" or "unset" turns Ollama off.
 #
 # Escape hatches:
 #   <id>-local ...            run the agent on the host (defined only if it is installed there)

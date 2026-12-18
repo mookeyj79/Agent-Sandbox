@@ -1134,19 +1134,23 @@ ses_c.json" ]
 # ---- Ollama -------------------------------------------------------------------------------
 # A stand-in Ollama server behind curl. With a status, curl gets that HTTP status and body (the
 # sbx proxy answers a dead server with 502); without one, nothing answers (curl exits 7). Each
-# Ollama URL asked for is logged to $FAKE_TOOLS_DIR/curl-urls. Any other URL goes to setup()'s
+# Ollama URL asked for is logged to $FAKE_TOOLS_DIR/curl-urls, and the --max-time of each
+# /api/tags request to $FAKE_TOOLS_DIR/tags-max-time. Any other URL goes to setup()'s
 # web stand-in, where OpenCode is already the newest 2.x, so the update stays quiet.
 fake_ollama() {
-    [ $# -gt 0 ] && printf '%s' "$1" > "$FAKE_TOOLS_DIR/ollama-status"
-    [ $# -gt 1 ] && printf '%s' "$2" > "$FAKE_TOOLS_DIR/ollama-body"
     npm_versions 2.4.4
     echo "opencode v2.4.4" > "$FAKE_TOOLS_DIR/opencode-version"
+    # Called again in one test, it only changes the answer: the web stand-in is moved once.
+    rm -f "$FAKE_TOOLS_DIR/ollama-status" "$FAKE_TOOLS_DIR/ollama-body"
+    [ $# -gt 0 ] && printf '%s' "$1" > "$FAKE_TOOLS_DIR/ollama-status"
+    [ $# -gt 1 ] && printf '%s' "$2" > "$FAKE_TOOLS_DIR/ollama-body"
+    [ -e "$BATS_TEST_TMPDIR/bin/curl-web" ] && return 0
     mv "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/curl-web"
     cat > "$BATS_TEST_TMPDIR/bin/curl" <<'SH'
 #!/usr/bin/env bash
-out=/dev/stdout fmt="" url="" data="" args=("$@")
+out=/dev/stdout fmt="" url="" data="" maxt="" args=("$@")
 while [ $# -gt 0 ]; do
-    case "$1" in -o) out=$2; shift 2 ;; -w) fmt=$2; shift 2 ;; -d|--data) data=$2; shift 2 ;; -H|--max-time) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
+    case "$1" in -o) out=$2; shift 2 ;; -w) fmt=$2; shift 2 ;; -d|--data) data=$2; shift 2 ;; --max-time) maxt=$2; shift 2 ;; -H) shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac
 done
 case "$url" in
     */api/tags) ;;
@@ -1161,6 +1165,7 @@ case "$url" in
     *) exec "$(dirname "$0")/curl-web" "${args[@]}" ;;
 esac
 echo "$url" >> "$FAKE_TOOLS_DIR/curl-urls"
+echo "$maxt" >> "$FAKE_TOOLS_DIR/tags-max-time"
 if [ ! -f "$FAKE_TOOLS_DIR/ollama-status" ]; then
     [ -n "$fmt" ] && printf '000'
     echo "curl: (7) Failed to connect" >&2
@@ -1258,18 +1263,86 @@ http://192.168.1.20:11434/api/tags" ]
     [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://192.168.1.20:11434/v1 ]
 }
 
-@test "Ollama: unset, set but empty, or 'unset' does nothing" {
+@test "Ollama: set but empty, or 'unset', does nothing" {
     fake_ollama 200 "$tags"
     kit_opencode_json
     cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
-    for s in AGENT_SANDBOX_OLLAMA- AGENT_SANDBOX_OLLAMA= AGENT_SANDBOX_OLLAMA=unset; do
+    for s in AGENT_SANDBOX_OLLAMA= AGENT_SANDBOX_OLLAMA=unset; do
         run bash "$stage/setup.sh" --agent opencode "$s"
         [ "$status" -eq 0 ]
         [[ "$output" != *Ollama* ]]
     done
+    [ ! -e "$FAKE_TOOLS_DIR/curl-urls" ]
+    cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "Ollama detected: not set, OpenCode gets the provider for localhost:11434, with one info line and a 2 s probe" {
+    fake_ollama 200 "$tags"
+    kit_opencode_json
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
+    [ "$status" -eq 0 ]
+    [ "$(grep /api/tags "$FAKE_TOOLS_DIR/curl-urls")" = http://host.docker.internal:11434/api/tags ]
+    [ "$(cat "$FAKE_TOOLS_DIR/tags-max-time")" = 2 ]
+    [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://host.docker.internal:11434/v1 ]
+    [ "$(jq -r '.provider.ollama.models | keys_unsorted | join(" ")' "$oc/opencode.json")" = "qwen3:8b gpt-oss:20b" ]
+    [ "$(jq -r '.model // "none"' "$oc/opencode.json")" = none ]
+    [[ "$output" != *WARNING* ]]
+    [ "$(grep -c 'Ollama' <<< "$output")" = 1 ]
+    [[ "$output" == *"agent-sandbox: found Ollama at localhost:11434 (2 models)"*"AGENT_SANDBOX_OLLAMA=unset"* ]]
+}
+
+@test "Ollama detected: no setting at all detects too" {
+    fake_ollama 200 "$tags"
     run bash "$stage/setup.sh" --agent opencode
     [ "$status" -eq 0 ]
-    [ ! -e "$FAKE_TOOLS_DIR/curl-urls" ]
+    [ "$(jq -r .provider.ollama.options.baseURL "$oc/opencode.json")" = http://host.docker.internal:11434/v1 ]
+}
+
+@test "Ollama detected: no answer, a 502 or a server with no models is silent and adds nothing" {
+    kit_opencode_json
+    cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+    fake_ollama
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
+    [ "$status" -eq 0 ]
+    [[ "$output" != *Ollama* ]]
+    for answer in "502|sbx proxy: upstream request to localhost:11434 failed" '200|{"models":[]}' '200|not json'; do
+        fake_ollama "${answer%%|*}" "${answer#*|}"
+        run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
+        [ "$status" -eq 0 ]
+        [[ "$output" != *Ollama* ]]
+        [[ "$output" != *WARNING* ]]
+    done
+    [ "$(grep -c /api/tags "$FAKE_TOOLS_DIR/curl-urls")" = 4 ]
+    cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "Ollama detected: the small-context warning still applies" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072 4096
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"WARNING: "*"qwen3:8b"*"4096"* ]]
+}
+
+@test "Ollama detected: Codex gets its provider too" {
+    fake_ollama 200 "$tags"
+    kit_codex_toml
+    run bash "$stage/setup.sh" --agent codex AGENT_SANDBOX_OLLAMA-
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"found Ollama at localhost:11434"* ]]
+    [ "$(codex_value model_providers.agent-sandbox-ollama base_url)" = '"http://host.docker.internal:11434/v1"' ]
+}
+
+@test "Ollama: a named server with no models warns once and adds no provider" {
+    fake_ollama 200 '{"models":[]}'
+    kit_opencode_json
+    cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"WARNING: "*"http://host.docker.internal:11434"*"no models"*"OpenCode starts without"* ]]
+    [ "$(cat "$FAKE_TOOLS_DIR/tags-max-time")" = 10 ]
     cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
 }
 
@@ -1373,11 +1446,11 @@ docker-agent	Docker Agent	.agents/ollama.yaml
 ROWS
 }
 
-@test "Ollama for Codex, Copilot and Docker Agent: unset, empty or 'unset' asks no server and writes nothing" {
+@test "Ollama for Codex, Copilot and Docker Agent: empty or 'unset' asks no server and writes nothing" {
     fake_ollama 200 "$tags"
     local id s
     for id in codex copilot docker-agent; do
-        for s in AGENT_SANDBOX_OLLAMA- AGENT_SANDBOX_OLLAMA= AGENT_SANDBOX_OLLAMA=unset; do
+        for s in AGENT_SANDBOX_OLLAMA= AGENT_SANDBOX_OLLAMA=unset; do
             run bash "$stage/setup.sh" --agent "$id" "$s"
             [ "$status" -eq 0 ]
             [[ "$output" != *Ollama* ]]
