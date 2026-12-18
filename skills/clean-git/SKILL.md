@@ -5,6 +5,18 @@ description: Merge outstanding PRs, then prune dead worktrees and branches. Use 
 
 Tidy the current repo: land open PRs, then sweep away what they leave behind. Merge first so the sweep catches the branches the merges just finished.
 
+## Home repos
+
+A **home repo** holds other projects as git repos of their own, in top-level folders its `.gitignore` ignores. List them from the repo root:
+
+```bash
+for d in */; do [ -e "$d.git" ] && git check-ignore -q "$d" && echo "${d%/}"; done
+```
+
+When that lists any, run every step below once per repo: the home repo and each sub-project, working from inside that repo's folder and following its own `AGENTS.md` or `CLAUDE.md`. `gh` targets the repo of the folder it runs in, so a PR is merged only from inside its own repo. When the arguments name a path, run only in the repo that holds it. Report under one heading per repo.
+
+Done when the report covers the home repo and every sub-project.
+
 ## 1. Merge outstanding PRs
 
 `git fetch --prune`, then list open PRs with `gh pr list`. For each one, check `gh pr view <n> --json mergeable,mergeStateStatus,isDraft,reviewDecision,statusCheckRollup` and merge it when it is **green**: not a draft, mergeable, checks passing, no changes requested. Merge with `gh pr merge <n> --delete-branch`, using a merge method the repo allows (`gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed`; prefer squash when several are allowed).

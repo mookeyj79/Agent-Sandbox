@@ -5,6 +5,18 @@ description: Land the current work (commit, open a PR, wait for CI, then merge).
 
 Land the current work on the default branch: commit, PR, **green** CI, squash-merge, sync. The user asked for all of it, so run straight through without stopping between steps. Stop only when a step goes **red**: a failed check, a conflict, a refused merge.
 
+## Home repos
+
+A **home repo** holds other projects as git repos of their own, in top-level folders its `.gitignore` ignores. List them from the repo root:
+
+```bash
+for d in */; do [ -e "$d.git" ] && git check-ignore -q "$d" && echo "${d%/}"; done
+```
+
+When that lists any, land each repo that has work: uncommitted changes, or a branch ahead of its default branch. Take the sub-projects first and the home repo last, each from inside its own folder and following its own `AGENTS.md` or `CLAUDE.md`, with its own branch, commit and PR. A repo that goes **red** stops there; the others still land. When the arguments name a path, land only the repo that holds it. Report under one heading per repo.
+
+Done when every repo with work is merged or stopped on a reported red.
+
 ## 0. Check for open gates
 
 Before step 1, look for work this branch is still waiting on: subagents still running for it (code review, implementers, screenshot runs), or a PR or linked ticket that requires an owner approval nobody has given yet. If there is any, list it and ask once whether to land anyway. This is the one stop before red.
