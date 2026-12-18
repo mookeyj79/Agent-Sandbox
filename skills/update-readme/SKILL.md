@@ -6,6 +6,18 @@ argument-hint: "[path to project or README] [focus, e.g. 'installation only']"
 
 Bring the README of the current project (or the path in the arguments) up to date. A README is the project's **front page**: someone who lands on the repo learns what it does for them, gets it running and sees it work, all within the first screen or two, and every claim on the page is shown, not just stated. Every fact is checked against the code. If the arguments name a focus, limit the changes to that and leave the rest alone.
 
+## Home repos
+
+A **home repo** holds other projects as git repos of their own, in top-level folders its `.gitignore` ignores. List them from the repo root:
+
+```bash
+for d in */; do [ -e "$d.git" ] && git check-ignore -q "$d" && echo "${d%/}"; done
+```
+
+When that lists any, run every step below once per repo: the home repo and each sub-project, working from inside that repo's folder and following its own `AGENTS.md` or `CLAUDE.md`. Update the sub-projects first, then the home repo: its README describes them, so it takes their facts from the READMEs just checked. When the arguments name a path, run only in the repo that holds it. Report under one heading per repo.
+
+Done when the report covers the home repo and every sub-project.
+
 ## 1. Survey the project
 
 Read before writing. Gather, from the files rather than from memory:

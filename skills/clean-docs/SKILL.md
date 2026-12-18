@@ -22,6 +22,18 @@ Ask of each passage: **does the reader need this to use, run, configure or decid
 
 **The agent-side record**, never cleaned by this skill: `CLAUDE.md`, `AGENTS.md`, `docs/agents/`, `docs/adr/`, `GLOSSARY.md`, `CODING_STANDARDS.md`, skill files (`**/SKILL.md`) and anything a `CLAUDE.md` or `AGENTS.md` names as agent reading.
 
+## Home repos
+
+A **home repo** holds other projects as git repos of their own, in top-level folders its `.gitignore` ignores. List them from the repo root:
+
+```bash
+for d in */; do [ -e "$d.git" ] && git check-ignore -q "$d" && echo "${d%/}"; done
+```
+
+When that lists any, run every step below once per repo: the home repo and each sub-project, working from inside that repo's folder and following its own `AGENTS.md` or `CLAUDE.md`. The home repo's agent-side record (such as `docs/agents/`) is shared by every sub-project: route a passage there only when it applies to all of them, and to the sub-project's own record otherwise. When the arguments name a path, run only in the repo that holds it. Report under one heading per repo.
+
+Done when the report covers the home repo and every sub-project.
+
 ## 1. Survey
 
 List the human docs in scope (`git ls-files '*.md' '*.txt' '*.rst'` and the paths in the arguments, minus the agent-side record). Read the agent-side record too: you need to know what's already recorded before moving anything there.

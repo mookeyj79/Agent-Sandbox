@@ -8,6 +8,18 @@ Tidy the files on disk in the current repo (or the path in the arguments): delet
 
 **Junk** is a file nobody wrote on purpose and nothing needs: it is regenerable or accidental. Anything else is **work**, and work is never deleted. When you can't tell which a file is, treat it as work and list it in the report.
 
+## Home repos
+
+A **home repo** holds other projects as git repos of their own, in top-level folders its `.gitignore` ignores. List them from the repo root:
+
+```bash
+for d in */; do [ -e "$d.git" ] && git check-ignore -q "$d" && echo "${d%/}"; done
+```
+
+When that lists any, run every step below once per repo: the home repo and each sub-project, working from inside that repo's folder and following its own `AGENTS.md` or `CLAUDE.md`. In the home repo, the sub-project folders are **Keep, ignored**: `git clean -ndX` lists them, and they hold another repo's work. When the arguments name a path, run only in the repo that holds it. Report under one heading per repo.
+
+Done when the report covers the home repo and every sub-project.
+
 ## 1. Survey
 
 Read the repo's stack first (manifests, build and CI files, `AGENTS.md` or `CLAUDE.md`, the existing `.gitignore`), so you know what its tools generate. Then list the candidates:
