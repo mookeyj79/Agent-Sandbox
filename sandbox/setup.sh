@@ -375,22 +375,27 @@ write_settings() {
 # ---- Ollama -------------------------------------------------------------------------------
 # AGENT_SANDBOX_OLLAMA=<host>:<port> connects an agent to an Ollama server: each agent with
 # Ollama support passes the setting in its row, and its prepare calls probe_ollama, then writes
-# a provider from the result into its own config. Agent Sandbox never manages the server or the
-# network policy, and never changes the agent's default model or sign-in.
+# a provider from the result into its own config. Not set, the server is detected: one at
+# Ollama's default address on the user's machine is used if it answers with models, and finding
+# none says nothing. "unset" or empty turns it off (docs/adr/0005). Agent Sandbox never manages
+# the server or the network policy, and never changes the agent's default model or sign-in.
 
 # Set by probe_ollama: the server's base URL (http://<host>:<port>) and its models, one per line.
 ollama_url="" ollama_models="" ollama_probed=""
 
 # Read the setting and ask the server for its models (/api/tags). Returns 0 with ollama_url and
-# ollama_models set when the server answered HTTP 200; else 1: the setting is off, or (after one
-# warning, naming agent $1) the server didn't answer, and the agent starts without the provider.
-# localhost and 127.0.0.1 become host.docker.internal, where the sbx proxy reaches the host's
-# localhost. Probes once per run. Call it directly, not in $(...), so the results stay set.
+# ollama_models set when the server answered HTTP 200 with at least one model; else 1: the
+# setting is off, nothing was detected, or (after one warning, naming agent $1) the named server
+# didn't answer, and the agent starts without the provider. localhost and 127.0.0.1 become
+# host.docker.internal, where the sbx proxy reaches the host's localhost. Detecting waits 2 s,
+# not 10: an old proxy deny rule makes the connection hang rather than fail. Probes once per
+# run. Call it directly, not in $(...), so the results stay set.
 probe_ollama() {
-    local agent="$1" value addr host body code reason
+    local agent="$1" value addr host body code reason detect="" wait=10 listed=""
     [ -n "$ollama_probed" ] && { [ -n "$ollama_url" ]; return; }
     ollama_probed=1
-    value="$(resolve_setting AGENT_SANDBOX_OLLAMA "")"
+    value="$(resolve_setting AGENT_SANDBOX_OLLAMA -)"
+    [ "$value" = - ] && { detect=1 value=localhost:11434 wait=2; }
     [ -n "$value" ] || return 1
     addr="${value#http://}"
     addr="${addr%/}"
@@ -398,20 +403,25 @@ probe_ollama() {
     case "$host" in localhost|127.0.0.1) addr="host.docker.internal${addr#"$host"}" ;; esac
     body="$work/ollama-tags.json"
     # The sbx proxy answers for a dead server itself (HTTP 502), so only the status says it's up.
-    code="$(curl -sS --max-time 10 -o "$body" -w '%{http_code}' "http://$addr/api/tags" 2>/dev/null)"
-    if [ "$code" = 200 ] && ollama_models="$(jq -r '.models[].name' "$body" 2>/dev/null)"; then
+    code="$(curl -sS --max-time "$wait" -o "$body" -w '%{http_code}' "http://$addr/api/tags" 2>/dev/null)"
+    [ "$code" = 200 ] && ollama_models="$(jq -r '.models[].name' "$body" 2>/dev/null)" && listed=1
+    if [ -n "$listed" ] && [ -n "$ollama_models" ]; then
         ollama_url="http://$addr"
         rm -f "$body"
+        [ -z "$detect" ] ||
+            echo "agent-sandbox: found Ollama at $value ($(wc -l <<< "$ollama_models" | tr -d ' ') models), so $agent can use its models. AGENT_SANDBOX_OLLAMA=unset turns this off." >&2
         return 0
     fi
     case "$code" in
-        200) reason="its model list (/api/tags) couldn't be read" ;;
+        200) if [ -n "$listed" ]; then reason="the Ollama server at http://$addr has no models"
+             else reason="its model list (/api/tags) couldn't be read"; fi ;;
         ""|000) reason="no answer from the Ollama server at http://$addr" ;;
         *) reason="the Ollama server at http://$addr answered HTTP $code: $(head -c 300 "$body" 2>/dev/null | tr -s '\r\n' ' ')" ;;
     esac
     rm -f "$body"
     ollama_models=""
-    echo "agent-sandbox: WARNING: $reason, so $agent starts without its ollama provider. Check that Ollama is running and AGENT_SANDBOX_OLLAMA=$value is right, then start a new sandbox." >&2
+    [ -n "$detect" ] ||
+        echo "agent-sandbox: WARNING: $reason, so $agent starts without its ollama provider. Check that Ollama is running and AGENT_SANDBOX_OLLAMA=$value is right, then start a new sandbox." >&2
     return 1
 }
 
