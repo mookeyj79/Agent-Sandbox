@@ -272,4 +272,4 @@ claude
    - `dnf`: `sudo dnf remove docker-sbx`
    - Tarball: `rm -rf ~/.docker/sbx`, and remove the `PATH` line from `~/.bashrc`
    - macOS: `brew uninstall sbx`
-3. Optionally delete the saved history (`%LOCALAPPDATA%\agent-sandbox\` on Windows, `~/.local/share/agent-sandbox/` on Linux/macOS), `~/.agent-sandbox-skills-updated`, `~/.agent-sandbox-skills-added`, `~/.agent-sandbox-images-pruned` and the folder you cloned.
+3. Optionally delete the saved history (`%LOCALAPPDATA%\agent-sandbox\` on Windows, `~/.local/share/agent-sandbox/` on Linux/macOS), `~/.agent-sandbox-skills-updated`, `~/.agent-sandbox-skills-added`, `~/.agent-sandbox-images-pruned`, `~/.agent-sandbox-updated` and the folder you cloned.

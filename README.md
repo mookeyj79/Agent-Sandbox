@@ -187,6 +187,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OLLAMA` | unset | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](#ollama) server's `host:port`, such as `localhost:11434`, whose models the agent can use. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
+| `AGENT_SANDBOX_NO_UPDATE` | unset | `1` stops the wrapper [updating itself](#updating). |
 | `AGENT_SANDBOX_DIR` | `~/.agent-sandbox` | Install only: where to clone this repo. Unset, a re-run keeps the clone already loaded. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Agent-Sandbox.git` | Install only: the repo to clone. |
 
@@ -379,7 +380,7 @@ Each run of an agent:
   - Ubuntu: `sudo apt update && sudo apt upgrade docker-sbx`
   - Debian, Fedora, RHEL, tarball: these installs have no repository to update from, so run the same [install command](docs/setup.md#2-install-sbx) again. It downloads the latest release.
   - macOS: `brew upgrade sbx`
-- **These scripts:** run `git pull` in the folder you cloned. The next run uses the new versions (open a new terminal first, so the wrapper reloads).
+- **These scripts** update themselves. Once a day, the first `<id>`, `<id>-local` or `agent-sandbox` command checks GitHub. If there's something new, it fast-forwards the folder you cloned, prints `agent-sandbox: updated <old> -> <new>`, and runs the command on the new version. It updates only a clone on its default branch (`main`) with no changes or commits of your own. With changes or commits, it says so and leaves the clone alone. On any other branch it does nothing. If GitHub can't be reached, it warns once and tries again the next day. To update now: `git pull` in the folder you cloned. To turn it off: `AGENT_SANDBOX_NO_UPDATE=1`.
 
 ## <img src=".github/assets/icon-limitations.png" width="40" alt=""> Limitations
 

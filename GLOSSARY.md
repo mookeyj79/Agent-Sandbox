@@ -20,6 +20,10 @@ _Avoid_: launcher, script
 The re-runnable `install.sh` / `install.ps1` that readies a machine to run the wrapper: tools, sign-ins, sandbox settings, the clone, and loading the wrapper in new shells.
 _Avoid_: setup (that's `sandbox/setup.sh`), bootstrap (Nowhere's), installer
 
+**Clone**:
+The git clone of this repo that a shell loads the wrapper from. The install creates it (at `~/.agent-sandbox` unless told otherwise) or keeps the one already loaded.
+_Avoid_: install folder, checkout
+
 **Project**:
 The host folder an agent was launched from. Sessions, history and sandbox names all belong to a project.
 _Avoid_: workspace, repo
@@ -61,3 +65,7 @@ Closing every leftover sandbox at the start of a launch.
 **Skill sync**:
 Making sure every skill in this repo, and every skill repo the wrappers list (`mattpocock/skills`), is installed in sbx once, and refreshing installed skills at most once a day.
 _Avoid_: skill install, skill update
+
+**Self-update**:
+Fast-forwarding the clone to its remote's default branch, at most once a day, when it's on that branch with nothing of its own (no local changes or commits). When it can't, it says so and leaves the clone alone; on any other branch it does nothing. It updates this repo only: agents, skills and `sbx` are updated elsewhere.
+_Avoid_: auto-update, upgrade
