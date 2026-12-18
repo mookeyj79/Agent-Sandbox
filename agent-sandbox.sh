@@ -41,6 +41,10 @@
 #   command claude ...        the same, even when claude-local isn't defined
 #   AGENT_SANDBOX_NO_SANDBOX=1   make `<id>` use the host
 #
+# Self-update: once a day, the first command fast-forwards this clone when it's on its remote's
+# default branch with no local changes or commits, then reruns on the new version.
+#   AGENT_SANDBOX_NO_UPDATE=1   turn it off
+#
 # Git Bash note: run it inside Windows Terminal (the old mintty window has no real console).
 
 _AGENT_SANDBOX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
@@ -403,6 +407,60 @@ _agent_sandbox_with_limit() {
     kill "$watcher" 2>/dev/null
     wait "$watcher" 2>/dev/null
     return "$rc"
+}
+
+# Self-update: fast-forward the clone to its remote's default branch, at most once a day, when
+# it's on that branch with no local changes or commits (untracked files don't count). With local
+# changes or commits it says how to update by hand; on another branch, or outside a clone with an
+# origin/HEAD, it does nothing. A failed or stuck fetch warns, and this run keeps its version.
+# Returns 0 only when the clone moved.
+#   $1  the clone
+# State in $HOME: .agent-sandbox-updated (time of the last check). AGENT_SANDBOX_NO_UPDATE=1
+# turns it off.
+_agent_sandbox_self_update() {
+    local dir="$1" stamp="$HOME/.agent-sandbox-updated" limit="${_AGENT_SANDBOX_UPDATE_TIMEOUT:-15}"
+    local top upstream branch old new n
+    [ "${AGENT_SANDBOX_NO_UPDATE-}" = 1 ] && return 1
+    [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ] && return 1
+    # The clone itself, not some repo that happens to hold the folder.
+    top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+    [ "$(cd "$top" && pwd -P)" = "$(cd "$dir" && pwd -P)" ] || return 1
+    # The remote's default branch, as `git clone` recorded it.
+    upstream=$(git -C "$dir" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null) || return 1
+    branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 1
+    [ "$branch" = "${upstream#origin/}" ] || return 1
+
+    # Before the fetch, so a network that's down costs one timeout a day, not one a run.
+    date > "$stamp"
+    if ! _agent_sandbox_with_limit "$limit" env GIT_TERMINAL_PROMPT=0 \
+            git -C "$dir" fetch --quiet origin </dev/null >/dev/null 2>&1; then
+        echo "$_AGENT_SANDBOX_TAG: couldn't check for updates to $dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$dir' pull --ff-only" >&2
+        return 1
+    fi
+    n=$(git -C "$dir" rev-list --count "HEAD..$upstream" 2>/dev/null) || return 1
+    [ "$n" -gt 0 ] || return 1
+    if [ "$(git -C "$dir" rev-list --count "$upstream..HEAD")" -gt 0 ] ||
+        ! git -C "$dir" diff --quiet HEAD -- 2>/dev/null; then
+        echo "$_AGENT_SANDBOX_TAG: updates available, but $dir has local changes or commits, so it was left as it is. To update when ready: git -C '$dir' pull" >&2
+        return 1
+    fi
+    old=$(git -C "$dir" rev-parse --short HEAD)
+    if ! git -C "$dir" merge --ff-only --quiet "$upstream" </dev/null >/dev/null 2>&1; then
+        echo "$_AGENT_SANDBOX_TAG: updates available, but couldn't fast-forward $dir, so it was left as it is. To update by hand: git -C '$dir' pull --ff-only" >&2
+        return 1
+    fi
+    new=$(git -C "$dir" rev-parse --short HEAD)
+    [ "$n" -eq 1 ] && n="1 commit" || n="$n commits"
+    echo "agent-sandbox: updated $old -> $new ($n)" >&2
+}
+
+# Self-update this clone, and when it moved, load the new wrapper into this shell. Returns 0 when
+# it did: the caller then reruns itself, so the whole command runs on the new version. Going on
+# with the old functions would copy the new sandbox/ into sandboxes the old wrapper prepares.
+_agent_sandbox_reload_if_updated() {
+    _agent_sandbox_self_update "$_AGENT_SANDBOX_DIR" || return 1
+    # shellcheck source=/dev/null  # this file: following it would lint it twice
+    source "$_AGENT_SANDBOX_DIR/agent-sandbox.sh"
 }
 
 # Skill repos every sandbox gets in full, besides this repo's own skills/. Each is installed
@@ -821,6 +879,10 @@ EOF
 # agent unchanged. Nothing else may come before --agent: that place is kept for wrapper flags.
 agent-sandbox() {
     local a id ids=""
+    case "${1-}" in
+        --allow-all-network | --agent)
+            if _agent_sandbox_reload_if_updated; then agent-sandbox "$@"; return; fi ;;
+    esac
     for id in $(_agent_sandbox_agent_ids); do ids="${ids:+$ids, }$id"; done
     if [ "${1-}" = --allow-all-network ]; then
         case "${2-}" in -*) set -- "$1" "$2" extra ;; esac   # a flag isn't a sandbox name
@@ -888,6 +950,7 @@ _agent_sandbox_define_commands() {
             # AGENT_SANDBOX_NO_SANDBOX=1: the host binary instead. Split by $(...), as the host
             # command may carry arguments.
             eval "$id() {
+                if _agent_sandbox_reload_if_updated; then $id \"\$@\"; return; fi
                 if _agent_sandbox_no_sandbox; then
                     command \$(_agent_sandbox_host_command $id || echo $id) \"\$@\"
                     return
@@ -896,7 +959,10 @@ _agent_sandbox_define_commands() {
             }"
         fi
         host="$(_agent_sandbox_host_command "$id")" &&
-            eval "$id-local() { command $host \"\$@\"; }"
+            eval "$id-local() {
+                if _agent_sandbox_reload_if_updated; then $id-local \"\$@\"; return; fi
+                command $host \"\$@\"
+            }"
     done
 }
 _agent_sandbox_define_commands

@@ -11,6 +11,9 @@ setup_fake_sbx() {
     : > "$FAKE_SBX_DIR/calls"
     # Templates have their own tests (template.bats), which turn them back on.
     export _AGENT_SANDBOX_TEMPLATE_MODE=off
+    # Self-update has its own tests (self-update.bats), which turn it back on. Left on, every test
+    # would fetch this repo's own clone.
+    export AGENT_SANDBOX_NO_UPDATE=1
     PATH="$REPO_ROOT/tests/fake-sbx:$PATH"
     # shellcheck source=agent-sandbox.sh  # paths are from the repo root, where CI runs
     source "$REPO_ROOT/agent-sandbox.sh"

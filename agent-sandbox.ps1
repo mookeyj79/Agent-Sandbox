@@ -37,6 +37,10 @@
 #   <id>-local ...                  run the agent on the host (defined only if it is installed there)
 #   claude.exe ...                  the same, even when claude-local isn't defined
 #   $env:AGENT_SANDBOX_NO_SANDBOX = '1'   make `<id>` use the host for this shell session
+#
+# Self-update: once a day, the first command fast-forwards this clone when it's on its remote's
+# default branch with no local changes or commits, then reruns on the new version.
+#   $env:AGENT_SANDBOX_NO_UPDATE = '1'   turn it off
 
 $script:AgentSandboxDir   = $PSScriptRoot
 # Prefix for the lines users paste back when something goes wrong. Each launch adds the
@@ -47,6 +51,7 @@ $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-P
 
 $script:AgentSandboxStateDir      = $HOME   # skill-sync markers; tests point this elsewhere
 $script:AgentSandboxSkillTimeoutSec = 120
+$script:AgentSandboxUpdateTimeoutSec = 15
 # Skill repos every sandbox gets in full, besides this repo's own skills/. Each is installed
 # once; after that the daily `sbx skills update` keeps it current.
 $script:AgentSandboxSkillRepos = @('mattpocock/skills')
@@ -226,6 +231,95 @@ function Add-AgentSandboxSkill {
         }
     } finally {
         Remove-Item $in, $log, $err -ErrorAction SilentlyContinue
+    }
+}
+
+function Invoke-AgentSandboxSelfUpdate {
+    # Self-update: fast-forward the clone to its remote's default branch, at most once a day, when
+    # it's on that branch with no local changes or commits (untracked files don't count). With
+    # local changes or commits it says how to update by hand; on another branch, or outside a
+    # clone with an origin/HEAD, it does nothing. A failed or stuck fetch warns, and this run keeps
+    # its version. Returns $true only when the clone moved.
+    # State in $script:AgentSandboxStateDir: .agent-sandbox-updated (time of the last check).
+    # $env:AGENT_SANDBOX_NO_UPDATE = '1' turns it off.
+    param([string]$Dir)
+    if ($env:AGENT_SANDBOX_NO_UPDATE -eq '1') { return $false }
+    $stamp = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-updated'
+    if ((Test-Path $stamp) -and (Get-Item $stamp -Force).LastWriteTime -gt (Get-Date).AddHours(-24)) { return $false }
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $git -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+    # The clone itself, not some repo that happens to hold the folder.
+    $top = & $git -C $Dir rev-parse --show-toplevel 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $top) { return $false }
+    $here = (Resolve-Path -LiteralPath $Dir).ProviderPath.TrimEnd('\', '/')
+    $there = (Resolve-Path -LiteralPath $top).ProviderPath.TrimEnd('\', '/')
+    if ($here -ne $there) { return $false }
+    # The remote's default branch, as `git clone` recorded it.
+    $upstream = & $git -C $Dir symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $upstream) { return $false }
+    $branch = & $git -C $Dir symbolic-ref --quiet --short HEAD 2>$null
+    if ($LASTEXITCODE -ne 0 -or $branch -ne ($upstream -replace '^origin/', '')) { return $false }
+
+    # Before the fetch, so a network that's down costs one timeout a day, not one a run.
+    Set-Content -Path $stamp -Value (Get-Date -Format o)
+    $limit = $script:AgentSandboxUpdateTimeoutSec
+    $in  = New-TemporaryFile
+    $log = New-TemporaryFile
+    $err = New-TemporaryFile
+    $prompt = $env:GIT_TERMINAL_PROMPT
+    $fetched = $false
+    try {
+        $env:GIT_TERMINAL_PROMPT = '0'
+        $p = Start-Process $git.Source -ArgumentList '-C', "`"$Dir`"", 'fetch', '--quiet', 'origin' -NoNewWindow -PassThru `
+            -RedirectStandardInput $in -RedirectStandardOutput $log -RedirectStandardError $err
+        $null = $p.Handle   # without this, ExitCode can come back empty
+        if ($p.WaitForExit($limit * 1000)) {
+            $fetched = $p.ExitCode -eq 0
+        } else {
+            try { $p.Kill($true) } catch { $p | Stop-Process -Force -ErrorAction SilentlyContinue }
+            $null = $p.WaitForExit(5000)
+        }
+    } finally {
+        $env:GIT_TERMINAL_PROMPT = $prompt
+        Remove-Item $in, $log, $err -ErrorAction SilentlyContinue
+    }
+    if (-not $fetched) {
+        Write-Host "$($script:AgentSandboxTag): couldn't check for updates to $Dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$Dir' pull --ff-only" -ForegroundColor Yellow
+        return $false
+    }
+    $n = [int](& $git -C $Dir rev-list --count "HEAD..$upstream" 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $n -le 0) { return $false }
+    $ahead = [int](& $git -C $Dir rev-list --count "$upstream..HEAD" 2>$null)
+    & $git -C $Dir diff --quiet HEAD -- 2>$null
+    if ($ahead -gt 0 -or $LASTEXITCODE -ne 0) {
+        Write-Host "$($script:AgentSandboxTag): updates available, but $Dir has local changes or commits, so it was left as it is. To update when ready: git -C '$Dir' pull" -ForegroundColor Yellow
+        return $false
+    }
+    $old = & $git -C $Dir rev-parse --short HEAD
+    & $git -C $Dir merge --ff-only --quiet $upstream *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "$($script:AgentSandboxTag): updates available, but couldn't fast-forward $Dir, so it was left as it is. To update by hand: git -C '$Dir' pull --ff-only" -ForegroundColor Yellow
+        return $false
+    }
+    $new = & $git -C $Dir rev-parse --short HEAD
+    $commits = if ($n -eq 1) { '1 commit' } else { "$n commits" }
+    Write-Host "agent-sandbox: updated $old -> $new ($commits)" -ForegroundColor DarkGray
+    return $true
+}
+
+function Get-AgentSandboxWrapperFile { Join-Path $script:AgentSandboxDir 'agent-sandbox.ps1' }
+
+function Publish-AgentSandboxReload {
+    # After a self-update, the command that found it dot-sources the new wrapper into its own scope
+    # and reruns from there, so the whole command runs on the new version: going on with the old
+    # functions would copy the new sandbox/ into sandboxes the old wrapper prepares. A function
+    # can't dot-source into its caller's scope (InvokeScript doesn't either), so when the shell
+    # loaded the wrapper globally, as a profile does, this copies the new functions, which it sees
+    # through that caller's scope, to global, and later commands in this shell run them too.
+    $file = Get-AgentSandboxWrapperFile
+    if (-not (Test-Path function:global:agent-sandbox)) { return }
+    foreach ($f in @(Get-ChildItem function: | Where-Object { $_.ScriptBlock.File -eq $file })) {
+        Set-Item "function:global:$($f.Name)" $f.ScriptBlock
     }
 }
 
@@ -741,6 +835,13 @@ function agent-sandbox {
     # $ErrorActionPreference decides whether the error is thrown; $LASTEXITCODE is set first.
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
     param()
+    if ($args.Count -gt 0 -and ($args[0] -ceq '--allow-all-network' -or $args[0] -ceq '--agent') -and
+        (Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir)) {
+        . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
+        Publish-AgentSandboxReload
+        agent-sandbox @args
+        return
+    }
     $ids = @($script:AgentSandboxAgents.Keys)
     if ($args.Count -gt 0 -and $args[0] -ceq '--allow-all-network') {
         if ($args.Count -gt 2 -or "$($args[1])".StartsWith('-')) {
@@ -918,10 +1019,28 @@ function Invoke-AgentSandboxHost {
     & $cmd[0] @rest
 }
 
+function Invoke-AgentSandboxLocal {
+    # What `<id>-local` runs: the agent's host binary, after the self-update.
+    param([string]$Agent, [object[]]$AgentArgs)
+    if (Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir) {
+        . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
+        Publish-AgentSandboxReload
+        Invoke-AgentSandboxLocal $Agent $AgentArgs
+        return
+    }
+    Invoke-AgentSandboxHost $Agent $AgentArgs
+}
+
 function Invoke-AgentSandboxCommand {
     # What `<id>` runs: the same as agent-sandbox --agent <id>, or with
     # $env:AGENT_SANDBOX_NO_SANDBOX = '1' the host binary.
     param([string]$Agent, [object[]]$AgentArgs)
+    if (Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir) {
+        . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
+        Publish-AgentSandboxReload
+        Invoke-AgentSandboxCommand $Agent $AgentArgs
+        return
+    }
     if ($env:AGENT_SANDBOX_NO_SANDBOX -eq '1') {
         Invoke-AgentSandboxHost $Agent $AgentArgs
         return
@@ -945,7 +1064,7 @@ foreach ($agentSandboxId in $script:AgentSandboxAgents.Keys) {
         Set-Item "function:$agentSandboxId" ([scriptblock]::Create("Invoke-AgentSandboxCommand '$agentSandboxId' `$args"))
     }
     if (Get-AgentSandboxHostCommand $agentSandboxId) {
-        Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create("Invoke-AgentSandboxHost '$agentSandboxId' `$args"))
+        Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create("Invoke-AgentSandboxLocal '$agentSandboxId' `$args"))
     }
 }
 Remove-Variable agentSandboxId, agentSandboxRow -ErrorAction SilentlyContinue
