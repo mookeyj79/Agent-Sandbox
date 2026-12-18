@@ -301,6 +301,25 @@ PARAMETER num_ctx 65536
 
 Create it with `ollama create qwen3-64k -f Modelfile`, then use `qwen3-64k`.
 
+**Setting the server's context on Linux (systemd):** this covers every model at once, but OpenCode still can't see it, so the warning stays for models without `num_ctx`. Run `sudo systemctl edit ollama` and add:
+
+```ini
+[Service]
+Environment="OLLAMA_CONTEXT_LENGTH=32768"
+Environment="OLLAMA_FLASH_ATTENTION=1"
+Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
+```
+
+The last two lines roughly halve the memory the context takes, so more of the model fits on the GPU. Then restart Ollama and check that a model picks the context up:
+
+```bash
+sudo systemctl restart ollama
+systemctl show ollama --property=Environment   # lists the three variables
+ollama run qwen3:8b "hi" >/dev/null && ollama ps   # CONTEXT shows 32768
+```
+
+The override lives in `/etc/systemd/system/ollama.service.d/override.conf` and survives Ollama updates. To change a value, edit it again and restart. Start a new sandbox afterwards: the server is only checked when a sandbox starts.
+
 **A server on another machine** is blocked by the private-range denies in [`NETWORK-POLICY.md`](NETWORK-POLICY.md). There are two ways to reach it:
 
 1. **Forward a port on your machine (keeps the denies).** Forward `localhost:11434` to the server, and leave the setting at `localhost:11434`:
