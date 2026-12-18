@@ -381,6 +381,8 @@ write_settings() {
 # the server or the network policy, and never changes the agent's default model or sign-in.
 
 # Set by probe_ollama: the server's base URL (http://<host>:<port>) and its models, one per line.
+# A model the server says can't use tools (its capabilities lack "tools") is left out: a coding
+# agent can't work with it. Older servers report no capabilities, and then every model is kept.
 ollama_url="" ollama_models="" ollama_probed=""
 
 # Read the setting and ask the server for its models (/api/tags). Returns 0 with ollama_url and
@@ -391,7 +393,7 @@ ollama_url="" ollama_models="" ollama_probed=""
 # not 10: an old proxy deny rule makes the connection hang rather than fail. Probes once per
 # run. Call it directly, not in $(...), so the results stay set.
 probe_ollama() {
-    local agent="$1" value addr host body code reason detect="" wait=10 listed=""
+    local agent="$1" value addr host body code reason detect="" wait=10 listed="" left="" note=""
     [ -n "$ollama_probed" ] && { [ -n "$ollama_url" ]; return; }
     ollama_probed=1
     value="$(resolve_setting AGENT_SANDBOX_OLLAMA -)"
@@ -404,16 +406,22 @@ probe_ollama() {
     body="$work/ollama-tags.json"
     # The sbx proxy answers for a dead server itself (HTTP 502), so only the status says it's up.
     code="$(curl -sS --max-time "$wait" -o "$body" -w '%{http_code}' "http://$addr/api/tags" 2>/dev/null)"
-    [ "$code" = 200 ] && ollama_models="$(jq -r '.models[].name' "$body" 2>/dev/null)" && listed=1
+    [ "$code" = 200 ] && ollama_models="$(jq -r '.models[] | select(.capabilities == null or (.capabilities | index("tools"))) | .name' "$body" 2>/dev/null)" &&
+        left="$(jq -r '[.models[] | select(.capabilities != null and (.capabilities | index("tools") | not)) | .name] | join(", ")' "$body")" && listed=1
+    [ -z "$left" ] || note="left out $(tr -cd , <<< "$left" | wc -c | awk '{print $1 + 1}') that can't use tools: $left"
     if [ -n "$listed" ] && [ -n "$ollama_models" ]; then
         ollama_url="http://$addr"
         rm -f "$body"
-        [ -z "$detect" ] ||
-            echo "agent-sandbox: found Ollama at $value ($(wc -l <<< "$ollama_models" | tr -d ' ') models), so $agent can use its models. AGENT_SANDBOX_OLLAMA=unset turns this off." >&2
+        if [ -n "$detect" ]; then
+            echo "agent-sandbox: found Ollama at $value ($(wc -l <<< "$ollama_models" | tr -d ' ') models${note:+; $note}), so $agent can use its models. AGENT_SANDBOX_OLLAMA=unset turns this off." >&2
+        elif [ -n "$note" ]; then
+            echo "agent-sandbox: ${note/that/Ollama models that}" >&2
+        fi
         return 0
     fi
     case "$code" in
-        200) if [ -n "$listed" ]; then reason="the Ollama server at http://$addr has no models"
+        200) if [ -n "$left" ]; then reason="the Ollama server at http://$addr has no models that can use tools (only $left)"
+             elif [ -n "$listed" ]; then reason="the Ollama server at http://$addr has no models"
              else reason="its model list (/api/tags) couldn't be read"; fi ;;
         ""|000) reason="no answer from the Ollama server at http://$addr" ;;
         *) reason="the Ollama server at http://$addr answered HTTP $code: $(head -c 300 "$body" 2>/dev/null | tr -s '\r\n' ' ')" ;;
@@ -453,7 +461,7 @@ ollama_contexts() {
 # before Ollama silently cuts the start of the conversation off; output gets a quarter of it, at
 # most 32k. Only warns if it can't be written: OpenCode works without it.
 add_ollama_opencode() {
-    local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" contexts small
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" contexts small unknown
     probe_ollama OpenCode || return 0
     contexts="$(ollama_contexts)"
     # OpenCode's compaction fails on a context this small ("Compaction summary did not match the
@@ -461,6 +469,12 @@ add_ollama_opencode() {
     small="$(awk -F'\t' '$2 != "" && $2 + 0 < 16384 { printf "%s%s (%s tokens)", (n++ ? ", " : ""), $1, $2 }' <<< "$contexts")"
     [ -z "$small" ] ||
         echo "agent-sandbox: WARNING: Ollama runs $small with too small a context for OpenCode, which fails when it compacts a long session. On the Ollama host, set OLLAMA_CONTEXT_LENGTH (e.g. 32768) and restart Ollama, then start a new sandbox." >&2
+    # A model with no known context runs with whatever the server defaults to (often 4096, too
+    # small for OpenCode's first prompt), and OpenCode can't tell when to compact. Only num_ctx in
+    # the Modelfile both fixes it and tells OpenCode, so warn on every start until it's there.
+    unknown="$(awk -F'\t' 'NR == FNR { known[$1]; next } $0 != "" && !($0 in known)' <(printf '%s\n' "$contexts") <(printf '%s\n' "$ollama_models") | paste -sd, - | sed 's/,/, /g')"
+    [ -z "$unknown" ] ||
+        echo "agent-sandbox: WARNING: Ollama didn't say what context $unknown $( [[ "$unknown" == *,* ]] && echo run || echo runs ) with, so OpenCode can't tell when to compact, and Ollama's default (often 4096 tokens) is too small for it. Give each a num_ctx of 32768 or more in its Modelfile (README: Ollama), then start a new sandbox." >&2
     { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
         jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$contexts" '
             ([$contexts | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}]

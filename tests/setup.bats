@@ -1198,6 +1198,8 @@ kit_opencode_json() {
 
 @test "Ollama: localhost becomes host.docker.internal, and on 200 OpenCode gets an ollama provider listing its models" {
     fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072 65536
+    ollama_show gpt-oss:20b 131072 65536
     kit_opencode_json
     run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
     [ "$status" -eq 0 ]
@@ -1232,12 +1234,17 @@ kit_opencode_json() {
     [ "$status" -eq 0 ]
     [ "$(opencode_limit qwen3:8b)" = "8192 2048" ]
     [ "$(opencode_limit gpt-oss:20b)" = none ]
-    # A server that tells nothing (no /api/show or /api/ps): no limits, no warning.
+    # gpt-oss:20b's context is unknown, so it gets the unknown-context warning (qwen3:8b, at
+    # 8192, gets the small-context one).
+    [ "$(grep -c "didn't say" <<< "$output")" = 1 ]
+    [[ "$output" == *"didn't say what context gpt-oss:20b runs with"* ]]
+    # A server that tells nothing (no /api/show or /api/ps): no limits, and one warning naming both.
     rm -rf "$FAKE_TOOLS_DIR/ollama-show" "$FAKE_TOOLS_DIR/ollama-ps"
     run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
     [ "$status" -eq 0 ]
     [ "$(opencode_limit qwen3:8b)" = none ]
-    [[ "$output" != *WARNING* ]]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"didn't say what context qwen3:8b, gpt-oss:20b run with"* ]]
 }
 
 @test "Ollama: a model whose context is under 16k gets one warning naming it, with the server setting that fixes it" {
@@ -1278,6 +1285,8 @@ http://192.168.1.20:11434/api/tags" ]
 
 @test "Ollama detected: not set, OpenCode gets the provider for localhost:11434, with one info line and a 2 s probe" {
     fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072 65536
+    ollama_show gpt-oss:20b 131072 65536
     kit_opencode_json
     run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
     [ "$status" -eq 0 ]
@@ -1319,6 +1328,7 @@ http://192.168.1.20:11434/api/tags" ]
 @test "Ollama detected: the small-context warning still applies" {
     fake_ollama 200 "$tags"
     ollama_show qwen3:8b 131072 4096
+    ollama_show gpt-oss:20b 131072 65536
     run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
     [ "$status" -eq 0 ]
     [ "$(grep -c WARNING <<< "$output")" = 1 ]
@@ -1332,6 +1342,61 @@ http://192.168.1.20:11434/api/tags" ]
     [ "$status" -eq 0 ]
     [[ "$output" == *"found Ollama at localhost:11434"* ]]
     [ "$(codex_value model_providers.agent-sandbox-ollama base_url)" = '"http://host.docker.internal:11434/v1"' ]
+}
+
+# A server reporting capabilities: two models with tools, two without.
+caps_tags='{"models":[{"name":"qwen3:8b","capabilities":["completion","tools","thinking"]},{"name":"stheno:8b","capabilities":["completion"]},{"name":"gemma3:12b","capabilities":["completion","vision"]},{"name":"gpt-oss:20b","capabilities":["completion","tools"]}]}'
+
+@test "Ollama detected: models that can't use tools are left out, and the info line names them" {
+    fake_ollama 200 "$caps_tags"
+    ollama_show qwen3:8b 131072 65536
+    ollama_show gpt-oss:20b 131072 65536
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.provider.ollama.models | keys_unsorted | join(" ")' "$oc/opencode.json")" = "qwen3:8b gpt-oss:20b" ]
+    [ "$(grep -c Ollama <<< "$output")" = 1 ]
+    [[ "$output" == *"found Ollama at localhost:11434 (2 models; left out 2 that can't use tools: stheno:8b, gemma3:12b)"* ]]
+    [[ "$output" != *WARNING* ]]
+}
+
+@test "Ollama: a named server's tool-less models are left out with one info line, not a warning" {
+    fake_ollama 200 "$caps_tags"
+    kit_codex_toml
+    run bash "$stage/setup.sh" --agent codex AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [[ "$output" != *WARNING* ]]
+    [[ "$output" == *"agent-sandbox: left out 2 Ollama models that can't use tools: stheno:8b, gemma3:12b"* ]]
+    grep -qF '# Models on the server: qwen3:8b, gpt-oss:20b.' "$HOME/.codex/config.toml"
+}
+
+@test "Ollama: only tool-less models is no models: silent when detected, a warning when named" {
+    local only='{"models":[{"name":"stheno:8b","capabilities":["completion"]}]}'
+    fake_ollama 200 "$only"
+    kit_opencode_json
+    cp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA-
+    [ "$status" -eq 0 ]
+    [[ "$output" != *Ollama* ]]
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"WARNING: "*"has no models that can use tools"*"stheno:8b"* ]]
+    cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
+}
+
+@test "Ollama: a model whose context Ollama doesn't report gets one warning naming it, pointing at num_ctx" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072 65536
+    ollama_show gpt-oss:20b 131072
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$status" -eq 0 ]
+    [ "$(grep -c WARNING <<< "$output")" = 1 ]
+    [[ "$output" == *"WARNING: Ollama didn't say what context gpt-oss:20b runs with"*"4096"*"num_ctx"* ]]
+    [[ "$(grep WARNING <<< "$output")" != *qwen3:8b* ]]
+    # Codex doesn't compact by OpenCode's rules: no such warning there.
+    kit_codex_toml
+    run bash "$stage/setup.sh" --agent codex AGENT_SANDBOX_OLLAMA=localhost:11434
+    [[ "$output" != *WARNING* ]]
 }
 
 @test "Ollama: a named server with no models warns once and adds no provider" {
