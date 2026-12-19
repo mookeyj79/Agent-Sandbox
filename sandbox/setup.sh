@@ -351,9 +351,10 @@ install_rm_guard() {
     ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
 
-# Default model / effort / permission mode, the status line, and Code Mode (experimental; it can
-# only be turned on from user settings, not a project's). Flags passed to `claude` still
-# override these.
+# Default model / effort / permission mode, the status line, auto-compact at the full 1M window
+# (Claude Code's own default compacts near 400k; a value already in settings.json is kept), and
+# Code Mode (experimental; it can only be turned on from user settings, not a project's). Flags
+# passed to `claude` still override these.
 write_settings() {
     local f="$c/settings.json" model effort mode sl=""
     model="$(resolve_setting AGENT_SANDBOX_CLAUDE_MODEL "$DEFAULT_MODEL")"
@@ -368,6 +369,7 @@ write_settings() {
       | (if $e != "" then .effortLevel = $e else . end)
       | (if $p != "" then .permissions.defaultMode = $p else . end)
       | (if $sl != "" then .statusLine = {type: "command", command: $sl} else . end)
+      | .autoCompactWindow //= 1000000
       | .env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = "1"
     ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 }
