@@ -363,6 +363,45 @@ function Move-AgentSandboxLegacyHistory {
     }
 }
 
+function Get-AgentSandboxHere {
+    # The project folder as its key is built from: on Linux and macOS with symlinks resolved, as
+    # the bash wrapper's `pwd -P`, so a folder reached by two paths has one key and one history.
+    $path = (Get-Location).ProviderPath
+    if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
+        $resolved = & /bin/pwd -P 2>$null
+        if ($resolved) { $path = "$resolved" }
+    }
+    $path
+}
+
+function Merge-AgentSandboxMovedHistory {
+    # One-time merge of history saved under the key of the path as typed ($OldKey), from before
+    # keys used the resolved path, into the resolved path's key ($NewKey), for every agent. A move
+    # when the new folder doesn't exist yet; otherwise files the new folder lacks are copied over
+    # and the old folder is marked done, so it's merged once and nothing is overwritten.
+    param([string]$OldKey, [string]$NewKey)
+    if ($OldKey -eq $NewKey) { return }
+    foreach ($agent in @(Get-ChildItem -Directory -LiteralPath $script:AgentSandboxStore -ErrorAction SilentlyContinue)) {
+        $old = Join-Path $agent.FullName $OldKey
+        $new = Join-Path $agent.FullName $NewKey
+        if (-not (Test-Path -LiteralPath $old) -or (Test-Path -LiteralPath (Join-Path $old '.merged'))) { continue }
+        if (-not (Test-Path -LiteralPath $new)) {
+            Move-Item -LiteralPath $old $new -ErrorAction SilentlyContinue
+            continue
+        }
+        $ok = $true
+        foreach ($f in @(Get-ChildItem -Recurse -File -Force -LiteralPath $old)) {
+            $dest = Join-Path $new $f.FullName.Substring($old.Length)
+            if (Test-Path -LiteralPath $dest) { continue }
+            try {
+                New-Item -ItemType Directory -Force (Split-Path $dest) -ErrorAction Stop | Out-Null
+                Copy-Item -LiteralPath $f.FullName $dest -ErrorAction Stop
+            } catch { $ok = $false }
+        }
+        if ($ok) { New-Item -ItemType File (Join-Path $old '.merged') | Out-Null }
+    }
+}
+
 function Get-AgentSandboxNewName {
     # A fresh sandbox name: <agent>-<key>-<4 random chars>, so several windows can share a folder.
     param([string]$Agent, [string]$Key)
@@ -432,6 +471,8 @@ function Initialize-AgentSandbox {
         $secrets = Get-AgentSandboxSecret $Sandbox
         if ($null -ne $secrets) { $settings += "SBX_SECRETS=$secrets" }
     }
+    # The project's path on the host, so setup can name its folder of host Claude sessions.
+    $settings += "HOST_DIR=$(Get-AgentSandboxHere)"
     Copy-AgentSandboxSubscriptionIn $Sandbox $id
     # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
     $said = @(& sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings)
@@ -894,8 +935,9 @@ function Invoke-AgentSandbox {
     Sync-AgentSandboxSkill $script:AgentSandboxDir
     Invoke-AgentSandboxSweep
 
-    $path = (Get-Location).ProviderPath
+    $path = Get-AgentSandboxHere
     Move-AgentSandboxLegacyHistory $path
+    Merge-AgentSandboxMovedHistory (Get-AgentSandboxProjectKey (Get-Location).ProviderPath) (Get-AgentSandboxProjectKey $path)
     $name = Get-AgentSandboxNewName $Agent (Get-AgentSandboxProjectKey $path)
 
     # Read-only views of earlier sessions. sandbox/setup.sh tells the agent where they are.

@@ -43,6 +43,30 @@ Describe 'History store' {
         $new | Should -Exist
     }
 
+    It "merges history under a symlinked path's key into the resolved path's key, once, overwriting nothing" {
+        $old = Join-Path $agentStore 'link-0badf00d'
+        New-Item -ItemType Directory -Force (Join-Path $old 'projects'), (Join-Path $store 'projects') | Out-Null
+        Set-Content (Join-Path $old 'projects/a.jsonl') 'old'
+        Set-Content (Join-Path $old 'projects/b.jsonl') 'kept'
+        Set-Content (Join-Path $store 'projects/b.jsonl') 'new'
+        Merge-AgentSandboxMovedHistory 'link-0badf00d' $key
+        Get-Content (Join-Path $store 'projects/a.jsonl') | Should -Be 'old'
+        Get-Content (Join-Path $store 'projects/b.jsonl') | Should -Be 'new'
+        Join-Path $old '.merged' | Should -Exist
+        Set-Content (Join-Path $old 'projects/c.jsonl') 'later'
+        Merge-AgentSandboxMovedHistory 'link-0badf00d' $key
+        Join-Path $store 'projects/c.jsonl' | Should -Not -Exist
+    }
+
+    It "moves history under a symlinked path's key whole when the resolved key has none" {
+        $old = Join-Path $agentStore 'link-0badf00d'
+        New-Item -ItemType Directory -Force $old | Out-Null
+        Set-Content (Join-Path $old 'x.jsonl') 's'
+        Merge-AgentSandboxMovedHistory 'link-0badf00d' $key
+        Get-Content (Join-Path $store 'x.jsonl') | Should -Be 's'
+        $old | Should -Not -Exist
+    }
+
     It "gives <Id> new names that are unique per window, but trace back to its store" -ForEach $rows {
         $a = Get-AgentSandboxNewName $Id $key
         $b = Get-AgentSandboxNewName $Id $key

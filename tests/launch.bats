@@ -11,6 +11,8 @@ setup() {
     date > "$HOME/.agent-sandbox-skills-updated"
     project="$BATS_TEST_TMPDIR/My Project"
     mkdir -p "$project"
+    # Keys come from the resolved path (macOS's /tmp is a symlink).
+    project="$(cd "$project" && pwd -P)"
     cd "$project"
     key=$(_agent_sandbox_project_key "$project")
     store="$XDG_DATA_HOME/agent-sandbox/history/claude/$key"
@@ -75,9 +77,50 @@ host_claude() {
         done
         run agent-sandbox --agent "$id"
         for v in $settings; do unset "$v"; done
-        # The wrapper's own SBX_SECRETS (opencode only) comes after the user's settings.
-        [[ "$(calls_matching '^exec ' | sed 's/ SBX_SECRETS=[^ ]*$//')" == *"setup.sh --agent $id$want"$'\n'* ]]
+        # The wrapper's own SBX_SECRETS (opencode only) and HOST_DIR come after the user's settings.
+        [[ "$(calls_matching '^exec ' | sed 's/ HOST_DIR=.*$//; s/ SBX_SECRETS=[^ ]*$//')" == *"setup.sh --agent $id$want"$'\n'* ]]
     done < <(agent_rows)
+}
+
+@test "setup gets the project's path on the host, symlinks resolved, and the key follows it" {
+    ln -s "$project" "$BATS_TEST_TMPDIR/link"
+    cd "$BATS_TEST_TMPDIR/link"
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    [[ "$(calls_matching '^exec .*setup\.sh --agent claude AGENT')" == *" HOST_DIR=$(cd "$project" && pwd -P)" ]]
+    [[ "$(calls_matching '^create ')" == *"claude-$key-"* ]]
+}
+
+@test "history saved under a symlinked path's key moves to the resolved path's key, once" {
+    local link="$BATS_TEST_TMPDIR/link" old
+    ln -s "$project" "$link"
+    old="$XDG_DATA_HOME/agent-sandbox/history/claude/$(_agent_sandbox_project_key "$link")"
+    mkdir -p "$old/projects" "$store/projects"
+    echo old > "$old/projects/a.jsonl"
+    echo kept > "$old/projects/b.jsonl"
+    echo new > "$store/projects/b.jsonl"
+    cd "$link"
+    run agent-sandbox --agent claude
+    [ "$status" -eq 0 ]
+    [ "$(cat "$store/projects/a.jsonl")" = old ]
+    [ "$(cat "$store/projects/b.jsonl")" = new ]
+    [ -e "$old/.merged" ]
+    # Merged once: a file added under the old key later isn't copied.
+    echo later > "$old/projects/c.jsonl"
+    run agent-sandbox --agent claude
+    [ ! -e "$store/projects/c.jsonl" ]
+}
+
+@test "history under a symlinked path's key is moved whole when the resolved key has none" {
+    local link="$BATS_TEST_TMPDIR/link" old
+    ln -s "$project" "$link"
+    old="$XDG_DATA_HOME/agent-sandbox/history/opencode/$(_agent_sandbox_project_key "$link")"
+    mkdir -p "$old"
+    echo s > "$old/ses_1.json"
+    cd "$link"
+    run agent-sandbox --agent claude
+    [ "$(cat "$XDG_DATA_HOME/agent-sandbox/history/opencode/$key/ses_1.json")" = s ]
+    [ ! -e "$old" ]
 }
 
 @test "doesn't start an agent in a sandbox whose setup failed" {
@@ -294,7 +337,7 @@ claude-other-c0a307ea-fry4              service   groq        (stored)
 TXT
     run agent-sandbox --agent opencode
     [ "$status" -eq 0 ]
-    [[ "$(calls_matching '^exec .*setup\.sh --agent opencode AGENT')" == *" SBX_SECRETS=github,anthropic:oauth,mistral,openai:oauth" ]]
+    [[ "$(calls_matching '^exec .*setup\.sh --agent opencode AGENT' | sed 's/ HOST_DIR=.*$//')" == *" SBX_SECRETS=github,anthropic:oauth,mistral,openai:oauth" ]]
     # Only OpenCode uses them.
     : > "$FAKE_SBX_DIR/calls"
     run agent-sandbox --agent claude
@@ -303,7 +346,7 @@ TXT
 
 @test "OpenCode's setup gets an empty SBX_SECRETS with no secrets, and none when sbx can't list them" {
     run agent-sandbox --agent opencode
-    [[ "$(calls_matching '^exec .*setup\.sh --agent opencode AGENT')" == *" SBX_SECRETS=" ]]
+    [[ "$(calls_matching '^exec .*setup\.sh --agent opencode AGENT' | sed 's/ HOST_DIR=.*$//')" == *" SBX_SECRETS=" ]]
     : > "$FAKE_SBX_DIR/calls"
     touch "$FAKE_SBX_DIR/secret-ls-fails"
     run agent-sandbox --agent opencode

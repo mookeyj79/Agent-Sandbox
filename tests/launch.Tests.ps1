@@ -81,9 +81,9 @@ Describe 'launch' {
         }
         agent-sandbox --agent $Id 6>$null
         foreach ($v in $Settings) { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
-        # The wrapper's own SBX_SECRETS (opencode only) comes after the user's settings.
+        # The wrapper's own SBX_SECRETS (opencode only) and HOST_DIR come after the user's settings.
         Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent *' -and $_ -notlike '* --save' } |
-            ForEach-Object { $_ -replace ' SBX_SECRETS=\S*$', '' } |
+            ForEach-Object { $_ -replace ' HOST_DIR=.*$', '' -replace ' SBX_SECRETS=\S*$', '' } |
             Should -Match ("setup\.sh --agent $Id" + (($want | ForEach-Object { " $_" }) -join '') + '$')
     }
 
@@ -274,7 +274,7 @@ Describe 'launch' {
                 '(global)                                service   openai      (oauth configured)') -join "`n")
             agent-sandbox --agent opencode 6>$null
             Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent opencode AGENT*' } |
-                Should -BeLike '* SBX_SECRETS=github,anthropic:oauth,mistral,openai:oauth'
+                Should -BeLike '* SBX_SECRETS=github,anthropic:oauth,mistral,openai:oauth HOST_DIR=*'
             # Only OpenCode uses them.
             Remove-Item (Join-Path $env:FAKE_SBX_DIR 'calls')
             agent-sandbox --agent claude 6>$null
@@ -283,7 +283,7 @@ Describe 'launch' {
 
         It 'passes an empty SBX_SECRETS with no secrets, and none when sbx cannot list them' {
             agent-sandbox --agent opencode 6>$null
-            Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent opencode AGENT*' } | Should -BeLike '* SBX_SECRETS='
+            Get-SbxCall | Where-Object { $_ -like 'exec *setup.sh --agent opencode AGENT*' } | Should -BeLike '* SBX_SECRETS= HOST_DIR=*'
             Remove-Item (Join-Path $env:FAKE_SBX_DIR 'calls')
             Set-FakeFile (Join-Path $env:FAKE_SBX_DIR 'secret-ls-fails') ''
             agent-sandbox --agent opencode 6>$null

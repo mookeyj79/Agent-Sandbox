@@ -13,7 +13,8 @@
 #                            NAME=unset   the same (an empty variable can't exist in older PowerShell)
 #                            NAME=value   use value
 #   A setting not passed counts as not set. The wrapper also passes SBX_SECRETS=<name>[:oauth],...
-#   to opencode: the host's sbx secrets (see sbx_secrets).
+#   to opencode: the host's sbx secrets (see sbx_secrets); and HOST_DIR=<path> to every agent: the
+#   project's path on the host, symlinks resolved (see note_earlier_sessions).
 #        bash setup.sh --agent <id> --save     write the agent's history to out/ beside this
 #                                              script, for the wrapper to copy to the history
 #                                              store (nothing, for an agent without one)
@@ -143,6 +144,12 @@ note_earlier_sessions() {
         "$agent"-*-????) key="${SANDBOX_NAME#"$agent"-}"; key="${key%-????}" ;;
     esac
     own="$sandbox_history/<agent>/${key:-<project>}/"
+    # This project's folder of host Claude sessions: Claude names it after the project's path,
+    # every character but a letter or digit made a dash. The wrapper passes the path as HOST_DIR.
+    local host_dir="" s
+    for s in ${settings[@]+"${settings[@]}"}; do
+        case "$s" in HOST_DIR=?*) host_dir="$(printf '%s' "${s#HOST_DIR=}" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')" ;; esac
+    done
     {
         case "$agent" in
             claude)
@@ -176,6 +183,10 @@ note_earlier_sessions() {
                 [ -d "$host_history" ] && echo "- \`$host_history/<encoded-path>/<session-id>.jsonl\`: Claude Code sessions run directly on the host."
                 ;;
         esac
+        if [ -d "$host_history" ] && [ -n "$host_dir" ]; then
+            echo
+            echo "This project's sessions run on the host are in \`$host_history/$host_dir/\`."
+        fi
         if [ -d "$sandbox_history" ]; then
             echo
             if [ -n "$key" ]; then

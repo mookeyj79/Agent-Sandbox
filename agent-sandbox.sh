@@ -141,6 +141,30 @@ _agent_sandbox_data_home() {
 
 _agent_sandbox_store_root() { printf '%s/agent-sandbox/history' "$(_agent_sandbox_data_home)"; }
 
+# The project folder as its key is built from: Windows form on Windows (`pwd -W`), else with
+# symlinks resolved (`pwd -P`), so a folder reached by two paths has one key and one history.
+_agent_sandbox_here() {
+    if _agent_sandbox_is_windows; then pwd -W; else pwd -P; fi
+}
+
+# One-time merge of history saved under the key of the path as typed ($1), from before keys
+# used the resolved path, into the resolved path's key ($2), for every agent. A move when the
+# new folder doesn't exist yet; otherwise files the new folder lacks are copied over and the
+# old folder is marked done, so it's merged once and nothing is overwritten.
+_agent_sandbox_merge_moved_history() {
+    local old_key="$1" new_key="$2" agent old new
+    [ "$old_key" != "$new_key" ] || return 0
+    for agent in "$(_agent_sandbox_store_root)"/*/; do
+        old="$agent$old_key" new="$agent$new_key"
+        if [ ! -d "$old" ] || [ -e "$old/.merged" ]; then continue; fi
+        if [ ! -e "$new" ]; then
+            mv "$old" "$new" 2>/dev/null || true
+        elif cp -Rn "$old/." "$new/" 2>/dev/null; then
+            : > "$old/.merged"
+        fi
+    done
+}
+
 # Project key for a folder: <leaf>-<hash>, with no agent in it. On Windows, pass the Windows form
 # of the path (`pwd -W`); it is normalized like the PowerShell wrapper does, so both share a
 # history folder (see tests/project-keys.tsv).
@@ -228,6 +252,8 @@ _agent_sandbox_prepare() {
     # shellcheck disable=SC2046
     for v in $(printf '%s' "${row##*$'\t'}"); do settings+=("$(_agent_sandbox_setting "$v")"); done
     if [ "$id" = opencode ] && v="$(_agent_sandbox_secrets "$name")"; then settings+=("SBX_SECRETS=$v"); fi
+    # The project's path on the host, so setup can name its folder of host Claude sessions.
+    settings+=("HOST_DIR=$(_agent_sandbox_here)")
     _agent_sandbox_subscription_in "$name" "$id"
     # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
     local said rc
@@ -764,7 +790,9 @@ _agent_sandbox_main() {
     _agent_sandbox_sweep
 
     local here name out
-    if _agent_sandbox_is_windows; then here="$(pwd -W)"; else here="$PWD"; fi
+    here="$(_agent_sandbox_here)"
+    _agent_sandbox_is_windows ||
+        _agent_sandbox_merge_moved_history "$(_agent_sandbox_project_key "$PWD")" "$(_agent_sandbox_project_key "$here")"
     name="$(_agent_sandbox_new_name "$id" "$(_agent_sandbox_project_key "$here")")"
 
     # Read-only views of earlier sessions. sandbox/setup.sh tells the agent where they are.
