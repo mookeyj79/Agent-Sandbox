@@ -16,7 +16,8 @@ need() {
         echo "check: installing $1" >&2
         { sudo apt-get install -y "$1" || { sudo apt-get update && sudo apt-get install -y "$1"; }; } >/dev/null 2>&1
     fi
-    command -v "$1" >/dev/null 2>&1 || { echo "check: $1 is missing; install it first" >&2; exit 1; }
+    command -v "$1" >/dev/null 2>&1 ||
+        { echo "check: $1 is missing; install it from your package manager (sudo apt-get install $1, or brew install $1)" >&2; exit 1; }
 }
 
 lint() {

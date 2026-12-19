@@ -284,6 +284,14 @@ From [Docker's docs](https://docs.docker.com/ai/sandboxes/configuration/settings
 - `clipboard.imagePaste`: processes in a sandbox can read images from the host clipboard.
 - `claude.remoteControl`: Claude Code's `/remote-control` works in a sandbox; its credentials stay on the host.
 
+### The clipboard inside a sandbox
+
+Captured inside a sandbox on a Linux host, December 2026 (the sbx version wasn't recorded). sbx puts shell scripts in `/usr/local/bin` that stand in for the usual clipboard tools: `wl-copy`, `wl-paste`, `xclip`, `xsel`, with `pbcopy` and `clip.exe` linked to `wl-copy`. They call two more scripts beside them:
+
+- **Copying out works.** `sbx-clipboard-write` reads text on stdin and posts it to `http://gateway.docker.internal:3128/_sbx/clipboard-write`, which puts it on the host clipboard. An HTTP 403 means `clipboard.textCopy` is off.
+- **Pasting in is images only.** `sbx-clipboard <type>` posts to `/_sbx/clipboard` and prints the host clipboard's data of that type; an empty type lists the types, such as `image/png`. Text never comes in: `wl-paste` with no type exits 1, `xclip -o` prints nothing, and `xsel -o` says `xsel: host clipboard text reads are not supported`. Text pastes come from the terminal.
+- **sbx's Wayland server drops copies.** `WAYLAND_DISPLAY=wayland-0` is served by `/usr/local/bin/clipboard-bridge`, which offers `wl_seat` (version 2) and `zwlr_data_control_manager_v1` (version 1). A client that owns the selection through data-control gets a `send` request for its text, and then the bridge closes the connection; the text doesn't reach the host clipboard. A client that writes to Wayland directly instead of running `wl-copy`, such as OpenCode's TUI, can't copy through it, so OpenCode is pointed at `sandbox/wayland-clipboard.py` instead.
+
 ## `sbx policy approval`
 
 From [Docker's docs](https://docs.docker.com/ai/governance/local/approvals/), not captured. `agent-sandbox --allow-all-network` uses both commands, with `--no-input`.
