@@ -408,7 +408,7 @@ Each run of an agent:
 
 - **Host agent config isn't used:** your host's `~/.claude` (global settings, status line, plugins, MCP servers, memory) and OpenCode config stay on the host. Project-level config in the repo (`.claude/`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`) *is* used.
 - **Separate history:** `--resume` doesn't mix host and sandboxed sessions, or sessions from different folders. Agents can still [read them](#earlier-sessions).
-- **Clipboard:** copying text out and pasting images in work only with `clipboard.textCopy` and `clipboard.imagePaste` on. The install turns them on; by hand, run `sbx settings set <name> true`.
+- **Clipboard:** copying text out and pasting images in work only with `clipboard.textCopy` and `clipboard.imagePaste` on. The install turns them on; by hand, run `sbx settings set <name> true`. Text pastes in through your terminal (Ctrl+Shift+V on Linux), not the agent's own paste key.
 - **Linux only inside:** Windows tools (`powershell.exe`, host `.exe` files) aren't available. PowerShell 7 for Linux (`pwsh`) is.
 - **Blocked traffic:** local-network UDP (mDNS/SSDP) and ICMP (`ping`).
 
@@ -426,6 +426,7 @@ Each run of an agent:
 | `sandbox/guard-rm.py`, `sandbox/guard-rm.ts` | The `rm -r` guard: the check itself, and the OpenCode plugin that runs it before each shell call |
 | `sandbox/approval-judge.ts` | OpenCode's [approval mode](#opencodes-approval-mode): the plugin that has a model judge each action |
 | `sandbox/plan-usage/` | OpenCode's plan-usage plugin: the server part reads the numbers (Claude's from each reply, ChatGPT's from `chatgpt.com`, at most once a minute and only while a session runs), the TUI part shows them in the prompt footer |
+| `sandbox/wayland-clipboard.py` | OpenCode's clipboard in the sandbox: its copies reach your clipboard through sbx |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |
 | `skills/` | Skills this repo adds to every sandbox, installed by the wrappers on the first run after each one appears |
 | `tests/` | Tests for both wrappers, run against a fake `sbx` (needs Python 3): `tests/check.sh` runs ShellCheck, bats and the OpenCode plugin tests (`bun test`, when Bun is installed) as CI does; `Invoke-Pester tests` (Pester 5) on Windows |
