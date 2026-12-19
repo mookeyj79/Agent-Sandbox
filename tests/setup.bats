@@ -496,6 +496,20 @@ exit 3
     ! grep -q 'claude-history-host' "$HOME/.claude/CLAUDE.md"
 }
 
+@test "scopes earlier sessions to this project, named from the sandbox's name" {
+    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history"
+    SANDBOX_NAME=claude-my-project-1a2b3c4d-x9z0 run_setup = = = 2>/dev/null
+    grep -qF "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history/<agent>/my-project-1a2b3c4d/" "$HOME/.claude/CLAUDE.md"
+    grep -qF "with no project named, means this project's" "$HOME/.claude/CLAUDE.md"
+}
+
+@test "scopes earlier sessions to this project when the sandbox's name doesn't give its key" {
+    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history"
+    SANDBOX_NAME=someone-elses run_setup = = = 2>/dev/null
+    grep -qF "its folders are named after the project folder" "$HOME/.claude/CLAUDE.md"
+    ! grep -qF "/<agent>/someone" "$HOME/.claude/CLAUDE.md"
+}
+
 @test "no earlier-session mounts: no note" {
     run_setup = = = 2>/dev/null
     ! grep -qs 'Earlier Claude sessions' "$HOME/.claude/CLAUDE.md"
@@ -655,6 +669,8 @@ shared_rules_of() { rules_of "$1" | grep -v -e 'pkill -f' -e '`rm -r`'; }
     grep -qF "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-host/<encoded-path>/<session-id>.jsonl" "$oc/AGENTS.md"
     grep -qF 'opencode -s <id>' "$oc/AGENTS.md"
     ! grep -q 'claude --resume' "$oc/AGENTS.md"
+    SANDBOX_NAME=opencode-my-project-1a2b3c4d-x9z0 bash "$stage/setup.sh" --agent opencode 2>/dev/null
+    grep -qF "$h/<agent>/my-project-1a2b3c4d/" "$oc/AGENTS.md"
 }
 
 @test "no earlier-session mounts: no note for OpenCode" {
