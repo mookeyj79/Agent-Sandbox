@@ -193,7 +193,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 
 ### Claude's defaults
 
-New Claude sandboxes start with **Opus, medium effort, auto mode**. A flag overrides these for one run (`claude --model sonnet`), and so do in-session changes (`/model`, Shift+Tab). To change the defaults:
+New Claude sandboxes start with **Opus, medium effort, auto mode**, and compact the conversation only as it nears the full 1M-token window, not at Claude Code's default of about 400k. `/autocompact` changes that for a session. A flag overrides these for one run (`claude --model sonnet`), and so do in-session changes (`/model`, Shift+Tab). To change the defaults:
 
 ```powershell
 $env:AGENT_SANDBOX_CLAUDE_MODEL           = 'opus'      # any model alias or ID

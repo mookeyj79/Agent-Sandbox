@@ -341,6 +341,14 @@ SH
     [ "$(setting .permissions.defaultMode)" = auto ]
 }
 
+@test "auto-compacts at the full 1M window, unless settings already pick a window" {
+    run_setup - - - 2>/dev/null
+    [ "$(setting .autoCompactWindow)" = 1000000 ]
+    echo '{"autoCompactWindow":500000}' > "$HOME/.claude/settings.json"
+    run_setup - - - 2>/dev/null
+    [ "$(setting .autoCompactWindow)" = 500000 ]
+}
+
 @test "turns on Code Mode and keeps other env settings" {
     echo '{"env":{"KEEP":"x"}}' > "$HOME/.claude/settings.json"
     run_setup = = = 2>/dev/null
