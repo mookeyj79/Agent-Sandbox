@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Wait for the CI runs on one commit, then report. Every wait has a budget, so a
 # hung run ends the wait with a report instead of an open-ended watch.
-# Usage: wait-ci.sh <pr> [sha]        a PR's pushed commit (sha defaults to HEAD)
+# Usage: wait-ci.sh <pr> [sha]        a PR's pushed commit (sha defaults to the PR's head)
 #        wait-ci.sh --commit <sha>    any commit, such as a merge commit on main
 # Run it as one Bash call with a 600000 ms timeout, or with run_in_background
 # when CI usually takes longer than 10 minutes.
@@ -19,7 +19,14 @@ if [ "${1:-}" = "--commit" ]; then
     ref="${2:?usage: wait-ci.sh --commit <sha>}"
 else
     pr="${1:?usage: wait-ci.sh <pr> [sha] | wait-ci.sh --commit <sha>}"
-    ref="${2:-HEAD}"
+    # The PR's own head, not local HEAD: run from another repo, HEAD is that repo's commit and
+    # the wait would end in "no run started" for the wrong commit.
+    ref="${2:-$(gh pr view "$pr" --json headRefOid -q .headRefOid 2>/dev/null)}"
+    if [ -z "$ref" ]; then
+        echo "wait-ci: no PR #$pr in this repo ($(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || pwd))." >&2
+        echo "Run it from the PR's repo." >&2
+        exit 2
+    fi
 fi
 
 # gh run list --commit matches only a full sha: a short one finds no runs and the

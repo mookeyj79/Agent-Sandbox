@@ -13,7 +13,7 @@ A **home repo** holds other projects as git repos of their own, in top-level fol
 for d in */; do [ -e "$d.git" ] && git check-ignore -q "$d" && echo "${d%/}"; done
 ```
 
-When that lists any, land each repo that has work: uncommitted changes, or a branch ahead of its default branch. Take the sub-projects first and the home repo last, each from inside its own folder and following its own `AGENTS.md` or `CLAUDE.md`, with its own branch, commit and PR. A repo that goes **red** stops there; the others still land. When the arguments name a path, land only the repo that holds it. Report under one heading per repo.
+When that lists any, land each repo that has work: uncommitted changes, or a checked-out branch ahead of its default branch. Other branches are left alone. Take the sub-projects first and the home repo last, each from inside its own folder and following its own `AGENTS.md` or `CLAUDE.md`, with its own branch, commit and PR. A repo that goes **red** stops there; the others still land. When the arguments name a path, land only the repo that holds it. Report under one heading per repo.
 
 Done when every repo with work is merged or stopped on a reported red.
 
@@ -23,7 +23,7 @@ Before step 1, look for work this branch is still waiting on: subagents still ru
 
 ## 1. Commit
 
-Find the default branch (`gh repo view --json defaultBranchRef -q .defaultBranchRef.name`). If you're on it, branch off with a short kebab-case name for the change. Read `git status --short` and stage the files that belong to this change. Leave unrelated files unstaged and mention them in the report. Commit with a message in the style of `git log --oneline -5`.
+Find the default branch (`gh repo view --json defaultBranchRef -q .defaultBranchRef.name`). If you're on it, branch off with a short kebab-case name for the change. Read `git status --short` and stage the files that belong to this change. Leave unrelated files unstaged and mention them in the report. Commit with a message in the style of `git log --oneline -5`, without the `(#n)` at the end: the squash merge adds it.
 
 If the default branch moved on (`git fetch`, then `git log HEAD..origin/<default>`), rebase onto it now so CI tests what will land. If this branch was stacked on a PR that has since been squash-merged, rebase only its own commits: `git rebase --onto origin/<default> <old base tip>`.
 
