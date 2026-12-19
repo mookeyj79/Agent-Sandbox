@@ -136,12 +136,19 @@ note_earlier_sessions() {
     local sandbox_history="${AGENT_SANDBOX_MOUNT_ROOT:-}/agent-sandbox-history"
     local host_history="${AGENT_SANDBOX_MOUNT_ROOT:-}/claude-history-host"
     [ -d "$sandbox_history" ] || [ -d "$host_history" ] || return 0
+    # This project's key, from the sandbox's name: <agent>-<key>-<4 random characters>
+    # (_agent_sandbox_new_name in the wrappers). The store keeps each project's sessions under it.
+    local key="" own
+    case "${SANDBOX_NAME:-}" in
+        "$agent"-*-????) key="${SANDBOX_NAME#"$agent"-}"; key="${key%-????}" ;;
+    esac
+    own="$sandbox_history/<agent>/${key:-<project>}/"
     {
         case "$agent" in
             claude)
                 echo '# Earlier Claude sessions'
                 echo
-                echo "This session's own project history is in \`~/.claude/projects/\`. Transcripts from other projects on this machine are mounted read-only:"
+                echo "This sandbox's sessions are in \`~/.claude/projects/\`. Earlier ones, from this project and others on this machine, are mounted read-only:"
                 echo
                 [ -d "$sandbox_history" ] && echo "- \`$sandbox_history/claude/<project>/projects/<encoded-path>/<session-id>.jsonl\`: Claude sessions run in sandboxes. A \`memory/\` folder may sit beside them. The store has one folder per agent (\`$sandbox_history/<agent>/\`), so other agents' sandbox sessions are there too."
                 [ -d "$host_history" ] && echo "- \`$host_history/<encoded-path>/<session-id>.jsonl\`: sessions run directly on the host."
@@ -149,7 +156,7 @@ note_earlier_sessions() {
             opencode)
                 echo '# Earlier sessions'
                 echo
-                echo "This project's own OpenCode sessions are in \`opencode session list\`. Sessions from other projects and agents on this machine are mounted read-only:"
+                echo "This sandbox's OpenCode sessions are in \`opencode session list\`. Earlier ones, from this project and others, and from other agents on this machine, are mounted read-only:"
                 echo
                 if [ -d "$sandbox_history" ]; then
                     echo "- \`$sandbox_history/opencode/<project>/<session-id>.json\`: OpenCode sessions run in sandboxes, one exported session per file."
@@ -169,6 +176,14 @@ note_earlier_sessions() {
                 [ -d "$host_history" ] && echo "- \`$host_history/<encoded-path>/<session-id>.jsonl\`: Claude Code sessions run directly on the host."
                 ;;
         esac
+        if [ -d "$sandbox_history" ]; then
+            echo
+            if [ -n "$key" ]; then
+                echo "This project's sandbox sessions are under \`$own\` for each agent. Earlier or recent sessions, with no project named, means this project's: read other projects' folders only when the user names one."
+            else
+                echo "Earlier or recent sessions, with no project named, means this project's: its folders are named after the project folder. Read other projects' only when the user names one."
+            fi
+        fi
         echo
         echo "Check these when the user refers to an earlier chat you can't otherwise see, before saying it isn't available."
         echo
