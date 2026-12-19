@@ -13,6 +13,9 @@ src=""; q="."
 case "$1 $2" in
     "run list") src=runs.json; [[ " $* " == *" --workflow "* ]] && src=history.json ;;
     "run view") src=view.json ;;
+    "pr view") [ -f "$FAKE_GH/pr.json" ] || exit 1; src=pr.json ;;
+    "pr checks") [[ " $* " == *" --watch "* ]] || cat "$FAKE_GH/checks.txt"; exit 0 ;;
+    "repo view") echo owner/this-repo; exit 0 ;;
     *) echo "fake gh: unsupported $*" >&2; exit 2 ;;
 esac
 while [ $# -gt 0 ]; do [ "$1" = "-q" ] && q="$2"; shift; done
@@ -33,6 +36,20 @@ ago() { jq -rn --argjson s "$1" '(now - $s) | floor | todate'; }
 run_is() {
     printf '[{"databaseId": 7, "workflowName": "check", "workflowDatabaseId": 1, "status": "%s", "conclusion": "%s", "createdAt": "%s"}]\n' \
         "$1" "$2" "$(ago "$3")" > "$fake/runs.json"
+}
+
+@test "PR mode: waits on the PR's head commit, not local HEAD" {
+    printf '{"headRefOid": "%s"}\n' "$sha" > "$fake/pr.json"
+    run_is completed success 30
+    printf 'check\tpass\n' > "$fake/checks.txt"
+    run "$REPO_ROOT/skills/land/wait-ci.sh" 12
+    [ "$status" -eq 0 ]
+}
+
+@test "PR mode: a PR this repo doesn't have fails at once" {
+    run "$REPO_ROOT/skills/land/wait-ci.sh" 12
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"no PR #12 in this repo (owner/this-repo)"* ]]
 }
 
 @test "refuses a short sha" {
