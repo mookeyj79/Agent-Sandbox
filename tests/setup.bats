@@ -503,6 +503,15 @@ exit 3
     grep -qF "with no project named, means this project's" "$HOME/.claude/CLAUDE.md"
 }
 
+@test "names this project's folder of host sessions from HOST_DIR" {
+    mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-host"
+    bash "$stage/setup.sh" --agent claude "HOST_DIR=/mnt/storage/Dev/AI-Environment" 2>/dev/null
+    grep -qF "$AGENT_SANDBOX_MOUNT_ROOT/claude-history-host/-mnt-storage-Dev-AI-Environment/\`" "$HOME/.claude/CLAUDE.md"
+    rm "$HOME/.claude/CLAUDE.md"
+    bash "$stage/setup.sh" --agent claude 2>/dev/null
+    ! grep -qF "This project's sessions run on the host" "$HOME/.claude/CLAUDE.md"
+}
+
 @test "scopes earlier sessions to this project when the sandbox's name doesn't give its key" {
     mkdir -p "$AGENT_SANDBOX_MOUNT_ROOT/agent-sandbox-history"
     SANDBOX_NAME=someone-elses run_setup = = = 2>/dev/null

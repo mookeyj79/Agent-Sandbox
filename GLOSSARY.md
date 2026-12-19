@@ -29,7 +29,7 @@ The host folder an agent was launched from. Sessions, history and sandbox names 
 _Avoid_: workspace, repo
 
 **Project key**:
-The name of a project in the history store, derived from its folder path. It doesn't depend on the agent. Both wrappers must give the same key for the same folder.
+The name of a project in the history store, derived from its folder path with symlinks resolved, so one folder reached by two paths has one key. It doesn't depend on the agent. Both wrappers must give the same key for the same folder.
 _Avoid_: base, base name, hash
 
 **History store**:
