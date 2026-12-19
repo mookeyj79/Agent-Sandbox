@@ -12,9 +12,23 @@ fi
 agent="${2:-}"
 shift 2
 
+# OpenCode copies by owning the Wayland selection itself (it never runs wl-copy), and sbx's
+# Wayland bridge doesn't pass that on to the host. wayland-clipboard.py is a Wayland clipboard
+# that copies through sbx's sbx-clipboard-write instead; point OpenCode at it once it listens.
+# Without python3, or if it doesn't start, OpenCode keeps sbx's bridge.
+own_clipboard() {
+    local sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/agent-sandbox-clipboard"
+    command -v python3 >/dev/null 2>&1 || return 0
+    setsid python3 "$(dirname "$0")/wayland-clipboard.py" "$sock" </dev/null >/dev/null 2>&1 &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ -S "$sock" ] && { export WAYLAND_DISPLAY="$sock"; return 0; }
+        sleep 0.1
+    done
+}
+
 case "$agent" in
     claude) exec claude "$@" ;;
-    opencode) exec opencode "$@" ;;
+    opencode) own_clipboard; exec opencode "$@" ;;
     # The kits put these agents' no-prompt flags in the image's entrypoint, which `sbx exec`
     # skips (codex's is in its config instead), so they're given here.
     codex) exec codex "$@" ;;
