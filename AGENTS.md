@@ -1,6 +1,6 @@
 ## Agent skills
 
-The docs below are shared from the AI-Environment Home Repo, one folder up (github.com/mookeyj79/AI-Environment).
+The docs below are shared from the Environment Home Repo, one folder up (github.com/mookeyj79/Environment).
 
 ### Issue tracker
 
