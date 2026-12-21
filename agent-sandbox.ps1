@@ -371,7 +371,7 @@ function Move-AgentSandboxLegacyHistory {
 # OOM killer takes a whole VM (docs/research/sbx-vm-resilience.md).
 # $env:AGENT_SANDBOX_CPUS (default 4, at most the host's CPUs) and $env:AGENT_SANDBOX_MEMORY
 # (default 4g); 'unset' leaves that one to sbx.
-function Get-AgentSandboxSizeArgs {
+function Get-AgentSandboxSizeFlag {
     param([switch]$Quiet)
     $flags = @()
     $cpus = if ($null -ne $env:AGENT_SANDBOX_CPUS) { $env:AGENT_SANDBOX_CPUS } else { '4' }
@@ -792,7 +792,7 @@ function Invoke-AgentSandboxTemplateBuild {
     $log = Join-Path $dir "$Agent.log"
     try {
         & sbx rm --force $prep *> $null   # left by a build that died
-        $size = Get-AgentSandboxSizeArgs -Quiet
+        $size = Get-AgentSandboxSizeFlag -Quiet
         $out = & sbx create --no-input @size --name $prep $Agent 2>&1
         if ($LASTEXITCODE -ne 0) { $why = "sbx create --no-input $($size -join ' ') --name $prep $Agent" }
         else {
@@ -984,7 +984,7 @@ function Invoke-AgentSandbox {
     }
 
     Write-Host "$($script:AgentSandboxTag): starting $name" -ForegroundColor DarkGray
-    $size = Get-AgentSandboxSizeArgs
+    $size = Get-AgentSandboxSizeFlag
     Write-AgentSandboxTemplateWarning $Agent
     # From the agent's template if it has one for today's tooling and the kit sbx resolves now; else the normal way,
     # after which the template is rebuilt ($rebuildKit holds that start's kit).
