@@ -15,6 +15,10 @@ function Initialize-FakeSbx {
     # Self-update has its own tests (self-update.Tests.ps1), which turn it back on. Left on, every
     # test would fetch this repo's own clone.
     $env:AGENT_SANDBOX_NO_UPDATE = '1'
+    # Sandbox size has its own tests (launch.Tests.ps1), which set these back. Left at the
+    # defaults, every `sbx create` call a test matches would carry --cpus and --memory.
+    $env:AGENT_SANDBOX_CPUS = 'unset'
+    $env:AGENT_SANDBOX_MEMORY = 'unset'
     $fake = Join-Path $script:RepoRoot 'tests/fake-sbx'
     if (-not ($env:PATH -split [IO.Path]::PathSeparator -contains $fake)) {
         $env:PATH = $fake + [IO.Path]::PathSeparator + $env:PATH

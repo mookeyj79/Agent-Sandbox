@@ -208,6 +208,31 @@ host_claude() {
     [[ "$(calls_matching '^create ')" != *"history:ro"* ]]
 }
 
+@test "sizes each sandbox at 4 CPUs and 4g unless told otherwise" {
+    unset AGENT_SANDBOX_CPUS AGENT_SANDBOX_MEMORY
+    getconf() { echo 16; }
+    run claude
+    [ "$status" -eq 0 ]
+    [[ "$(calls_matching '^create ')" == "create --no-input --cpus 4 --memory 4g --name claude-$key-"* ]]
+    : > "$FAKE_SBX_DIR/calls"
+    AGENT_SANDBOX_CPUS=6 AGENT_SANDBOX_MEMORY=6144m run claude
+    [[ "$(calls_matching '^create ')" == "create --no-input --cpus 6 --memory 6144m --name "* ]]
+}
+
+@test "never asks for more CPUs than the host has" {
+    getconf() { echo 2; }
+    AGENT_SANDBOX_CPUS=4 run claude
+    [[ "$(calls_matching '^create ')" == "create --no-input --cpus 2 --name "* ]]
+}
+
+@test "a bad or unset size leaves it to sbx; a bad one says so" {
+    AGENT_SANDBOX_CPUS=lots AGENT_SANDBOX_MEMORY=4GB run claude
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"WARNING: AGENT_SANDBOX_CPUS=lots isn't a whole number"* ]]
+    [[ "$output" == *"WARNING: AGENT_SANDBOX_MEMORY=4GB isn't a size"* ]]
+    [[ "$(calls_matching '^create ')" == "create --no-input --name "* ]]
+}
+
 @test "creates the history folder before mounting it, so sbx has nothing to ask" {
     rm -rf "$XDG_DATA_HOME/agent-sandbox"
     run claude
