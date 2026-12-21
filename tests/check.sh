@@ -22,7 +22,7 @@ need() {
 
 lint() {
     need shellcheck
-    shellcheck -x agent-sandbox.sh install.sh tests/fake-tools/* sandbox/setup.sh sandbox/tools.sh sandbox/launch.sh sandbox/statusline.sh skills/land/wait-ci.sh tests/helpers.bash tests/check.sh .githooks/pre-commit || return 1
+    shellcheck -x agent-sandbox.sh install.sh tests/fake-tools/* sandbox/setup.sh sandbox/tools.sh sandbox/launch.sh sandbox/statusline.sh skills/land/wait-ci.sh skills/clean-git/landed.sh tests/helpers.bash tests/check.sh .githooks/pre-commit || return 1
     text
 }
 
