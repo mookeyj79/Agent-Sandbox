@@ -179,6 +179,8 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 |---|---|---|
 | `AGENT_SANDBOX_AGENTS` | `claude` | The [chosen agents](#choosing-agents), separated by commas. |
 | `AGENT_SANDBOX_SHARE_HISTORY` | `1` | `0` keeps [earlier sessions](#earlier-sessions) out of every agent's sandbox. |
+| `AGENT_SANDBOX_CPUS` | `4` | CPUs each new sandbox gets, at most the host's. `unset` leaves it to sbx, which gives every host CPU. |
+| `AGENT_SANDBOX_MEMORY` | `4g` | Memory each new sandbox gets, like `6g` or `6144m`. `unset` leaves it to sbx, which gives half the host's RAM. Keep all the sandboxes you run at once, plus any local model, inside the host's RAM. |
 | `AGENT_SANDBOX_CLAUDE_MODEL` | `opus` | Claude's model: any model alias or ID. |
 | `AGENT_SANDBOX_CLAUDE_EFFORT` | `medium` | Claude's effort: `low`, `medium`, `high`, ... |
 | `AGENT_SANDBOX_CLAUDE_PERMISSION_MODE` | `auto` | Claude's permission mode: `auto`, `bypassPermissions`, `default`, `acceptEdits` or `plan`. |

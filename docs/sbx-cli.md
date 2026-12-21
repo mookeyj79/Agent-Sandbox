@@ -306,7 +306,7 @@ network:cWtN-4xUrNjxh4ouezcstgjrky6Rg57QfeRe3WEkyyY   my-sandbox   api.example.c
 
 ## `sbx create`
 
-The wrappers run `sbx create --no-input --name <name> claude <workspace> [<host>:<path>:ro ...]`. Real output from sbx 0.55.0 on Linux Mint, with the wrappers' two history mounts:
+The wrappers run `sbx create --no-input [--cpus <n>] [--memory <size>] --name <name> claude <workspace> [<host>:<path>:ro ...]`. Real output from sbx 0.55.0 on Linux Mint, with the wrappers' two history mounts:
 
 ```
 ❯ sbx create --name sbx-test claude "$PWD" \
@@ -334,6 +334,8 @@ The wrappers run `sbx create --no-input --name <name> claude <workspace> [<host>
     ✓ Created sandbox sbx-test
         try: sbx run --name sbx-test
 ```
+
+**The VM's size:** `--cpus <n>` and `-m`/`--memory <size>` (such as `4g`) set a sandbox's CPUs and memory, and only when it is created: a running sandbox can't be resized ([docker/sbx-releases#996](https://github.com/docker/sbx-releases/issues/996)). Without them a sandbox gets every host CPU and half the host's RAM, up to 32 GiB. sbx refuses less than 512 MiB or more than the host's RAM, and warns above 75%. No `sbx settings` key sets them for every sandbox. This is from Docker's docs ([`sbx create`](https://docs.docker.com/reference/cli/sbx/create/), [settings](https://docs.docker.com/ai/sandboxes/configuration/settings/)) and [`research/sbx-vm-resilience.md`](research/sbx-vm-resilience.md), not yet captured from a real machine. The wrappers pass both from `AGENT_SANDBOX_CPUS` and `AGENT_SANDBOX_MEMORY`.
 
 **A missing mount folder:** sbx asks before creating it, as above. The wrappers hide `create`'s output, so without `--no-input` that question was invisible and the first `claude` on a new machine waited forever. The wrappers now create the history folder first, and pass `--no-input` so any other question fails at once. What `--no-input` prints for this question isn't captured; the fake sbx uses the generic message from [`sbx skills add`](#sbx-skills-add).
 

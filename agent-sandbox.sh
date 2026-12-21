@@ -38,6 +38,9 @@
 # Not set, setup detects a server at this machine's localhost:11434, silently when there's none;
 # "" or "unset" turns Ollama off.
 #
+# Each new sandbox gets AGENT_SANDBOX_CPUS CPUs (default 4, at most the host's) and
+# AGENT_SANDBOX_MEMORY memory (default 4g); "" or "unset" leaves that one to sbx.
+#
 # Escape hatches:
 #   <id>-local ...            run the agent on the host (defined only if it is installed there)
 #   command claude ...        the same, even when claude-local isn't defined
@@ -120,6 +123,28 @@ _agent_sandbox_is_windows() {
 # Host path in the form sbx expects (Windows: C:/Users/...).
 _agent_sandbox_hostpath() {
     if _agent_sandbox_is_windows; then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
+# The VM size flags for `sbx create`, one per line. Left to sbx, a sandbox gets every host CPU
+# and half the host's RAM, so a few busy sandboxes and a local model can run the host out of
+# memory, and its OOM killer takes a whole VM (docs/research/sbx-vm-resilience.md).
+# AGENT_SANDBOX_CPUS (default 4, at most the host's CPUs) and AGENT_SANDBOX_MEMORY (default 4g);
+# "" or "unset" leaves that one to sbx.
+_agent_sandbox_size_args() {
+    local cpus="${AGENT_SANDBOX_CPUS-4}" mem="${AGENT_SANDBOX_MEMORY-4g}" host
+    case "$cpus" in
+        ""|unset) ;;
+        *[!0-9]*|0*) echo "$_AGENT_SANDBOX_TAG: WARNING: AGENT_SANDBOX_CPUS=$cpus isn't a whole number of CPUs, so sbx picks the sandbox's CPUs" >&2 ;;
+        *)  host="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null)"
+            [[ "$host" =~ ^[1-9][0-9]*$ ]] && [ "$cpus" -gt "$host" ] && cpus="$host"
+            printf -- '--cpus\n%s\n' "$cpus" ;;
+    esac
+    case "$mem" in
+        ""|unset) ;;
+        *)  if [[ "$mem" =~ ^[1-9][0-9]*[mMgG]$ ]]; then printf -- '--memory\n%s\n' "$mem"
+            else echo "$_AGENT_SANDBOX_TAG: WARNING: AGENT_SANDBOX_MEMORY=$mem isn't a size like 4g or 6144m, so sbx picks the sandbox's memory" >&2
+            fi ;;
+    esac
 }
 
 # ---- History store ------------------------------------------------------------------------
@@ -733,8 +758,10 @@ _agent_sandbox_template_build() {
     # Not a session sandbox's name, so the sweep never takes it for one.
     prep="agent-sandbox-template-$id"
     sbx rm --force "$prep" >/dev/null 2>&1   # left by a build that died
-    if ! out="$(sbx create --no-input --name "$prep" "$id" 2>&1)"; then
-        why="sbx create --no-input --name $prep $id"
+    local size=() line
+    while IFS= read -r line; do size+=("$line"); done < <(_agent_sandbox_size_args 2>/dev/null)
+    if ! out="$(sbx create --no-input "${size[@]}" --name "$prep" "$id" 2>&1)"; then
+        why="sbx create --no-input ${size[*]} --name $prep $id"
     else
         kit="$(_agent_sandbox_kit_of "$out")" || :
         [ -n "$kit" ] || kit="$2"
@@ -806,6 +833,8 @@ _agent_sandbox_main() {
     fi
 
     echo "$_AGENT_SANDBOX_TAG: starting $name" >&2
+    local size=() line
+    while IFS= read -r line; do size+=("$line"); done < <(_agent_sandbox_size_args)
     _agent_sandbox_template_warning "$id"
     # From the agent's template if it has one for today's tooling and the kit sbx resolves now; else the normal way,
     # after which the template is rebuilt (rebuild_kit holds that start's kit).
@@ -816,7 +845,7 @@ _agent_sandbox_main() {
     # Built with other tooling: setup would install what's missing at every start.
     [[ "${tag%-*}" == *"$(_agent_sandbox_tools_suffix)" ]] || tag=""
     if [ -n "$tag" ]; then
-        if out="$(sbx create --no-input --name "$name" -t "$tag" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
+        if out="$(sbx create --no-input "${size[@]}" --name "$name" -t "$tag" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
             kit="$(_agent_sandbox_kit_of "$out")"
             if [ -n "$kit" ] && [ "$(_agent_sandbox_template_base "$id" "$kit")" != "${tag%-*}" ]; then
                 # The kit has changed since the template was built.
@@ -831,7 +860,7 @@ _agent_sandbox_main() {
             tag=""
         fi
     fi
-    if [ -z "$tag" ] && ! out="$(sbx create --no-input --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
+    if [ -z "$tag" ] && ! out="$(sbx create --no-input "${size[@]}" --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
         # sbx refuses a workspace that holds its own state: the home folder or anything above it.
         if [[ "$out" == *"overlaps Sandboxes configuration"* ]]; then
             echo "$_AGENT_SANDBOX_TAG: ERROR: $here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $id from a project folder, or $id-local to run it on the host." >&2
@@ -842,7 +871,7 @@ _agent_sandbox_main() {
         echo "$_AGENT_SANDBOX_TAG: couldn't mount earlier sessions, starting without them: $out" >&2
         echo "$_AGENT_SANDBOX_TAG: WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version" >&2
         sbx rm --force "$name" >/dev/null 2>&1
-        if ! out="$(sbx create --no-input --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" 2>&1)"; then
+        if ! out="$(sbx create --no-input "${size[@]}" --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" 2>&1)"; then
             echo "$out" >&2
             return 1
         fi

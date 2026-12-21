@@ -152,6 +152,33 @@ Describe 'launch' {
         Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -Not -BeLike '*history:ro*'
     }
 
+    It 'sizes each sandbox at 4 CPUs and 4g unless told otherwise' {
+        Remove-Item env:AGENT_SANDBOX_CPUS, env:AGENT_SANDBOX_MEMORY
+        $n = [Math]::Min(4, [Environment]::ProcessorCount)
+        claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -BeLike "create --no-input --cpus $n --memory 4g --name claude-$key-*"
+        Set-Content (Join-Path $env:FAKE_SBX_DIR 'calls') ''
+        $env:AGENT_SANDBOX_CPUS = '1'
+        $env:AGENT_SANDBOX_MEMORY = '6144m'
+        claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -BeLike 'create --no-input --cpus 1 --memory 6144m --name *'
+    }
+
+    It 'never asks for more CPUs than the host has' {
+        $env:AGENT_SANDBOX_CPUS = '100000'
+        claude 6>$null
+        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -BeLike "create --no-input --cpus $([Environment]::ProcessorCount) --name *"
+    }
+
+    It 'a bad or unset size leaves it to sbx; a bad one says so' {
+        $env:AGENT_SANDBOX_CPUS = 'lots'
+        $env:AGENT_SANDBOX_MEMORY = '4GB'
+        $out = (claude 6>&1) -join "`n"
+        $out | Should -Match "WARNING: AGENT_SANDBOX_CPUS=lots isn't a whole number"
+        $out | Should -Match "WARNING: AGENT_SANDBOX_MEMORY=4GB isn't a size"
+        Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -BeLike 'create --no-input --name *'
+    }
+
     It 'creates the history folder before mounting it, so sbx has nothing to ask' {
         Remove-Item (Join-Path $env:LOCALAPPDATA 'agent-sandbox') -Recurse -Force -ErrorAction SilentlyContinue
         $out = (claude 6>&1) -join "`n"

@@ -14,6 +14,9 @@ setup_fake_sbx() {
     # Self-update has its own tests (self-update.bats), which turn it back on. Left on, every test
     # would fetch this repo's own clone.
     export AGENT_SANDBOX_NO_UPDATE=1
+    # Sandbox size has its own tests (launch.bats), which set these back. Left at the defaults,
+    # every `sbx create` call a test matches would carry --cpus and --memory.
+    export AGENT_SANDBOX_CPUS=unset AGENT_SANDBOX_MEMORY=unset
     PATH="$REPO_ROOT/tests/fake-sbx:$PATH"
     # shellcheck source=agent-sandbox.sh  # paths are from the repo root, where CI runs
     source "$REPO_ROOT/agent-sandbox.sh"

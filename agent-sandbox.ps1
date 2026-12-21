@@ -35,6 +35,9 @@
 # Not set, setup detects a server at this machine's localhost:11434, silently when there's none;
 # 'unset' turns Ollama off.
 #
+# Each new sandbox gets $env:AGENT_SANDBOX_CPUS CPUs (default 4, at most the host's) and
+# $env:AGENT_SANDBOX_MEMORY memory (default 4g); 'unset' leaves that one to sbx.
+#
 # Escape hatches:
 #   <id>-local ...                  run the agent on the host (defined only if it is installed there)
 #   claude.exe ...                  the same, even when claude-local isn't defined
@@ -361,6 +364,35 @@ function Move-AgentSandboxLegacyHistory {
     if ($old -ne $new -and (Test-Path $old) -and -not (Test-Path $new)) {
         Move-Item $old $new -ErrorAction SilentlyContinue
     }
+}
+
+# The VM size flags for `sbx create`. Left to sbx, a sandbox gets every host CPU and half the
+# host's RAM, so a few busy sandboxes and a local model can run the host out of memory, and its
+# OOM killer takes a whole VM (docs/research/sbx-vm-resilience.md).
+# $env:AGENT_SANDBOX_CPUS (default 4, at most the host's CPUs) and $env:AGENT_SANDBOX_MEMORY
+# (default 4g); 'unset' leaves that one to sbx.
+function Get-AgentSandboxSizeArgs {
+    param([switch]$Quiet)
+    $flags = @()
+    $cpus = if ($null -ne $env:AGENT_SANDBOX_CPUS) { $env:AGENT_SANDBOX_CPUS } else { '4' }
+    $mem = if ($null -ne $env:AGENT_SANDBOX_MEMORY) { $env:AGENT_SANDBOX_MEMORY } else { '4g' }
+    if ($cpus -ne 'unset') {
+        if ($cpus -match '^[1-9][0-9]*$') {
+            $n = [int]$cpus
+            if ($n -gt [Environment]::ProcessorCount) { $n = [Environment]::ProcessorCount }
+            $flags += '--cpus', "$n"
+        }
+        elseif (-not $Quiet) {
+            Write-Host "$($script:AgentSandboxTag): WARNING: AGENT_SANDBOX_CPUS=$cpus isn't a whole number of CPUs, so sbx picks the sandbox's CPUs" -ForegroundColor Yellow
+        }
+    }
+    if ($mem -ne 'unset') {
+        if ($mem -match '^[1-9][0-9]*[mMgG]$') { $flags += '--memory', $mem }
+        elseif (-not $Quiet) {
+            Write-Host "$($script:AgentSandboxTag): WARNING: AGENT_SANDBOX_MEMORY=$mem isn't a size like 4g or 6144m, so sbx picks the sandbox's memory" -ForegroundColor Yellow
+        }
+    }
+    return ,$flags
 }
 
 function Get-AgentSandboxHere {
@@ -760,8 +792,9 @@ function Invoke-AgentSandboxTemplateBuild {
     $log = Join-Path $dir "$Agent.log"
     try {
         & sbx rm --force $prep *> $null   # left by a build that died
-        $out = & sbx create --no-input --name $prep $Agent 2>&1
-        if ($LASTEXITCODE -ne 0) { $why = "sbx create --no-input --name $prep $Agent" }
+        $size = Get-AgentSandboxSizeArgs -Quiet
+        $out = & sbx create --no-input @size --name $prep $Agent 2>&1
+        if ($LASTEXITCODE -ne 0) { $why = "sbx create --no-input $($size -join ' ') --name $prep $Agent" }
         else {
             $seen = Get-AgentSandboxKit $out
             if ($seen) { $Kit = $seen }
@@ -951,6 +984,7 @@ function Invoke-AgentSandbox {
     }
 
     Write-Host "$($script:AgentSandboxTag): starting $name" -ForegroundColor DarkGray
+    $size = Get-AgentSandboxSizeArgs
     Write-AgentSandboxTemplateWarning $Agent
     # From the agent's template if it has one for today's tooling and the kit sbx resolves now; else the normal way,
     # after which the template is rebuilt ($rebuildKit holds that start's kit).
@@ -963,7 +997,7 @@ function Invoke-AgentSandbox {
     $kit = $null
     $script:AgentSandboxAgentUpdated = $false
     if ($tag) {
-        $out = & sbx create --no-input --name $name -t $tag $Agent $path @mounts 2>&1
+        $out = & sbx create --no-input @size --name $name -t $tag $Agent $path @mounts 2>&1
         if ($LASTEXITCODE -eq 0) {
             $kit = Get-AgentSandboxKit $out
             if ($kit -and (Get-AgentSandboxTemplateBase $Agent $kit) -cne ($tag -replace '-[^-]*$')) {
@@ -983,7 +1017,7 @@ function Invoke-AgentSandbox {
             $tag = $null
         }
     }
-    if (-not $tag) { $out = & sbx create --no-input --name $name $Agent $path @mounts 2>&1 }
+    if (-not $tag) { $out = & sbx create --no-input @size --name $name $Agent $path @mounts 2>&1 }
     # sbx refuses a workspace that holds its own state: the home folder or anything above it.
     if ($LASTEXITCODE -ne 0 -and ($out | Out-String) -match 'overlaps Sandboxes configuration') {
         Write-Host "$($script:AgentSandboxTag): ERROR: $path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $Agent from a project folder, or $Agent-local to run it on the host." -ForegroundColor Red
@@ -994,7 +1028,7 @@ function Invoke-AgentSandbox {
         Write-Host "$($script:AgentSandboxTag): couldn't mount earlier sessions, starting without them: $out" -ForegroundColor Yellow
         Write-Host "$($script:AgentSandboxTag): WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
         & sbx rm --force $name *> $null
-        $out = & sbx create --no-input --name $name $Agent $path 2>&1
+        $out = & sbx create --no-input @size --name $name $Agent $path 2>&1
     }
     if ($LASTEXITCODE -ne 0) { $out | Write-Host; return }
     if (-not $tag) { $rebuildKit = Get-AgentSandboxKit $out }
