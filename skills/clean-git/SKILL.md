@@ -29,17 +29,17 @@ Done when every open PR, including those the merges opened, is either merged or 
 
 ## 2. Prune worktrees
 
-Run `git worktree prune`, then walk `git worktree list`. A worktree is **dead** when its branch is merged into the default branch, its upstream is gone, or its directory no longer exists. Remove dead worktrees with `git worktree remove <path>`.
+Run `git worktree prune`, then walk `git worktree list`. A worktree is **dead** when its directory no longer exists, or its branch has no open PR and has landed: `landed.sh` (step 3) prints it as `landed`. Remove dead worktrees with `git worktree remove <path>`.
 
 Keep the worktree this session is running in, and any worktree with uncommitted or unpushed work (`git -C <path> status --porcelain`, `git -C <path> log @{u}..`). Report those instead.
 
 ## 3. Prune branches
 
-Switch the main worktree to the default branch and fast-forward it (`git pull --ff-only`). Fetch every PR once and match branches to them locally, rather than calling `gh` per branch: `gh pr list --state all --limit 500 --json number,state,headRefName`. A local branch is **dead** when `git branch --merged <default>` lists it, or its upstream shows `[gone]` in `git branch -vv` and a merged PR exists for it (`gh pr list --state merged --head <branch>`). Delete dead branches with `git branch -d`; use `-D` only for squash-merged branches confirmed by that merged PR.
+Switch the main worktree to the default branch and fast-forward it (`git pull --ff-only`). Fetch every PR once, rather than calling `gh` per branch: `gh pr list --state all --limit 500 --json number,state,headRefName`. A branch with an open PR is live: keep it.
 
-A branch with commits found nowhere else and no merged PR is live work: keep it and report it.
+Every other branch is judged by its work, not by its PR. Run `landed.sh <default> <ref>...` from this skill's folder, in the repo, on every local branch and every remote branch (`origin/<name>` from `git branch -r`) in one call. It prints `landed <ref> <sha> <subject>` when the default branch already holds all of the branch's changes, however they got there: a merge, a squash of this branch, a squash of another branch that contained it, a rebase or a cherry-pick. Many branches land with no PR of their own, so a missing PR says nothing about a branch's work.
 
-Then walk the remote branches (`git branch -r`). Delete one with `git push origin --delete <branch>` when its PR was merged; one with no merged PR is live work, kept and reported like a local one.
+A **landed** branch is dead. Delete a local one with `git branch -D` (its commits are on the default branch under other hashes, so `-d` refuses), and a remote one with `git push origin --delete <name>`. A branch `landed.sh` prints as `live` has work found nowhere else: keep it and report it, with its last commit (`git log -1 --format='%h %cs %s' <ref>`).
 
 Done when every branch other than the default, local and remote, is deleted or listed in the report with a reason.
 
