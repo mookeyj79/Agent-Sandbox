@@ -57,8 +57,11 @@ $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-P
 $script:AgentSandboxStateDir      = $HOME   # skill-sync markers; tests point this elsewhere
 $script:AgentSandboxSkillTimeoutSec = 120
 $script:AgentSandboxUpdateTimeoutSec = 15
-# Skill repos every sandbox gets in full, besides this repo's own skills/. Each is installed
-# once; after that the daily `sbx skills update` keeps it current.
+# Our own skills (github.com/mookeyj79/Skills), installed whole. Reinstalled with --force once a
+# day, because `sbx skills update` never installs a skill added to a repo since.
+$script:AgentSandboxOwnSkills = 'mookeyj79/Skills'
+# Other skill repos every sandbox gets in full. Each is installed once; after that the daily
+# `sbx skills update` keeps it current.
 $script:AgentSandboxSkillRepos = @('mattpocock/skills')
 
 # The agent table: every agent the wrapper can run, by sbx agent id, in table order. Host: its
@@ -83,55 +86,34 @@ $script:AgentSandboxAgents = [ordered]@{
 }
 
 function Sync-AgentSandboxSkill {
-    # Skill sync: make sure every skill in this repo's skills/, and every repo in
-    # $script:AgentSandboxSkillRepos, is installed in sbx, and refresh installed skills at most
-    # once a day. Never stops the agent from starting: a failed or stuck install prints how to
-    # retry, and the next run tries again.
-    # State in $script:AgentSandboxStateDir: .agent-sandbox-skills-added (installed skills and
-    # skill repos, one per line) and .agent-sandbox-skills-updated (time of the last refresh).
-    param([string]$RepoDir)
+    # Skill sync: make sure our own skills, and every repo in $script:AgentSandboxSkillRepos, are
+    # installed in sbx, and refresh installed skills at most once a day. Never stops the agent
+    # from starting: a failed or stuck install prints how to retry, and the next run tries again.
+    # State in $script:AgentSandboxStateDir: .agent-sandbox-skills-added (installed skill repos,
+    # one per line) and .agent-sandbox-skills-updated (time of the last refresh).
     $added = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added'
     $stamp = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated'
     $sbx   = (Get-Command sbx -CommandType Application | Select-Object -First 1).Source
+    $own   = $script:AgentSandboxOwnSkills
 
-    # `sbx skills update` won't install new skills, only refresh installed ones, so a skill
-    # added to the repo by `git pull` is installed here.
     $have = @(if (Test-Path $added) { Get-Content $added })
-    $missing = @(Get-ChildItem -Directory (Join-Path $RepoDir 'skills') -ErrorAction SilentlyContinue |
-        ForEach-Object Name | Where-Object { $have -notcontains $_ })
-    foreach ($skill in $missing) {
-        Add-AgentSandboxSkill $sbx $added $skill @('mookeyj79/Agent-Sandbox', '--skill', $skill)
+    if ($have -notcontains $own) {
+        # --force: copies installed from this repo, where these skills used to live, have to be
+        # replaced, or `sbx skills update` keeps looking for them here.
+        Add-AgentSandboxSkill $sbx $added $own @($own, '--force')
+        # Those copies were recorded by bare name. Forget them once they're replaced.
+        $now = @(if (Test-Path $added) { Get-Content $added })
+        if ($now -contains $own) { Set-Content -Path $added -Value @($now -match '/') }
     }
     foreach ($src in $script:AgentSandboxSkillRepos) {
         if ($have -notcontains $src) { Add-AgentSandboxSkill $sbx $added $src @($src) }
     }
-    Invoke-AgentSandboxSkillPrune $sbx $RepoDir $added
 
     if (-not (Test-Path $stamp) -or (Get-Item $stamp -Force).LastWriteTime -lt (Get-Date).AddHours(-24)) {
         Set-Content -Path $stamp -Value (Get-Date -Format o)
-        Start-Process $sbx -ArgumentList 'skills', 'update' -WindowStyle Hidden
-    }
-}
-
-function Invoke-AgentSandboxSkillPrune {
-    # Remove skills this repo installed that are no longer in its skills/ (deleted or renamed),
-    # or every sandbox keeps loading them from sbx's store.
-    # Only bare names in the added file are this repo's skills; owner/repo lines are skill repos.
-    # The name is dropped from the added file whether or not `sbx skills rm` worked, so a skill
-    # that was already removed by hand isn't retried on every run; a failure prints the command.
-    # A skill that's already gone ("is not installed", docs/sbx-cli.md) counts as removed, quietly.
-    param([string]$Sbx, [string]$RepoDir, [string]$Added)
-    $skills = Join-Path $RepoDir 'skills'
-    if (-not (Test-Path $skills -PathType Container) -or -not (Test-Path $Added)) { return }
-    $stale = @(Get-Content $Added | Where-Object {
-        $_ -and $_ -notmatch '/' -and -not (Test-Path (Join-Path $skills $_) -PathType Container) })
-    foreach ($skill in $stale) {
-        $out = (& $Sbx skills rm --force $skill --no-input 2>&1 | Out-String).TrimEnd()
-        if ($LASTEXITCODE -ne 0 -and $out -notmatch 'is not installed') {
-            if ($out) { Write-Host $out }
-            Write-Host "$($script:AgentSandboxTag): couldn't remove skill $skill, which is no longer in this repo. To remove it: sbx skills rm $skill" -ForegroundColor Yellow
-        }
-        Set-Content -Path $Added -Value @(Get-Content $Added | Where-Object { $_ -ne $skill })
+        # One after the other, in one hidden cmd: both write to sbx's skills store.
+        Start-Process $env:ComSpec -WindowStyle Hidden -ArgumentList (
+            "/d /s /c `"`"$sbx`" skills add $own --force --no-input & `"$sbx`" skills update`"")
     }
 }
 
@@ -965,7 +947,7 @@ function Invoke-AgentSandbox {
     if (-not $rev) { $rev = 'unknown' }
     $script:AgentSandboxTag = "agent-sandbox ($rev)"
 
-    Sync-AgentSandboxSkill $script:AgentSandboxDir
+    Sync-AgentSandboxSkill
     Invoke-AgentSandboxSweep
 
     $path = Get-AgentSandboxHere

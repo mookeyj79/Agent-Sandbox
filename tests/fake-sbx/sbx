@@ -11,6 +11,7 @@ All state lives under $FAKE_SBX_DIR:
   skill-<name>               how `sbx skills add --skill <name>` behaves:
                                ok (default) | exists | fail | hang | missing
                              exists: already installed, so sbx would ask before overwriting
+                               (not with --force)
                              fail also makes `sbx skills rm <name>` fail
                              missing: not installed, so `sbx skills rm <name>` fails with
                                the real "is not installed" message
@@ -177,7 +178,7 @@ def cmd_skills(args):
         mode = read(os.path.join(STATE, f"skill-{skill}"), "ok")
         if mode == "hang":
             time.sleep(600)
-        if mode == "exists":
+        if mode == "exists" and "--force" not in args:
             if "--no-input" in args:   # the real message (sbx skills add ... --no-input)
                 print("\n  error: prompts are disabled by --no-input; run without --no-input to answer the prompt\n"
                       "    try: sbx skills add --help", file=sys.stderr)

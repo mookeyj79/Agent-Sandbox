@@ -105,7 +105,8 @@ Describe 'install.ps1' {
         # The remote: a repo with the wrapper in it
         $script:Origin = Join-Path $Root 'origin'
         New-Item -ItemType Directory $Origin | Out-Null
-        Set-Content (Join-Path $Origin 'agent-sandbox.ps1') '# wrapper'
+        # Skill sync has its own tests; here it only leaves a mark.
+        Set-Content (Join-Path $Origin 'agent-sandbox.ps1') 'function Sync-AgentSandboxSkill { Add-Content (Join-Path $env:FAKE_SBX_DIR skill-syncs) synced }'
         git -C $Origin init -q
         git -C $Origin add agent-sandbox.ps1
         git -C $Origin -c user.name=t -c user.email=t@example.com commit -qm init
@@ -330,6 +331,33 @@ Describe 'install.ps1' {
         $Failure | Should -BeNullOrEmpty
         $Output | Should -Match "agent-sandbox install: couldn't store the github secret"
         $Output | Should -Match "(?s)Still to do.*sbx secret set github --command 'gh auth token' -f"
+        Get-BlockCount $ProfilePath | Should -Be 1
+    }
+
+    It "installs the skills through the wrapper's skill sync" {
+        Set-Ready
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        Get-Content (Join-Path $env:FAKE_SBX_DIR 'skill-syncs') | Should -Be 'synced'
+        $Output | Should -Not -Match "couldn't install the skills"
+    }
+
+    It "leaves the skills to the first run when sbx isn't signed in" {
+        Set-Ready
+        Remove-Item (Join-Path $env:FAKE_SBX_DIR 'signed-in')
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'login-fails') | Out-Null
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        Join-Path $env:FAKE_SBX_DIR 'skill-syncs' | Should -Not -Exist
+    }
+
+    It "a skill sync that breaks doesn't stop the install" {
+        Set-Ready
+        Set-Content (Join-Path $Origin 'agent-sandbox.ps1') 'function Sync-AgentSandboxSkill { throw "broken" }'
+        git -C $Origin -c user.name=t -c user.email=t@example.com commit -qam broken
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        $Output | Should -Match "agent-sandbox install: couldn't install the skills; the first run of an agent tries again"
         Get-BlockCount $ProfilePath | Should -Be 1
     }
 

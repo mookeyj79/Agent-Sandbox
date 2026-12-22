@@ -516,38 +516,41 @@ _agent_sandbox_reload_if_updated() {
     source "$_AGENT_SANDBOX_DIR/agent-sandbox.sh"
 }
 
-# Skill repos every sandbox gets in full, besides this repo's own skills/. Each is installed
-# once; after that the daily `sbx skills update` keeps it current.
+# Our own skills (github.com/mookeyj79/Skills), installed whole. Reinstalled with --force once a
+# day, because `sbx skills update` never installs a skill added to a repo since.
+_AGENT_SANDBOX_OWN_SKILLS=mookeyj79/Skills
+# Other skill repos every sandbox gets in full. Each is installed once; after that the daily
+# `sbx skills update` keeps it current.
 _AGENT_SANDBOX_SKILL_REPOS=(mattpocock/skills)
 
-# Skill sync: make sure every skill in this repo's skills/, and every repo in
-# _AGENT_SANDBOX_SKILL_REPOS, is installed in sbx, and refresh installed skills at most once a
-# day. Never stops the agent from starting: a failed or stuck install prints how to retry, and the
-# next run tries again.
-#   $1  folder holding skills/ (this repo)
-# State in $HOME: .agent-sandbox-skills-added (installed skills and skill repos, one per line)
-# and .agent-sandbox-skills-updated (time of the last refresh).
+# Skill sync: make sure our own skills, and every repo in _AGENT_SANDBOX_SKILL_REPOS, are
+# installed in sbx, and refresh installed skills at most once a day. Never stops the agent from
+# starting: a failed or stuck install prints how to retry, and the next run tries again.
+# State in $HOME: .agent-sandbox-skills-added (installed skill repos, one per line) and
+# .agent-sandbox-skills-updated (time of the last refresh).
 _agent_sandbox_sync_skills() {
-    local repo="$1" added="$HOME/.agent-sandbox-skills-added" stamp="$HOME/.agent-sandbox-skills-updated"
-    local skill src
+    local added="$HOME/.agent-sandbox-skills-added" stamp="$HOME/.agent-sandbox-skills-updated"
+    local own="$_AGENT_SANDBOX_OWN_SKILLS" src
 
-    # `sbx skills update` won't install new skills, only refresh installed ones, so a skill
-    # added to the repo by `git pull` is installed here.
-    for skill in "$repo"/skills/*/; do
-        skill=$(basename "$skill")
-        [ "$skill" = "*" ] && continue
-        grep -qxF "$skill" "$added" 2>/dev/null && continue
-        _agent_sandbox_add_skill "$added" "$skill" mookeyj79/Agent-Sandbox --skill "$skill"
-    done
+    if ! grep -qxF "$own" "$added" 2>/dev/null; then
+        # --force: copies installed from this repo, where these skills used to live, have to be
+        # replaced, or `sbx skills update` keeps looking for them here.
+        _agent_sandbox_add_skill "$added" "$own" "$own" --force
+        # Those copies were recorded by bare name. Forget them once they're replaced.
+        if grep -qxF "$own" "$added" 2>/dev/null; then
+            grep / "$added" > "$added.tmp"
+            mv "$added.tmp" "$added"
+        fi
+    fi
     for src in "${_AGENT_SANDBOX_SKILL_REPOS[@]}"; do
         grep -qxF "$src" "$added" 2>/dev/null && continue
         _agent_sandbox_add_skill "$added" "$src" "$src"
     done
-    _agent_sandbox_remove_stale_skills "$repo" "$added"
 
     if [ -z "$(find "$stamp" -mmin -1440 2>/dev/null)" ]; then
         date > "$stamp"
-        (sbx skills update </dev/null >/dev/null 2>&1 &)
+        # One after the other: both write to sbx's skills store.
+        ({ sbx skills add "$own" --force --no-input; sbx skills update; } </dev/null >/dev/null 2>&1 &)
     fi
 }
 
@@ -569,32 +572,6 @@ _agent_sandbox_add_skill() {
         [ -n "$out" ] && echo "$out" >&2
         echo "$_AGENT_SANDBOX_TAG: couldn't install skill $what, will retry next run. To try now: sbx skills add $*" >&2
     fi
-}
-
-# Remove skills this repo installed that are no longer in its skills/ (deleted or renamed), or
-# every sandbox keeps loading them from sbx's store.
-#   $1  folder holding skills/ (this repo)   $2  added file
-# Only bare names in the added file are this repo's skills; owner/repo lines are skill repos.
-# The name is dropped from the added file whether or not `sbx skills rm` worked, so a skill that
-# was already removed by hand isn't retried on every run; a failure prints the command instead.
-# A skill that's already gone ("is not installed", docs/sbx-cli.md) counts as removed, quietly.
-_agent_sandbox_remove_stale_skills() {
-    local repo="$1" added="$2" skill out list
-    [ -d "$repo/skills" ] && [ -f "$added" ] || return 0
-    # Read the list first: the loop rewrites the file.
-    list=$(grep -v / "$added")
-    while IFS= read -r skill; do
-        [ -z "$skill" ] || [ -d "$repo/skills/$skill" ] && continue
-        if ! out=$(sbx skills rm --force "$skill" --no-input </dev/null 2>&1) &&
-            [[ "$out" != *"is not installed"* ]]; then
-            [ -n "$out" ] && echo "$out" >&2
-            echo "$_AGENT_SANDBOX_TAG: couldn't remove skill $skill, which is no longer in this repo. To remove it: sbx skills rm $skill" >&2
-        fi
-        grep -vxF "$skill" "$added" > "$added.tmp"
-        mv "$added.tmp" "$added"
-    done <<EOF
-$list
-EOF
 }
 
 # Image cleanup: sbx keeps every image it has pulled, and never deletes one, so a new sbx/claude
@@ -813,7 +790,7 @@ _agent_sandbox_main() {
     local id="$1"
     shift
 
-    _agent_sandbox_sync_skills "$_AGENT_SANDBOX_DIR"
+    _agent_sandbox_sync_skills
     _agent_sandbox_sweep
 
     local here name out

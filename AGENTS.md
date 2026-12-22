@@ -20,4 +20,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created only
 
 ## Skills
 
-Skills live in `skills/<name>/SKILL.md`. A skill that tidies one kind of repo artifact is named `clean-<thing>` (`clean-git`, `clean-repo`, `clean-docs`).
+The skills the wrappers install live in their own repo, github.com/mookeyj79/Skills (`../Skills/` in the Environment Home Repo). Change them there.

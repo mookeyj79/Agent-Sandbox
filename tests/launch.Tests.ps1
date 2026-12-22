@@ -17,7 +17,7 @@ Describe 'launch' {
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
         $script:AgentSandboxStateDir = Join-Path $root 'home'
         # Skill sync has its own tests; keep it quiet here.
-        @(Get-ChildItem -Directory (Join-Path $RepoRoot 'skills') | ForEach-Object Name) + $script:AgentSandboxSkillRepos |
+        @($script:AgentSandboxOwnSkills) + $script:AgentSandboxSkillRepos |
             Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added')
         Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated') (Get-Date -Format o)
         $project = Join-Path $root 'My Project'
