@@ -7,8 +7,7 @@ setup() {
     setup_fake_sbx
     export _AGENT_SANDBOX_TEMPLATE_MODE=sync
     # Skill sync is covered in skill-sync.bats; keep it quiet here.
-    { for s in "$REPO_ROOT"/skills/*/; do basename "$s"; done
-      printf '%s\n' "${_AGENT_SANDBOX_SKILL_REPOS[@]}"; } > "$HOME/.agent-sandbox-skills-added"
+    printf '%s\n' "$_AGENT_SANDBOX_OWN_SKILLS" "${_AGENT_SANDBOX_SKILL_REPOS[@]}" > "$HOME/.agent-sandbox-skills-added"
     date > "$HOME/.agent-sandbox-skills-updated"
     date > "$HOME/.agent-sandbox-images-pruned"
     project="$BATS_TEST_TMPDIR/My Project"

@@ -17,7 +17,7 @@ Describe 'templates' {
         $env:_AGENT_SANDBOX_TEMPLATE_MODE = 'sync'
         $script:AgentSandboxStateDir = Join-Path $root 'home'
         # Skill sync and the image prune have their own tests; keep them quiet here.
-        @(Get-ChildItem -Directory (Join-Path $RepoRoot 'skills') | ForEach-Object Name) + $script:AgentSandboxSkillRepos |
+        @($script:AgentSandboxOwnSkills) + $script:AgentSandboxSkillRepos |
             Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added')
         Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated') (Get-Date -Format o)
         Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-images-pruned') (Get-Date -Format o)
