@@ -63,7 +63,7 @@ _Avoid_: orphan, stale sandbox
 Closing every leftover sandbox at the start of a launch.
 
 **Skill sync**:
-Making sure every skill in this repo, and every skill repo the wrappers list (`mattpocock/skills`), is installed in sbx once, and refreshing installed skills at most once a day.
+Making sure every skill repo the wrappers list (`mookeyj79/Skills`, `mattpocock/skills`) is installed in sbx, and refreshing installed skills at most once a day. The refresh reinstalls `mookeyj79/Skills` whole, so its new skills arrive too.
 _Avoid_: skill install, skill update
 
 **Self-update**:

@@ -2,7 +2,7 @@
 # The repo's checks, the same ones CI runs. From the repo root:
 #   tests/check.sh          lint, then tests
 #   tests/check.sh lint     ShellCheck, plus the text checks
-#   tests/check.sh text     .ps1 files must be ASCII, SKILL.md frontmatter quoted (grep and awk only)
+#   tests/check.sh text     .ps1 files must be ASCII (grep only)
 #   tests/check.sh test     bats, then the OpenCode plugin tests
 #   tests/check.sh plugins  the OpenCode plugin tests (bun test); skipped when bun isn't installed
 # PowerShell (Pester, PSScriptAnalyzer) runs only in CI, on Windows.
@@ -22,7 +22,7 @@ need() {
 
 lint() {
     need shellcheck
-    shellcheck -x agent-sandbox.sh install.sh tests/fake-tools/* sandbox/setup.sh sandbox/tools.sh sandbox/launch.sh sandbox/statusline.sh skills/land/wait-ci.sh skills/clean-git/landed.sh tests/helpers.bash tests/check.sh .githooks/pre-commit || return 1
+    shellcheck -x agent-sandbox.sh install.sh tests/fake-tools/* sandbox/setup.sh sandbox/tools.sh sandbox/launch.sh sandbox/statusline.sh tests/helpers.bash tests/check.sh .githooks/pre-commit || return 1
     text
 }
 
@@ -30,18 +30,6 @@ text() {
     # Windows PowerShell 5.1 reads a .ps1 without a BOM as ANSI, so any non-ASCII byte is garbled.
     if LC_ALL=C grep -n "$(printf '[\200-\377]')" ./*.ps1 tests/*.ps1; then
         echo "check: the lines above have non-ASCII characters; .ps1 files must be ASCII" >&2
-        return 1
-    fi
-    # sbx parses SKILL.md frontmatter as strict YAML: an unquoted value with ": " or " #" in it
-    # is rejected and the skill is skipped. Quote such values.
-    if awk 'FNR == 1 { fm = ($0 == "---"); next }
-            fm && $0 == "---" { fm = 0 }
-            fm && match($0, /^[A-Za-z_-]+: /) {
-                v = substr($0, RLENGTH + 1)
-                if (v !~ /^["\047]/ && (v ~ /: / || v ~ / #/)) { print FILENAME ":" FNR ": " $0; bad = 1 }
-            }
-            END { exit !bad }' skills/*/SKILL.md; then
-        echo "check: quote the value on the SKILL.md frontmatter lines above" >&2
         return 1
     fi
 }

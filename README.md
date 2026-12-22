@@ -155,7 +155,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 - **Plan usage in view:** Claude's status line, and a segment in OpenCode's prompt footer, show how much of your plan's 5-hour and weekly windows is used and when each resets (`5h 42% (1h20m) 7d 18% (3d4h)`): green under 70%, yellow under 90%, red above. In OpenCode it follows the session's model: a ChatGPT sign-in on an `openai` model, or a Claude subscription through `claude-agent` (after its first reply). Other models and API keys have no plan numbers, so it stays hidden.
 - **Commits as your GitHub noreply address**, so a push is never rejected for publishing a private email. Setup reads the account with `gh api user` and leaves an identity you already set.
 - **Common tools installed** in every sandbox before the agent starts: Chromium, Node.js with npm, Bun, Python 3 with PyYAML, PowerShell (`pwsh`) with Pester and PSScriptAnalyzer, bats, ShellCheck, gitleaks, `file` and [prek](https://github.com/j178/prek), with `pre-commit` running prek so hooks set up elsewhere still work. The first start of each agent installs them (about a minute and a half), then saves a template with them in the background; later starts begin from it and skip the install. A new version of the agent's kit, or a change to the tools, brings one more full start while the template is rebuilt. If an install fails, the launch says so and how to retry.
-- **Skills installed for you:** [Matt Pocock's skills](https://github.com/mattpocock/skills) and this repo's own [`/clean-git`](skills/clean-git/SKILL.md), [`/clean-repo`](skills/clean-repo/SKILL.md), [`/clean-docs`](skills/clean-docs/SKILL.md), [`/convert-claude-to-agent`](skills/convert-claude-to-agent/SKILL.md), [`/create-human-guide`](skills/create-human-guide/SKILL.md), [`/land`](skills/land/SKILL.md) and [`/update-readme`](skills/update-readme/SKILL.md), refreshed daily, in every agent.
+- **Skills installed for you:** [Matt Pocock's skills](https://github.com/mattpocock/skills) and [my own](https://github.com/mookeyj79/Skills) [`/clean-git`](https://github.com/mookeyj79/Skills/blob/main/skills/clean-git/SKILL.md), [`/clean-repo`](https://github.com/mookeyj79/Skills/blob/main/skills/clean-repo/SKILL.md), [`/clean-docs`](https://github.com/mookeyj79/Skills/blob/main/skills/clean-docs/SKILL.md), [`/convert-claude-to-agent`](https://github.com/mookeyj79/Skills/blob/main/skills/convert-claude-to-agent/SKILL.md), [`/create-human-guide`](https://github.com/mookeyj79/Skills/blob/main/skills/create-human-guide/SKILL.md), [`/land`](https://github.com/mookeyj79/Skills/blob/main/skills/land/SKILL.md) and [`/update-readme`](https://github.com/mookeyj79/Skills/blob/main/skills/update-readme/SKILL.md), refreshed daily, in every agent.
 
 ## <img src=".github/assets/icon-usage.png" width="40" alt=""> Usage
 
@@ -353,7 +353,7 @@ When OpenCode exits, the login is saved on your machine (beside the history stor
 There's nothing to set up. The first time you run an agent, the wrapper installs these into `sbx`, so every sandbox has them, whichever agent it runs:
 
 - **All of [Matt Pocock's skills](https://github.com/mattpocock/skills)** (`mattpocock/skills`), including drafts that the Claude plugin leaves out.
-- **This repo's own skills:**
+- **[My own skills](https://github.com/mookeyj79/Skills)** (`mookeyj79/Skills`):
 
 | Skill | What it does |
 |---|---|
@@ -365,9 +365,9 @@ There's nothing to set up. The first time you run an agent, the wrapper installs
 | `/land` | Commits the current work, opens a PR (or uses the one already open), waits for CI on that commit, then squash-merges and updates your local default branch. Stops without merging if a check fails. |
 | `/update-readme` | Writes or refreshes the project's README as a GitHub/GitLab front page: a short pitch, a one-command install with a command that proves it works, runnable examples with their output, and links out to the docs for depth. Checks every command, link and example against the repo, recommends the images the page is missing (header, diagram, screenshots, icons) with a path, size and generation prompt for each, and leaves the change uncommitted for you to review. |
 
-This happens silently. If an install fails, you'll see a message, and it's retried on the next run. Installed skills are refreshed at most once a day. A new skill in this repo is installed on the next run after a `git pull`. A skill added to `mattpocock/skills` after the first install isn't picked up by the refresh, so run `sbx skills add mattpocock/skills` to get it.
+This happens silently. If an install fails, you'll see a message, and it's retried on the next run. Installed skills are refreshed at most once a day, which also installs skills added to `mookeyj79/Skills`. A skill added to `mattpocock/skills` after the first install isn't picked up by the refresh, so run `sbx skills add mattpocock/skills` to get it.
 
-To remove one of the installed skills, run `sbx skills rm <name>`. It stays removed, because the wrapper installs each skill and skill repo only once. When a skill is deleted or renamed in this repo, the wrapper removes the old one for you on the next run.
+To remove one of the installed skills, run `sbx skills rm <name>`. One from `mattpocock/skills` stays removed, because the wrapper installs that repo only once. One from `mookeyj79/Skills` comes back with the next daily refresh, which also overwrites a skill of your own with the same name. A skill deleted or renamed in `mookeyj79/Skills` stays installed until you remove it.
 
 To also copy in skills you already have locally (`~/.claude/skills`, `~/.agents/skills`, ...), run `sbx skills import`. Add `--dry-run` first to preview. List the installed skills with `sbx skills ls`.
 
@@ -430,7 +430,6 @@ Each run of an agent:
 | `sandbox/plan-usage/` | OpenCode's plan-usage plugin: the server part reads the numbers (Claude's from each reply, ChatGPT's from `chatgpt.com`, at most once a minute and only while a session runs), the TUI part shows them in the prompt footer |
 | `sandbox/wayland-clipboard.py` | OpenCode's clipboard in the sandbox: its copies reach your clipboard through sbx |
 | `sandbox/statusline.sh` | Status line (model, folder, branch, context %, tokens, rate limits), installed into each sandbox |
-| `skills/` | Skills this repo adds to every sandbox, installed by the wrappers on the first run after each one appears |
 | `tests/` | Tests for both wrappers, run against a fake `sbx` (needs Python 3): `tests/check.sh` runs ShellCheck, bats and the OpenCode plugin tests (`bun test`, when Bun is installed) as CI does; `Invoke-Pester tests` (Pester 5) on Windows |
 | `tests/agents.tsv` | The agent table both wrappers must match: each agent's id, host binary and the settings passed to setup |
 | `docs/sbx-cli.md` | Real `sbx` output the wrappers depend on, for working on them from inside a sandbox, where `sbx` isn't available |
@@ -440,7 +439,7 @@ Each run of an agent:
 | `CODING_STANDARDS.md` | What a review checks beyond the linters: both wrappers changed together, real `sbx` behaviour, messages that show the wrapper's commit |
 | `.githooks/` | Optional pre-commit lint, the same as CI's (ShellCheck is skipped where it isn't installed): `git config core.hooksPath .githooks` |
 
-Keep these files and `skills/` together, as the clone leaves them: the wrappers look for the others next to themselves.
+Keep these files together, as the clone leaves them: the wrappers look for the others next to themselves.
 
 Run `tests/check.sh` before committing: it runs ShellCheck, the text checks, the bats tests and, when Bun is installed, the OpenCode plugin tests, as CI does. PowerShell is tested only in CI. [CODING_STANDARDS.md](CODING_STANDARDS.md) lists what a review checks beyond the linters. Report bugs and requests in [GitHub Issues](https://github.com/mookeyj79/Agent-Sandbox/issues).
 

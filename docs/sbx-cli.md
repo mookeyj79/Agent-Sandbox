@@ -65,25 +65,23 @@ How that question fails with no one to answer it:
 
 With stdin attached to a console and output hidden, it waits for an answer forever. That was the 30-minute launch hang fixed in #8.
 
-The wrappers install one skill (or one whole repo) per call with `--no-input`. Overwriting is the only question `sbx skills add --skill <name>` asks, so the `--no-input` error means the skill is already installed.
+The wrappers install one whole repo per call with `--no-input`. Overwriting is the only question `sbx skills add` asks, so for `mattpocock/skills` the `--no-input` error means its skills are already installed. `mookeyj79/Skills` is installed with `--force --no-input`, to replace the copies that came from this repo. Not captured: what `--force` prints when it replaces a skill, and that `sbx skills update` then reads the skill from the new repo.
 
 ## `sbx skills update`
 
-Re-downloads every skill installed with `sbx skills add` from the repo it came from. It **doesn't** add skills that were never installed, which is why the wrappers install new repo skills themselves (#11).
+Re-downloads every skill installed with `sbx skills add` from the repo it came from. It **doesn't** add skills that were never installed, which is why the wrappers reinstall `mookeyj79/Skills` whole once a day (#11).
 
 ## `sbx skills rm` and `sbx skills ls`
 
 `sbx skills rm SKILL... [-f|--force]` (aliases `remove`, `delete`) removes skills from the store; it asks for confirmation unless given `--force`. Removal reaches running sandboxes at once: their link to the skill stops resolving.
 
-The wrappers remove a skill they installed from this repo's `skills/` once it's gone from there (deleted or renamed), so sandboxes stop loading it. For a skill that isn't installed, `rm` fails and prints:
+The wrappers never remove a skill. For a skill that isn't installed, `rm` fails and prints:
 
 ```
 ❯ sbx skills rm --force ship --no-input
 error: skill "ship" is not installed
   try: sbx skills ls
 ```
-
-The wrappers count that as removed, since it's usually a skill already removed by hand, and warn only on other failures.
 
 `sbx skills ls` lists every installed skill and its store:
 

@@ -1,154 +1,98 @@
 #!/usr/bin/env bats
-# Skill sync: _agent_sandbox_sync_skills <repo-dir>
+# Skill sync: _agent_sandbox_sync_skills
 
 load helpers
 
 setup() {
     setup_fake_sbx
-    repo="$BATS_TEST_TMPDIR/repo"
-    mkdir -p "$repo/skills/alpha" "$repo/skills/beta"
     # Most tests aren't about the daily refresh: make it look recent.
     date > "$HOME/.agent-sandbox-skills-updated"
 }
 
 installed() { cat "$HOME/.agent-sandbox-skills-added" 2>/dev/null; }
+record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
 
-@test "installs every repo skill and records it" {
-    run _agent_sandbox_sync_skills "$repo"
+@test "installs our skills and the skill repos, whole, and records them" {
+    run _agent_sandbox_sync_skills
     [ "$status" -eq 0 ]
     [ "$output" = "" ]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
-    [ "$(sbx_calls)" = $'skills add mookeyj79/Agent-Sandbox --skill alpha --no-input\nskills add mookeyj79/Agent-Sandbox --skill beta --no-input\nskills add mattpocock/skills --no-input' ]
+    [ "$(installed)" = $'mookeyj79/Skills\nmattpocock/skills' ]
+    [ "$(sbx_calls)" = $'skills add mookeyj79/Skills --force --no-input\nskills add mattpocock/skills --no-input' ]
 }
 
-@test "skips skills already recorded" {
-    printf '%s\n' alpha mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
-    _agent_sandbox_sync_skills "$repo"
-    [ "$(sbx_calls)" = "skills add mookeyj79/Agent-Sandbox --skill beta --no-input" ]
-    [ "$(installed)" = $'alpha\nmattpocock/skills\nbeta' ]
+@test "installs nothing that's already recorded" {
+    record mookeyj79/Skills mattpocock/skills
+    _agent_sandbox_sync_skills
+    [ "$(sbx_calls)" = "" ]
 }
 
-@test "a skill that's already installed counts as installed" {
-    echo exists > "$FAKE_SBX_DIR/skill-alpha"
-    run _agent_sandbox_sync_skills "$repo"
+@test "skills recorded from this repo are replaced from the skills repo, and forgotten" {
+    record clean-git land mattpocock/skills other/repo
+    echo exists > "$FAKE_SBX_DIR/skill-mookeyj79__Skills"
+    run _agent_sandbox_sync_skills
+    [ "$status" -eq 0 ]
     [ "$output" = "" ]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
+    [ "$(sbx_calls)" = "skills add mookeyj79/Skills --force --no-input" ]
+    [ "$(installed)" = $'mattpocock/skills\nother/repo\nmookeyj79/Skills' ]
 }
 
 @test "a failed install is reported, not recorded, and retried next run" {
-    echo fail > "$FAKE_SBX_DIR/skill-alpha"
-    run _agent_sandbox_sync_skills "$repo"
+    record clean-git mattpocock/skills
+    echo fail > "$FAKE_SBX_DIR/skill-mookeyj79__Skills"
+    run _agent_sandbox_sync_skills
     [ "$status" -eq 0 ]
     [[ "$output" == *"network error"* ]]
-    [[ "$output" == *"couldn't install skill alpha, will retry next run"* ]]
-    [ "$(installed)" = $'beta\nmattpocock/skills' ]
+    [[ "$output" == *"couldn't install skill mookeyj79/Skills, will retry next run. To try now: sbx skills add mookeyj79/Skills --force"* ]]
+    [ "$(installed)" = $'clean-git\nmattpocock/skills' ]
 
-    rm "$FAKE_SBX_DIR/skill-alpha"
-    _agent_sandbox_sync_skills "$repo"
-    [ "$(installed)" = $'beta\nmattpocock/skills\nalpha' ]
+    rm "$FAKE_SBX_DIR/skill-mookeyj79__Skills"
+    _agent_sandbox_sync_skills
+    [ "$(installed)" = $'mattpocock/skills\nmookeyj79/Skills' ]
 }
 
 @test "a stuck install is cut off by the time limit, even without timeout(1)" {
-    echo hang > "$FAKE_SBX_DIR/skill-alpha"
+    echo hang > "$FAKE_SBX_DIR/skill-mookeyj79__Skills"
     export _AGENT_SANDBOX_SKILL_TIMEOUT=1
     # Hide GNU timeout, as on stock macOS.
     timeout() { return 127; }
     SECONDS=0
-    run _agent_sandbox_sync_skills "$repo"
+    run _agent_sandbox_sync_skills
     [ "$SECONDS" -lt 10 ]
-    [[ "$output" == *"installing skill alpha took over 1s, skipped."* ]]
-    [[ "$output" == *"couldn't install skill alpha"* ]]
-    [ "$(installed)" = $'beta\nmattpocock/skills' ]
-}
-
-@test "no repo skills: only the skill repos are installed" {
-    rm -r "$repo/skills"/*
-    run _agent_sandbox_sync_skills "$repo"
-    [ "$output" = "" ]
-    [ "$(sbx_calls)" = "skills add mattpocock/skills --no-input" ]
-}
-
-@test "installs mattpocock/skills once, whole" {
-    printf '%s\n' alpha beta > "$HOME/.agent-sandbox-skills-added"
-    _agent_sandbox_sync_skills "$repo"
-    [ "$(sbx_calls)" = "skills add mattpocock/skills --no-input" ]
-    _agent_sandbox_sync_skills "$repo"
-    [ "$(sbx_calls)" = "skills add mattpocock/skills --no-input" ]
+    [[ "$output" == *"installing skill mookeyj79/Skills took over 1s, skipped."* ]]
+    [[ "$output" == *"couldn't install skill mookeyj79/Skills"* ]]
+    [ "$(installed)" = "mattpocock/skills" ]
 }
 
 @test "mattpocock/skills already added by hand counts as installed" {
-    printf '%s\n' alpha beta > "$HOME/.agent-sandbox-skills-added"
+    record mookeyj79/Skills
     echo exists > "$FAKE_SBX_DIR/skill-mattpocock__skills"
-    run _agent_sandbox_sync_skills "$repo"
+    run _agent_sandbox_sync_skills
     [ "$output" = "" ]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
+    [ "$(installed)" = $'mookeyj79/Skills\nmattpocock/skills' ]
 }
 
 @test "a failed mattpocock/skills install is reported with the retry command" {
-    printf '%s\n' alpha beta > "$HOME/.agent-sandbox-skills-added"
+    record mookeyj79/Skills
     echo fail > "$FAKE_SBX_DIR/skill-mattpocock__skills"
-    run _agent_sandbox_sync_skills "$repo"
+    run _agent_sandbox_sync_skills
     [ "$status" -eq 0 ]
     [[ "$output" == *"couldn't install skill mattpocock/skills, will retry next run. To try now: sbx skills add mattpocock/skills"* ]]
-    [ "$(installed)" = $'alpha\nbeta' ]
+    [ "$(installed)" = "mookeyj79/Skills" ]
 }
 
-@test "refreshes installed skills when the last refresh is over a day old" {
-    printf '%s\n' alpha beta mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
+@test "when the last refresh is over a day old, reinstalls our skills, then refreshes the rest" {
+    record mookeyj79/Skills mattpocock/skills
     touch -t 202001010000 "$HOME/.agent-sandbox-skills-updated"
-    _agent_sandbox_sync_skills "$repo"
+    _agent_sandbox_sync_skills
     # The refresh runs in the background.
-    for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(sbx_calls)" ] && break; sleep 0.2; done
-    [ "$(sbx_calls)" = "skills update" ]
+    for _ in $(seq 25); do [[ "$(sbx_calls)" == *"skills update"* ]] && break; sleep 0.2; done
+    [ "$(sbx_calls)" = $'skills add mookeyj79/Skills --force --no-input\nskills update' ]
     [ -n "$(find "$HOME/.agent-sandbox-skills-updated" -mmin -1)" ]
 }
 
 @test "doesn't refresh twice in a day" {
-    printf '%s\n' alpha beta mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
-    _agent_sandbox_sync_skills "$repo"
+    record mookeyj79/Skills mattpocock/skills
+    _agent_sandbox_sync_skills
     sleep 0.5
     [ "$(sbx_calls)" = "" ]
-}
-
-@test "removes a skill that is no longer in the repo, and forgets it" {
-    printf '%s\n' alpha beta ship mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
-    run _agent_sandbox_sync_skills "$repo"
-    [ "$status" -eq 0 ]
-    [ "$output" = "" ]
-    [ "$(sbx_calls)" = "skills rm --force ship --no-input" ]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
-}
-
-@test "never removes skill repos" {
-    printf '%s\n' alpha beta mattpocock/skills other/repo > "$HOME/.agent-sandbox-skills-added"
-    _agent_sandbox_sync_skills "$repo"
-    [ "$(sbx_calls)" = "" ]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills\nother/repo' ]
-}
-
-@test "a failed removal is reported once, with the command, and not retried" {
-    printf '%s\n' alpha beta ship mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
-    echo fail > "$FAKE_SBX_DIR/skill-ship"
-    run _agent_sandbox_sync_skills "$repo"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"not found"* ]]
-    [[ "$output" == *"couldn't remove skill ship, which is no longer in this repo. To remove it: sbx skills rm ship"* ]]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
-}
-
-@test "a skill already removed by hand is dropped quietly" {
-    printf '%s\n' alpha beta ship mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
-    echo missing > "$FAKE_SBX_DIR/skill-ship"
-    run _agent_sandbox_sync_skills "$repo"
-    [ "$status" -eq 0 ]
-    [ "$output" = "" ]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
-}
-
-@test "removes nothing if the repo has no skills folder" {
-    printf '%s\n' alpha beta mattpocock/skills > "$HOME/.agent-sandbox-skills-added"
-    rm -r "$repo/skills"
-    _agent_sandbox_sync_skills "$repo"
-    [ "$(sbx_calls)" = "" ]
-    [ "$(installed)" = $'alpha\nbeta\nmattpocock/skills' ]
 }
