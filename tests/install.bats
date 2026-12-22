@@ -25,7 +25,8 @@ setup() {
     # The remote: a repo with the wrapper in it
     origin=$BATS_TEST_TMPDIR/origin
     mkdir -p "$origin"
-    echo '# wrapper' >"$origin/agent-sandbox.sh"
+    # Skill sync has its own tests; here it only leaves a mark.
+    echo '_agent_sandbox_sync_skills() { echo synced >>"$FAKE_SBX_DIR/skill-syncs"; }' >"$origin/agent-sandbox.sh"
     git -C "$origin" init -q
     git -C "$origin" add agent-sandbox.sh
     git -C "$origin" -c user.name=t -c user.email=t@example.com commit -qm init
@@ -311,6 +312,32 @@ nowhere() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"agent-sandbox install: couldn't store the github secret"* ]]
     [[ "$output" == *"Still to do"*"sbx secret set github --command 'gh auth token' -f"* ]]
+    [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
+}
+
+@test "installs the skills through the wrapper's skill sync" {
+    ready
+    install
+    [ "$status" -eq 0 ]
+    [ "$(cat "$FAKE_SBX_DIR/skill-syncs")" = synced ]
+}
+
+@test "leaves the skills to the first run when sbx isn't signed in" {
+    ready
+    rm "$FAKE_SBX_DIR/signed-in"
+    export AGENT_SANDBOX_TTY=/nonexistent
+    install
+    [ "$status" -eq 0 ]
+    [ ! -e "$FAKE_SBX_DIR/skill-syncs" ]
+}
+
+@test "a skill sync that breaks doesn't stop the install" {
+    ready
+    echo '_agent_sandbox_sync_skills() { return 1; }' >"$origin/agent-sandbox.sh"
+    git -C "$origin" -c user.name=t -c user.email=t@example.com commit -qam broken
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"agent-sandbox install: couldn't install the skills; the first run of an agent tries again"* ]]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
 }
 

@@ -23,6 +23,8 @@
 #       Then sbx's own settings, off by default: copying text to this machine's
 #       clipboard, pasting images from it, and Claude's /remote-control. Every
 #       sandbox gets them; --no-sbx-settings leaves them as they are.
+#       Then the skills every sandbox gets (mookeyj79/Skills, mattpocock/skills), when
+#       sbx is signed in; otherwise the first run of an agent installs them.
 #    6. the wrapper in new shells: a marked block, with the chosen agents as
 #       AGENT_SANDBOX_AGENTS, in Nowhere's local override
 #       (~/.config/nowhere/local.zsh, with a 'goto as' bookmark) when Nowhere is
@@ -509,6 +511,16 @@ if [ -n "$SBX_SETTINGS" ]; then
     done
 else
     step "sbx settings: left as they are (--no-sbx-settings)"
+fi
+
+# The skills, through the wrapper's own skill sync, so the list of repos and the record of what's
+# installed stay in one place. It reports a failed install itself, and each run of an agent
+# retries it.
+if sbx_signed_in; then
+    step "installing the skills for sandboxes (mookeyj79/Skills, mattpocock/skills)"
+    # shellcheck disable=SC2016  # $1 is the child's
+    bash -c 'source "$1/agent-sandbox.sh" && _agent_sandbox_sync_skills' _ "$DIR" </dev/null ||
+        warn "couldn't install the skills; the first run of an agent tries again"
 fi
 
 # --- 6. The wrapper in new shells -----------------------------------------------------

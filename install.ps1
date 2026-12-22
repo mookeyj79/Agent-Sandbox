@@ -21,6 +21,8 @@
 #       Then sbx's own settings, off by default: copying text to this machine's
 #       clipboard, pasting images from it, and Claude's /remote-control. Every
 #       sandbox gets them; -NoSbxSettings leaves them as they are.
+#       Then the skills every sandbox gets (mookeyj79/Skills, mattpocock/skills), when
+#       sbx is signed in; otherwise the first run of an agent installs them.
 #    6. the wrapper in new shells: a marked block, with the chosen agents as
 #       AGENT_SANDBOX_AGENTS, in Nowhere's local override
 #       (~\.config\nowhere\local.ps1, with a 'goto as' bookmark) when Nowhere is
@@ -415,6 +417,18 @@ if ($NoSbxSettings) {
         $r = Invoke-Quiet { sbx settings set $key true --no-input }
         if ($r.ExitCode -ne 0) { Write-Host $r.Output; Write-InstallWarning "couldn't turn on the sbx setting $key"; $Left.Add("sbx settings set $key true") }
     }
+}
+
+# The skills, through the wrapper's own skill sync, so the list of repos and the record of what's
+# installed stay in one place. It reports a failed install itself, and each run of an agent
+# retries it. In a PowerShell 7 of its own: the wrapper needs 7, and this may be 5.1.
+if ($diagnosis -match $authPattern) {
+    Write-Step 'installing the skills for sandboxes (mookeyj79/Skills, mattpocock/skills)'
+    $pwsh = if ($PSVersionTable.PSVersion.Major -ge 7) { (Get-Process -Id $PID).Path } else { 'pwsh' }
+    $sync = ". $(ConvertTo-Literal $Wrapper); Sync-AgentSandboxSkill"
+    $r = Invoke-Quiet { & $pwsh -NoProfile -NonInteractive -Command $sync }
+    if ($r.Output.Trim()) { Write-Host $r.Output.TrimEnd() }
+    if ($r.ExitCode -ne 0) { Write-InstallWarning "couldn't install the skills; the first run of an agent tries again" }
 }
 
 # --- 6. The wrapper in new shells -----------------------------------------------------

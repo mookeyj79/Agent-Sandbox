@@ -44,6 +44,7 @@ The install does every step in [Setup](docs/setup.md) for you:
 - It installs sbx, Git and the GitHub CLI (with winget, or apt), and PowerShell 7 on Windows. On Linux it adds you to the `kvm` group.
 - It signs you in to GitHub and Docker, each in your browser, and sets the network policy and GitHub access for sandboxes. It doesn't sign you in to any agent: see [Signing in](#signing-in).
 - It turns on three `sbx` settings for every sandbox on your machine: copying text to your clipboard, pasting images from it, and Claude's `/remote-control`. With them on, anything running in a sandbox can write text to your clipboard and read images from it. To leave the settings as they are, pass `--no-sbx-settings` (`-NoSbxSettings` in PowerShell), on re-runs too. Turn one off with `sbx settings set <name> false`: `clipboard.textCopy`, `clipboard.imagePaste` or `claude.remoteControl`.
+- It installs the [skills](#-skills) every sandbox gets.
 - It clones this repo to `~/.agent-sandbox` and loads the wrapper from there in every new terminal. Set `AGENT_SANDBOX_DIR` to put the clone elsewhere. Running the install from a clone you already have doesn't make that clone the install: set `AGENT_SANDBOX_DIR` to it if that's what you want. A re-run keeps the clone your terminals already load, as long as it's still there.
 
 To choose the agents without being asked, pass them, separated by commas:
@@ -350,7 +351,7 @@ When OpenCode exits, the login is saved on your machine (beside the history stor
 
 ## <img src=".github/assets/icon-skills.png" width="40" alt=""> Skills
 
-There's nothing to set up. The first time you run an agent, the wrapper installs these into `sbx`, so every sandbox has them, whichever agent it runs:
+There's nothing to set up. The install puts these into `sbx` (the first run of an agent does it if the install couldn't), so every sandbox has them, whichever agent it runs:
 
 - **All of [Matt Pocock's skills](https://github.com/mattpocock/skills)** (`mattpocock/skills`), including drafts that the Claude plugin leaves out.
 - **[My own skills](https://github.com/mookeyj79/Skills)** (`mookeyj79/Skills`):
