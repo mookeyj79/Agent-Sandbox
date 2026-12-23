@@ -175,12 +175,14 @@ _agent_sandbox_here() {
 # One-time merge of history saved under the key of the path as typed ($1), from before keys
 # used the resolved path, into the resolved path's key ($2), for every agent. A move when the
 # new folder doesn't exist yet; otherwise files the new folder lacks are copied over and the
-# old folder is marked done, so it's merged once and nothing is overwritten.
+# old folder is marked done, so it's merged once and nothing is overwritten. The agents come
+# from the table, not a glob of the store: zsh fails a glob that matches nothing (a fresh install).
 _agent_sandbox_merge_moved_history() {
-    local old_key="$1" new_key="$2" agent old new
+    local old_key="$1" new_key="$2" root agent old new
     [ "$old_key" != "$new_key" ] || return 0
-    for agent in "$(_agent_sandbox_store_root)"/*/; do
-        old="$agent$old_key" new="$agent$new_key"
+    root="$(_agent_sandbox_store_root)"
+    for agent in $(_agent_sandbox_agent_ids); do
+        old="$root/$agent/$old_key" new="$root/$agent/$new_key"
         if [ ! -d "$old" ] || [ -e "$old/.merged" ]; then continue; fi
         if [ ! -e "$new" ]; then
             mv "$old" "$new" 2>/dev/null || true
