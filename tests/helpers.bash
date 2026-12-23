@@ -9,6 +9,9 @@ setup_fake_sbx() {
     export XDG_DATA_HOME="$HOME/.local/share"
     mkdir -p "$FAKE_SBX_DIR" "$HOME"
     : > "$FAKE_SBX_DIR/calls"
+    # Start from none of the user's wrapper settings, so a test sees only what it sets.
+    # shellcheck disable=SC2046  # one word per variable name
+    unset $(compgen -v AGENT_SANDBOX_)
     # Templates have their own tests (template.bats), which turn them back on.
     export _AGENT_SANDBOX_TEMPLATE_MODE=off
     # Self-update has its own tests (self-update.bats), which turn it back on. Left on, every test
