@@ -10,6 +10,8 @@ function Initialize-FakeSbx {
     $env:LOCALAPPDATA = Join-Path $root 'localappdata'
     New-Item -ItemType Directory -Force -Path $env:FAKE_SBX_DIR, $env:LOCALAPPDATA, (Join-Path $root 'home') | Out-Null
     New-Item -ItemType File -Path (Join-Path $env:FAKE_SBX_DIR 'calls') | Out-Null
+    # Start from none of the user's wrapper settings, so a test sees only what it sets.
+    Get-ChildItem Env:AGENT_SANDBOX_* | Remove-Item
     # Templates have their own tests (template.Tests.ps1), which turn them back on.
     $env:_AGENT_SANDBOX_TEMPLATE_MODE = 'off'
     # Self-update has its own tests (self-update.Tests.ps1), which turn it back on. Left on, every
