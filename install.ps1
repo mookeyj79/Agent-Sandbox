@@ -85,6 +85,18 @@ function Invoke-Quiet {
 function ConvertTo-Literal([string]$s) { "'" + $s.Replace("'", "''") + "'" }
 function Test-Tool([string]$Name) { [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
 
+function Test-HostAgent([string]$Name) {
+    # The agent's host binary is on PATH, and isn't a stub that only says the agent isn't
+    # installed (VS Code's copilot, in a copilot-shim folder; agent-sandbox.ps1's
+    # Test-AgentSandboxStub).
+    $found = Get-Command $Name -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $found) { return $false }
+    $paths = @($found.Source)
+    $item = if ($found.Source) { Get-Item -LiteralPath $found.Source -ErrorAction SilentlyContinue }
+    if ($item -and $item.Target) { $paths += @($item.Target) }
+    -not ($paths | Where-Object { $_ -match '[\\/]copilot-shim[\\/]' })
+}
+
 function ConvertTo-AgentSet {
     # The agents in $Answer (ids, and unless -IdsOnly their numbers too, separated by commas or
     # spaces), comma-separated in table order. Fails with .Bad, the first unknown entry, or with
@@ -213,7 +225,7 @@ if ($fromFlag) {
     # Ticked: the recorded set, else claude and the agents found on the host
     $ticked = $recorded
     if (-not $ticked) {
-        $found = @('claude') + @($AgentTable.Keys | Where-Object { Test-Tool $AgentTable[$_] })
+        $found = @('claude') + @($AgentTable.Keys | Where-Object { Test-HostAgent $AgentTable[$_] })
         $ticked = (ConvertTo-AgentSet ($found -join ',')).Set
     }
     Write-Host 'Which agents do you want? Each one gets a command that runs it in a sandbox.'
@@ -221,7 +233,7 @@ if ($fromFlag) {
     foreach ($id in $AgentTable.Keys) {
         $i++
         $mark = if ((",$ticked," -split ',') -ccontains $id) { 'x' } else { ' ' }
-        $note = if (Test-Tool $AgentTable[$id]) { '  (installed here)' } else { '' }
+        $note = if (Test-HostAgent $AgentTable[$id]) { '  (installed here)' } else { '' }
         Write-Host "  [$mark] $i) $id$note"
     }
     while (-not $chosen) {

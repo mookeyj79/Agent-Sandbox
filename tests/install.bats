@@ -12,7 +12,7 @@ setup() {
     mkdir -p "$sys"
     ZSH_BIN=$(command -v zsh || true)   # before PATH is narrowed
     for t in bash sh env cat mkdir mktemp rm cp mv ln dirname basename chmod tee tail head cut tr \
-        grep awk sed sort cmp git python3 uname touch ls stat; do
+        grep awk sed sort cmp git python3 uname touch ls stat readlink; do
         ln -s "$(command -v "$t")" "$sys/$t"
     done
     export HOME=$BATS_TEST_TMPDIR/home
@@ -517,6 +517,19 @@ settings set claude.remoteControl true --no-input" ]
     [ "$status" -eq 0 ]
     [[ "$output" == *"1) claude  (installed here)"* ]]
     [ "$(agents_in "$HOME/.bashrc")" = "$(tsv_ids | tr '\n' ',' | sed 's/,$//')" ]
+}
+
+@test "VS Code's copilot stub doesn't count as an installed copilot" {
+    ready
+    mkdir -p "$BATS_TEST_TMPDIR/code/copilot-shim"
+    printf '#!/bin/sh\nexit 127\n' >"$BATS_TEST_TMPDIR/code/copilot-shim/copilot"
+    chmod +x "$BATS_TEST_TMPDIR/code/copilot-shim/copilot"
+    ln -s "$BATS_TEST_TMPDIR/code/copilot-shim/copilot" "$FAKE_TOOLS_DIR/bin/copilot"
+    answers ""
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[ ] 4) copilot"$'\n'* ]]
+    [ "$(agents_in "$HOME/.bashrc")" = claude ]
 }
 
 @test "an unknown answer asks again; numbers and ids both count" {

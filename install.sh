@@ -63,6 +63,14 @@ step() { echo "==> $*"; }
 warn() { echo "$TAG: $*" >&2; }
 die() { warn "$*"; exit 1; }
 
+# installed CMD: CMD is on PATH, and isn't a stub that only says its agent isn't installed (VS
+# Code's copilot, in a copilot-shim folder; agent-sandbox.sh's _agent_sandbox_stub).
+installed() {
+    local path
+    path=$(command -v "$1" 2>/dev/null) || return 1
+    case "$(readlink -f "$path" 2>/dev/null || printf '%s' "$path")/$path" in */copilot-shim/*) return 1 ;; esac
+}
+
 agent_ids() { local r; for r in "${AGENT_TABLE[@]}"; do printf '%s\n' "${r%% *}"; done; }
 agent_list() { local r out=""; for r in "${AGENT_TABLE[@]}"; do out="$out${out:+, }${r%% *}"; done; printf '%s' "$out"; }
 
@@ -203,7 +211,7 @@ choose_agents() {
     if [ -z "$ticked" ]; then
         ticked=claude
         for r in "${AGENT_TABLE[@]}"; do
-            ! command -v "${r#* }" >/dev/null 2>&1 || ticked="$ticked,${r%% *}"
+            ! installed "${r#* }" || ticked="$ticked,${r%% *}"
         done
         parse_agents "$ticked" && ticked=$PARSED
     fi
@@ -211,7 +219,7 @@ choose_agents() {
     for r in "${AGENT_TABLE[@]}"; do
         id=${r%% *} host=${r#* } i=$((i + 1)) mark=" " note=""
         case ",$ticked," in *",$id,"*) mark=x ;; esac
-        ! command -v "$host" >/dev/null 2>&1 || note="  (installed here)"
+        ! installed "$host" || note="  (installed here)"
         printf '  [%s] %d) %s%s\n' "$mark" "$i" "$id" "$note"
     done
     exec 3<"$TTY"

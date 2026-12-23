@@ -490,6 +490,24 @@ Describe 'install.ps1' {
             Get-RecordedAgent $ProfilePath | Should -Be ((Get-TsvId) -join ',')
         }
 
+        It "VS Code's copilot stub doesn't count as an installed copilot" {
+            Set-Ready
+            $shim = Join-Path (Join-Path $TestDrive 'code') 'copilot-shim'
+            New-Item -ItemType Directory -Force $shim | Out-Null
+            if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+                Set-Content (Join-Path $shim 'copilot.cmd') '@exit /b 127'
+            } else {
+                Set-Content (Join-Path $shim 'copilot') "#!/bin/sh`nexit 127"
+                /bin/chmod +x (Join-Path $shim 'copilot')   # PATH is narrowed here
+            }
+            $env:PATH = $shim + [IO.Path]::PathSeparator + $env:PATH
+            Set-Answer ''
+            Invoke-Install
+            $Failure | Should -BeNullOrEmpty
+            "$Output" | Should -Not -Match 'copilot  \(installed here\)'
+            Get-RecordedAgent $ProfilePath | Should -Be 'claude'
+        }
+
         It 'an unknown answer asks again; numbers and ids both count' {
             Set-Ready
             Set-Answer 'claud' '1, claude'

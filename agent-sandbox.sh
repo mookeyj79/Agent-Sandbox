@@ -100,12 +100,13 @@ _agent_sandbox_docker_plugin() {
 # arguments that go with it (as "docker agent", which also needs that Docker CLI plugin); fails if
 # none is. The subshell drops the wrapper's own functions, so `command -v` finds only a real binary.
 _agent_sandbox_host_command() {
-    local row alts alt
+    local row alts alt path
     row="$(_agent_sandbox_agent "$1")" || return 1
     alts=${row%%$'\t'*}
     while [ -n "$alts" ]; do
         alt=${alts%%|*}
-        if (unset -f "$1" "${alt%% *}"; command -v "${alt%% *}") >/dev/null 2>&1 &&
+        if path="$(unset -f "$1" "${alt%% *}" 2>/dev/null; command -v "${alt%% *}" 2>/dev/null)" &&
+           ! _agent_sandbox_stub "$path" &&
            { [[ "$alt" != "docker "* ]] || _agent_sandbox_docker_plugin "${alt#docker }"; }; then
             printf '%s' "$alt"
             return 0
@@ -113,6 +114,14 @@ _agent_sandbox_host_command() {
         [ "$alt" = "$alts" ] && break
         alts=${alts#*|}
     done
+    return 1
+}
+
+# A stub that only says its agent isn't installed: VS Code puts one named copilot on PATH, in a
+# copilot-shim folder (on Linux through a link in /usr/bin). install.sh and the PowerShell
+# wrapper and installer treat it the same.
+_agent_sandbox_stub() {
+    case "$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")/$1" in */copilot-shim/*) return 0 ;; esac
     return 1
 }
 
