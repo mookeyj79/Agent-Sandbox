@@ -460,3 +460,14 @@ token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
     [ "$status" -eq 0 ]
     [ -z "$(calls_matching 'claude-subscription')" ]
 }
+
+@test "a symlinked path with no history store yet starts in zsh too" {
+    local zsh_bin
+    zsh_bin=$(command -v zsh) || skip "zsh isn't installed"
+    ln -s "$project" "$BATS_TEST_TMPDIR/link"
+    rm -rf "$XDG_DATA_HOME/agent-sandbox"
+    run "$zsh_bin" -fc 'source "$1"; cd "$2" && _agent_sandbox_merge_moved_history "$(_agent_sandbox_project_key "$PWD")" "$(_agent_sandbox_project_key "$(pwd -P)")"' \
+        zsh "$BATS_TEST_DIRNAME/../agent-sandbox.sh" "$BATS_TEST_TMPDIR/link"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
