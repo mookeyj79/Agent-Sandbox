@@ -219,6 +219,16 @@ Describe '<id> and <id>-local' {
         & "$Id-local" -p hi | Should -Be "host $HostAlt -p hi"
     }
 
+    It "defines no copilot-local for VS Code's copilot stub" {
+        $env:PATH = $savedPath
+        $shim = Join-Path (Join-Path $root 'code') 'copilot-shim'
+        Set-HostBin $shim 'copilot'
+        $env:PATH = $shim + [IO.Path]::PathSeparator + $env:PATH
+        $env:AGENT_SANDBOX_AGENTS = 'copilot'
+        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+        Get-Command copilot-local -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+
     It 'defines no <id>-local when none of the host binaries is installed' {
         $env:PATH = $savedPath
         $env:AGENT_SANDBOX_AGENTS = 'cursor'

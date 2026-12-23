@@ -1052,6 +1052,17 @@ function Test-AgentSandboxDockerPlugin {
     $false
 }
 
+function Test-AgentSandboxStub {
+    # A stub that only says its agent isn't installed: VS Code puts one named copilot on PATH, in
+    # a copilot-shim folder (on Linux through a link in /usr/bin). agent-sandbox.sh and both
+    # installers treat it the same.
+    param([string]$Path)
+    $paths = @($Path)
+    $item = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if ($item -and $item.Target) { $paths += @($item.Target) }
+    [bool]($paths | Where-Object { $_ -match '[\\/]copilot-shim[\\/]' })
+}
+
 function Get-AgentSandboxHostCommand {
     # The host command for an agent: the first of its row's host binaries that is installed, as
     # the binary's path followed by any arguments that go with it (as 'docker agent', which also
@@ -1061,7 +1072,7 @@ function Get-AgentSandboxHostCommand {
         $words = @($alt -split ' ')
         if ($words[0] -eq 'docker' -and $words.Count -gt 1 -and -not (Test-AgentSandboxDockerPlugin $words[1])) { continue }
         $real = Get-Command $words[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($real) { return , (@($real.Source) + @($words | Select-Object -Skip 1)) }
+        if ($real -and -not (Test-AgentSandboxStub $real.Source)) { return , (@($real.Source) + @($words | Select-Object -Skip 1)) }
     }
     return $null
 }
@@ -1074,6 +1085,8 @@ function Invoke-AgentSandboxHost {
     if (-not $cmd) {
         $first = ($script:AgentSandboxAgents[$Agent].Host -split '\|')[0]
         Get-Command $first -CommandType Application -ErrorAction Stop | Out-Null
+        # Only a stub (Test-AgentSandboxStub) is there: run it, so it says what's missing.
+        $cmd = @($first)
     }
     $rest = @($cmd | Select-Object -Skip 1) + @($AgentArgs)
     & $cmd[0] @rest

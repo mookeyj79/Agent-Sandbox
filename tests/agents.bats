@@ -211,6 +211,18 @@ host_binaries() {
     [ "$(type -t cursor-local)" != function ]
 }
 
+@test "VS Code's copilot stub isn't a host copilot, so there's no copilot-local" {
+    local shim="$BATS_TEST_TMPDIR/code/copilot-shim"
+    mkdir -p "$shim" "$BATS_TEST_TMPDIR/hostbin"
+    printf '#!/bin/sh\necho "GitHub Copilot CLI was not found."\nexit 127\n' > "$shim/copilot"
+    chmod +x "$shim/copilot"
+    ln -s "$shim/copilot" "$BATS_TEST_TMPDIR/hostbin/copilot"   # as /usr/bin/copilot is
+    PATH="$BATS_TEST_TMPDIR/hostbin:$PATH"
+    AGENT_SANDBOX_AGENTS=copilot
+    source "$REPO_ROOT/agent-sandbox.sh"
+    [ "$(type -t copilot-local)" != function ]
+}
+
 @test "AGENT_SANDBOX_NO_SANDBOX runs the first host binary found" {
     host_binary docker
     docker_plugin agent
