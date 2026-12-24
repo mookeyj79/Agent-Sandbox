@@ -23,7 +23,6 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
-$env:NO_COLOR = '1'
 
 $Here = $PSScriptRoot
 $Log = Join-Path $Here 'results.md'
@@ -240,6 +239,8 @@ if (-not $Store) { $Store = Join-Path $env:LOCALAPPDATA 'DockerSandboxes\sandbox
 Note 'skills store' "Store: $Store (exists: $(Test-Path $Store))`nSkills listed: $(($skills -split "`n").Count) lines"
 Write-Host "Skills store: $Store"
 
+$noColor = $env:NO_COLOR   # put back at the end: it would stay set in this window
+$env:NO_COLOR = '1'
 try {
     foreach ($id in $Agents) {
         if (-not $Spec.Contains($id)) { Write-Warning "Unknown agent $id"; continue }
@@ -264,6 +265,7 @@ try {
     [void](Step '10. sbx skills import --dry-run' @('skills', 'import', '--dry-run', '--no-input'))
 }
 finally {
+    $env:NO_COLOR = $noColor
     foreach ($n in @($Created)) { & sbx rm --force $n 2>&1 | Out-Null }
     Write-Host "`nDone. Results: $Log" -ForegroundColor Green
 }
