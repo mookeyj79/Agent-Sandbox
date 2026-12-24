@@ -14,7 +14,7 @@
 | Requests to a site fail or hang | `sbx policy approval ls`, then `agent-sandbox --allow-all-network` to approve what it lists, or `sbx policy allow network <host>`. Then retry the request. |
 | Copying from the agent says it worked, but nothing is on your clipboard | `sbx settings set clipboard.textCopy true`. In a Linux terminal, paste text with Ctrl+Shift+V. |
 | "not a tty" errors in Git Bash | Use Git Bash inside Windows Terminal, not the old mintty window. |
-| `Couldn't mount earlier sessions` on startup | `sbx` rejected the read-only mounts, so the agent started without them and the rest works as normal. The message includes the reason. These mounts need `sbx` 0.51.0 or newer, so check `sbx version` first and [upgrade](../README.md#updating) if it's older. |
+| `Couldn't mount earlier sessions` on startup | `sbx` rejected the read-only mounts, so the agent started without them and the rest works as normal. The message includes the reason. These mounts need `sbx` 0.51.0 or newer, so check `sbx version` first and [upgrade](../README.md#-updating) if it's older. |
 | `Couldn't save history from <name>` | The sandbox was kept so its sessions aren't lost, and each run of an agent retries the save. If it keeps failing and you don't need those sessions, run `sbx rm --force <name>`. |
 | `Couldn't remove image <id>` | The agent still starts. Run the command printed in the message; `sbx df --verbose` shows what's installed. |
 | `sbx` uses a lot of disk space | Look in `%LOCALAPPDATA%\DockerSandboxes\sandboxes\state\sandboxd` (Windows). The wrapper deletes unused images at every start, keeping only the newest image and current template (`agent-sandbox-<agent>`, about 1.5 GB each) of each agent started in the last 7 days. `sbx df --verbose` lists images, and `sbx template rm <image id>` deletes one that has 0 containers. Each open sandbox's disk files show as 30 GB in Explorer but are sparse: check "Size on disk" or WizTree's Allocated column. They are deleted when the sandbox closes. |
@@ -27,12 +27,12 @@
 
 A launch shows little on screen: that it starts, anything slow or wrong, and that it saves the history. The rest is in a log only you can read:
 
-| | Linux, macOS | Windows |
+| | Linux, macOS, Git Bash | Windows |
 |---|---|---|
 | Launches | `~/.local/state/agent-sandbox/launch.log` | `%LOCALAPPDATA%\agent-sandbox\launch.log` |
 | The install | `~/.local/state/agent-sandbox/install.log` | `%LOCALAPPDATA%\agent-sandbox\install.log` |
 
-A line starts with `[*]` for progress, `[!]` for something worth knowing, `[X]` for a failure, or `[D]` for a detail that isn't on screen. Each log becomes `.1` at 5 MB, and the last five are kept. To see everything on screen, set `AGENT_SANDBOX_DEBUG=1` for a launch (`$env:AGENT_SANDBOX_DEBUG = '1'` in PowerShell), or pass `--debug` (`-Debug`) to the install. The logs hold no answers you typed and nothing from the sign-ins.
+A line starts with `[*]` for progress, `[!]` for something worth knowing, `[X]` for a failure, or `[D]` for a detail that isn't on screen. When something fails, the last lines of its output and the log's path are often on screen too. Each log becomes `.1` at 5 MB, and the last five are kept. To see everything on screen, set `AGENT_SANDBOX_DEBUG=1` for a launch (`$env:AGENT_SANDBOX_DEBUG = '1'` in PowerShell), or pass `--debug` (`-Debug`) to the install. The install's log names the agents you chose, but holds no password and nothing from the sign-ins.
 
 ## Managing sandboxes
 

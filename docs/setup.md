@@ -1,6 +1,6 @@
 # Setup
 
-The [install](../README.md#install) does all of this for you on Windows, Ubuntu and Debian. This page has the same steps by hand, for other systems, and explains what each one does.
+The [install](../README.md#-install) does all of this for you on Windows, Ubuntu and Debian. This page has the same steps by hand, for other systems, and explains what each one does.
 
 ## By hand
 
@@ -126,7 +126,7 @@ id -nG | grep -w kvm    # after logging back in: prints your groups, including k
 
 **macOS:** Sonoma 14 or newer, on Apple silicon. CI doesn't test the wrapper on macOS.
 
-You don't need Docker Desktop or Docker Engine. You do need [Git](https://git-scm.com/), to clone the scripts, and the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`, for [GitHub access](#5-github-access). The [install](../README.md#install) puts both on for you; [By hand](#by-hand) has the commands for each OS. On Ubuntu and Debian, install `gh` from GitHub's repository as shown there: the `gh` in the distro's own repositories (2.45/2.46) no longer works with GitHub's API.
+You don't need Docker Desktop or Docker Engine. You do need [Git](https://git-scm.com/), to clone the scripts, and the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`, for [GitHub access](#5-github-access). The [install](../README.md#-install) puts both on for you; [By hand](#by-hand) has the commands for each OS. On Ubuntu and Debian, install `gh` from GitHub's repository as shown there: the `gh` in the distro's own repositories (2.45/2.46) no longer works with GitHub's API.
 
 ## 2. Install `sbx`
 
@@ -155,7 +155,7 @@ curl -fLo "/tmp/$deb" "https://github.com/docker/sbx-releases/releases/latest/do
 sudo apt install -y "/tmp/$deb"
 ```
 
-**Fedora, RHEL 9+, Rocky, Alma (`dnf`):** Docker publishes an `.rpm` (built on Rocky Linux 8) but no dnf repository, so `dnf upgrade` won't update it. See [Updating](../README.md#updating).
+**Fedora, RHEL 9+, Rocky, Alma (`dnf`):** Docker publishes an `.rpm` (built on Rocky Linux 8) but no dnf repository, so `dnf upgrade` won't update it. See [Updating](../README.md#-updating).
 
 ```bash
 sudo dnf install -y "https://github.com/docker/sbx-releases/releases/latest/download/DockerSandboxes-linux-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')-rockylinux8.rpm"
@@ -233,7 +233,7 @@ git clone https://github.com/mookeyj79/Agent-Sandbox.git Agent-Sandbox
 
 ## 7. Load the wrapper
 
-Choose your agents with `AGENT_SANDBOX_AGENTS`: the ids of the agents whose commands you want, separated by commas (`claude`, `opencode`, `codex`, `copilot`, `cursor`, `devin`, `docker-agent`, `droid`, `kiro`). Unset means `claude`. See [Agents](../README.md#agents).
+Choose your agents with `AGENT_SANDBOX_AGENTS`: the ids of the agents whose commands you want, separated by commas (`claude`, `opencode`, `codex`, `copilot`, `cursor`, `devin`, `docker-agent`, `droid`, `kiro`). Unset means `claude`. See [Agents](../README.md#-agents).
 
 **PowerShell:** add these lines to your profile (`notepad $PROFILE`), using the folder you cloned into:
 
@@ -258,7 +258,7 @@ cd D:\Dev\my-project
 claude
 ```
 
-- The first run downloads the sandbox image, about 430 MB. After that, a run starts in about 30 seconds, including the Claude Code update.
+- The first run downloads the sandbox image, about 430 MB. After that, a run starts in about 30 seconds, including the Claude Code update. If you go 7 days without starting an agent, starting another one deletes its image, and its next start downloads it again.
 - Each agent signs in once, and `sbx` keeps the sign-in for later sandboxes. See [Signing in](../README.md#signing-in) for each agent.
 - **Claude:** run `/login` inside Claude. `sbx` stores the login globally (`sbx secret ls` shows `anthropic (oauth configured)`), and later sandboxes start logged in. To use an API key instead: `sbx secret set anthropic`. The key stays in Windows Credential Manager or the OS keychain and is added by a proxy, so the sandbox never sees it.
 - **OpenCode:** before the first `opencode` run, `sbx secret set openai --oauth` signs in with ChatGPT, or `sbx secret set openai` stores an OpenAI API key.
@@ -272,4 +272,4 @@ claude
    - `dnf`: `sudo dnf remove docker-sbx`
    - Tarball: `rm -rf ~/.docker/sbx`, and remove the `PATH` line from `~/.bashrc`
    - macOS: `brew uninstall sbx`
-3. Optionally delete the saved history (`%LOCALAPPDATA%\agent-sandbox\` on Windows, `~/.local/share/agent-sandbox/` on Linux/macOS), `~/.agent-sandbox-skills-updated`, `~/.agent-sandbox-skills-added`, `~/.agent-sandbox-images-pruned`, `~/.agent-sandbox-updated` and the folder you cloned.
+3. Optionally delete the saved history (`%LOCALAPPDATA%\agent-sandbox\` on Windows, `~/.local/share/agent-sandbox/` on Linux/macOS), the [logs](troubleshooting.md#logs) (in that same folder on Windows, `~/.local/state/agent-sandbox/` on Linux/macOS), `~/.agent-sandbox-skills-updated`, `~/.agent-sandbox-skills-added`, `~/.agent-sandbox-updated`, `~/.agent-sandbox-images-pruned` (left by older versions) and the folder you cloned.
