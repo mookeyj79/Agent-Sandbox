@@ -47,12 +47,14 @@
 #   AGENT_SANDBOX_NO_SANDBOX=1   make `<id>` use the host
 #
 # Self-update: once a day, the first command fast-forwards this clone when it's on its remote's
-# default branch with no local changes or commits, then reruns on the new version.
+# default branch with no local changes or commits. However this file changed since the shell
+# loaded it (that update, one in another window, a git pull), a command reruns on the new version.
 #   AGENT_SANDBOX_NO_UPDATE=1   turn it off
 #
 # Git Bash note: run it inside Windows Terminal (the old mintty window has no real console).
 
 _AGENT_SANDBOX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+_AGENT_SANDBOX_LOADED="$(cksum 2>/dev/null < "$_AGENT_SANDBOX_DIR/agent-sandbox.sh" || :)"   # the version this shell runs
 
 # ---- Messages and the log -------------------------------------------------------------------
 # Every line starts with a marker: [*] progress, [!] worth knowing, [X] failed, [D] detail, which
@@ -626,13 +628,19 @@ _agent_sandbox_self_update() {
     _agent_sandbox_say "Updated Agent-Sandbox $old -> $new ($n)"
 }
 
-# Self-update this clone, and when it moved, load the new wrapper into this shell. Returns 0 when
-# it did: the caller then reruns itself, so the whole command runs on the new version. Going on
-# with the old functions would copy the new sandbox/ into sandboxes the old wrapper prepares.
-_agent_sandbox_reload_if_updated() {
-    _agent_sandbox_self_update "$_AGENT_SANDBOX_DIR" || return 1
+# Self-update this clone, and when the wrapper on disk isn't the one this shell loaded, load it.
+# Returns 0 when it did: the caller then reruns itself, so the whole command runs on the new
+# version. Going on with the old functions would copy the new sandbox/ into sandboxes the old
+# wrapper prepares.
+_agent_sandbox_reload_if_changed() {
+    local now
+    _agent_sandbox_self_update "$_AGENT_SANDBOX_DIR"
+    now="$(cksum 2>/dev/null < "$_AGENT_SANDBOX_DIR/agent-sandbox.sh")"
+    if [ -z "$now" ] || [ "$now" = "$_AGENT_SANDBOX_LOADED" ]; then return 1; fi
+    _AGENT_SANDBOX_LOADED="$now"   # first, so a file that can't be loaded isn't tried forever
     # shellcheck source=/dev/null  # this file: following it would lint it twice
     source "$_AGENT_SANDBOX_DIR/agent-sandbox.sh"
+    return 0
 }
 
 # Our own skills (github.com/mookeyj79/Skills), installed whole. Reinstalled with --force once a
@@ -1077,7 +1085,7 @@ agent-sandbox() {
     local a id ids=""
     case "${1-}" in
         --allow-all-network | --agent)
-            if _agent_sandbox_reload_if_updated; then agent-sandbox "$@"; return; fi ;;
+            if _agent_sandbox_reload_if_changed; then agent-sandbox "$@"; return; fi ;;
     esac
     for id in $(_agent_sandbox_agent_ids); do ids="${ids:+$ids, }$id"; done
     if [ "${1-}" = --allow-all-network ]; then
@@ -1146,7 +1154,7 @@ _agent_sandbox_define_commands() {
             # AGENT_SANDBOX_NO_SANDBOX=1: the host binary instead. Split by $(...), as the host
             # command may carry arguments.
             eval "$id() {
-                if _agent_sandbox_reload_if_updated; then $id \"\$@\"; return; fi
+                if _agent_sandbox_reload_if_changed; then $id \"\$@\"; return; fi
                 if _agent_sandbox_no_sandbox; then
                     command \$(_agent_sandbox_host_command $id || echo $id) \"\$@\"
                     return
@@ -1156,7 +1164,7 @@ _agent_sandbox_define_commands() {
         fi
         host="$(_agent_sandbox_host_command "$id")" &&
             eval "$id-local() {
-                if _agent_sandbox_reload_if_updated; then $id-local \"\$@\"; return; fi
+                if _agent_sandbox_reload_if_changed; then $id-local \"\$@\"; return; fi
                 command $host \"\$@\"
             }"
     done

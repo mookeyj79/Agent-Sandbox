@@ -44,10 +44,12 @@
 #   $env:AGENT_SANDBOX_NO_SANDBOX = '1'   make `<id>` use the host for this shell session
 #
 # Self-update: once a day, the first command fast-forwards this clone when it's on its remote's
-# default branch with no local changes or commits, then reruns on the new version.
+# default branch with no local changes or commits. However this file changed since the shell
+# loaded it (that update, one in another window, a git pull), a command reruns on the new version.
 #   $env:AGENT_SANDBOX_NO_UPDATE = '1'   turn it off
 
 $script:AgentSandboxDir   = $PSScriptRoot
+$script:AgentSandboxLoaded = (Get-FileHash -LiteralPath $PSCommandPath).Hash   # the version this shell runs
 # The history store: one folder per agent and project, history\<agent>\<key>.
 $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history'
 
@@ -410,8 +412,17 @@ function Invoke-AgentSandboxSelfUpdate {
 
 function Get-AgentSandboxWrapperFile { Join-Path $script:AgentSandboxDir 'agent-sandbox.ps1' }
 
+function Test-AgentSandboxChanged {
+    # Self-update this clone, then say whether the wrapper on disk isn't the one this shell loaded.
+    $null = Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir
+    $now = (Get-FileHash -LiteralPath (Get-AgentSandboxWrapperFile) -ErrorAction SilentlyContinue).Hash
+    if (-not $now -or $now -eq $script:AgentSandboxLoaded) { return $false }
+    $script:AgentSandboxLoaded = $now   # now, so a file that can't be loaded isn't tried forever
+    return $true
+}
+
 function Publish-AgentSandboxReload {
-    # After a self-update, the command that found it dot-sources the new wrapper into its own scope
+    # When the wrapper changed, the command that found it dot-sources the new wrapper into its own scope
     # and reruns from there, so the whole command runs on the new version: going on with the old
     # functions would copy the new sandbox/ into sandboxes the old wrapper prepares. A function
     # can't dot-source into its caller's scope (InvokeScript doesn't either), so when the shell
@@ -1041,7 +1052,7 @@ function agent-sandbox {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '')]
     param()
     if ($args.Count -gt 0 -and ($args[0] -ceq '--allow-all-network' -or $args[0] -ceq '--agent') -and
-        (Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir)) {
+        (Test-AgentSandboxChanged)) {
         . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
         Publish-AgentSandboxReload
         agent-sandbox @args
@@ -1240,9 +1251,9 @@ function Invoke-AgentSandboxHost {
 }
 
 function Invoke-AgentSandboxLocal {
-    # What `<id>-local` runs: the agent's host binary, after the self-update.
+    # What `<id>-local` runs: the agent's host binary, after any update.
     param([string]$Agent, [object[]]$AgentArgs)
-    if (Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir) {
+    if (Test-AgentSandboxChanged) {
         . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
         Publish-AgentSandboxReload
         Invoke-AgentSandboxLocal $Agent $AgentArgs
@@ -1255,7 +1266,7 @@ function Invoke-AgentSandboxCommand {
     # What `<id>` runs: the same as agent-sandbox --agent <id>, or with
     # $env:AGENT_SANDBOX_NO_SANDBOX = '1' the host binary.
     param([string]$Agent, [object[]]$AgentArgs)
-    if (Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir) {
+    if (Test-AgentSandboxChanged) {
         . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
         Publish-AgentSandboxReload
         Invoke-AgentSandboxCommand $Agent $AgentArgs

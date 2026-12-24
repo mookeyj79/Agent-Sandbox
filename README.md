@@ -405,7 +405,7 @@ Each run of an agent:
   - Ubuntu: `sudo apt update && sudo apt upgrade docker-sbx`
   - Debian, Fedora, RHEL, tarball: these installs have no repository to update from, so run the same [install command](docs/setup.md#2-install-sbx) again. It downloads the latest release.
   - macOS: `brew upgrade sbx`
-- **These scripts** update themselves. Once a day, the first `<id>`, `<id>-local` or `agent-sandbox` command checks GitHub. If there's something new, it fast-forwards the folder you cloned, prints `[*] Updated Agent-Sandbox <old> -> <new>`, and runs the command on the new version. It updates only a clone on its default branch (`main`) with no changes or commits of your own. With changes or commits, it says so and leaves the clone alone. On any other branch it does nothing. If GitHub can't be reached, it warns once and tries again the next day. To update now: `git pull` in the folder you cloned. To turn it off: `AGENT_SANDBOX_NO_UPDATE=1`.
+- **These scripts** update themselves. Once a day, the first `<id>`, `<id>-local` or `agent-sandbox` command checks GitHub. If there's something new, it fast-forwards the folder you cloned, prints `[*] Updated Agent-Sandbox <old> -> <new>`, and runs the command on the new version. It updates only a clone on its default branch (`main`) with no changes or commits of your own. With changes or commits, it says so and leaves the clone alone. On any other branch it does nothing. If GitHub can't be reached, it warns once and tries again the next day. To update now: `git pull` in the folder you cloned. Terminals that are already open load the new version at their next command. To turn it off: `AGENT_SANDBOX_NO_UPDATE=1`.
 
 ## <img src=".github/assets/icon-limitations.png" width="40" alt=""> Limitations
 
