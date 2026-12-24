@@ -171,15 +171,9 @@ case "$ARCH" in amd64 | arm64) ;; *) die "sbx has no build for $ARCH" ;; esac
 # --- Agents ---------------------------------------------------------------------------
 # Where the block goes (step 6) decides where the current set is read from.
 NOWHERE_LOCAL=$HOME/.config/nowhere/local.zsh
-nowhere_present() {
-    [ -f "$NOWHERE_LOCAL" ] || return 1
-    [ -n "${NOWHERE_ROLE:-}" ] && return 0
-    [ -n "${NOWHERE_DIR:-}" ] && [ -f "$NOWHERE_DIR/bootstrap/bootstrap.sh" ] && return 0
-    [ -f "$HOME/Nowhere/bootstrap/bootstrap.sh" ]
-}
 NOWHERE=""
 FILES=()
-if nowhere_present; then
+if [ -f "$NOWHERE_LOCAL" ]; then   # Nowhere's bootstrap creates it
     NOWHERE=1
     TARGET=$NOWHERE_LOCAL
     FILES=("$TARGET" "$HOME/.zshrc")   # ~/.zshrc is Nowhere's stub, which bootstrap rewrites
