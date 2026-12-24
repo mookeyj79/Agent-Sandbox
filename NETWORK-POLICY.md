@@ -108,7 +108,7 @@ curl -s -o /dev/null -m 10 -w '%{http_code}\n' https://example.com
 
 **The blocked list:** a policy block returns **403**, and `curl -s "$url"` shows the reason (`Blocked by local rule for ...`). A `000` means the connection failed or timed out, so nothing was reached, but it doesn't prove the rule did the blocking. Any other status means something answered, so treat that as a failure.
 
-`10.0.0.1.nip.io` is a public hostname that resolves to a private address, so it tests the 0.49.1 behaviour.
+`10.0.0.1.nip.io` is a public hostname that resolves to a private address, so it tests the 0.49.1 behavior.
 
 Then repeat the blocked list with `curl --noproxy '*'`. The first pass only tests traffic that goes through the proxy, and this shows what happens to a program that ignores the proxy settings. These requests should fail too.
 

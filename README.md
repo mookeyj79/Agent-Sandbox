@@ -11,8 +11,7 @@
 [Setup by hand](docs/setup.md) ·
 [Troubleshooting](docs/troubleshooting.md) ·
 [Network policy](NETWORK-POLICY.md) ·
-[Glossary](GLOSSARY.md) ·
-[Licence](LICENSE)
+[License](LICENSE)
 
 [![Lint](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/lint.yml/badge.svg)](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/lint.yml)
 [![Test](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/test.yml/badge.svg)](https://github.com/mookeyj79/Agent-Sandbox/actions/workflows/test.yml)
@@ -59,7 +58,9 @@ curl -fsSL https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/instal
 
 The list replaces your current choice. With no terminal to ask in and no list, the install keeps your current choice (Claude on a first install).
 
-It's safe to run again: anything already done is left alone, and the agent list starts from your current choice. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto as` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end with the command to run.
+It's safe to run again: anything already done is left alone, and the agent list starts from your current choice. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto as` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end, under `Left to do:`, with the command to run.
+
+The install prints one line for each thing it does and [logs](docs/troubleshooting.md#logs) the rest. To see everything on screen, pass `--debug` (`-Debug` in PowerShell).
 
 On Fedora, RHEL, macOS or another distro, or to do it by hand, follow [Setup by hand](docs/setup.md#by-hand).
 
@@ -72,8 +73,6 @@ cd <some project>
 claude          # first run downloads the sandbox image (~430 MB)
 /login          # inside Claude, once. Later sandboxes start signed in.
 ```
-
-<img alt="PowerShell running claude: agent-sandbox prints the sandbox it starts, installs tooling and updates Claude Code" src=".github/assets/try-it-launch.png">
 
 <img alt="Claude Code open in the sandbox on Opus 5.5 with auto mode on" src=".github/assets/try-it-claude.png">
 
@@ -190,7 +189,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OLLAMA` | detect `localhost:11434` | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](#ollama) server's `host:port` whose models the agent can use. `unset` turns Ollama off. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
-| `AGENT_SANDBOX_NO_UPDATE` | unset | `1` stops the wrapper [updating itself](#updating). |
+| `AGENT_SANDBOX_NO_UPDATE` | unset | `1` stops the wrapper [updating itself](#-updating). |
 | `AGENT_SANDBOX_DEBUG` | unset | `1` shows on screen what a launch otherwise only [logs](docs/troubleshooting.md#logs). |
 | `AGENT_SANDBOX_DIR` | `~/.agent-sandbox` | Install only: where to clone this repo. Unset, a re-run keeps the clone already loaded. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Agent-Sandbox.git` | Install only: the repo to clone. |
@@ -384,7 +383,7 @@ Each run of an agent:
 
 1. **Cleans up** stopped sandboxes left from earlier runs of any agent (for example a window closed with the X button): saves their history, then deletes them. If the save fails, it warns you and keeps the sandbox to retry on the next run.
 2. **Creates** a sandbox for the agent, named `<agent>-<folder>-<hash>-<id>`, such as `claude-my-project-1a2b3c4d-x7k2`. The hash of the full path keeps `D:\Dev\api` and `D:\Work\api` apart; on Linux and macOS it's the path with symlinks resolved, so one folder reached through a symlink keeps one history. The random id lets several windows share a folder.
-   Then it deletes every image no sandbox uses, running or stopped, except the newest image and template of each agent started in the last 7 days. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. An agent you haven't started for 7 days loses its images, so its next start downloads them again (5 minutes or more). The new sandbox's own image is in use by then, so it's kept. Windows starting at the same time don't get in each other's way: each records its agent before creating its sandbox, and only one cleanup runs at a time.
+   Then it deletes every image no sandbox uses, running or stopped, except the newest image and template of each agent started in the last 7 days. `sbx` keeps each version of an agent's image it downloads and never deletes old ones, which can add up to tens of GB. If you go 7 days without starting an agent, starting another one deletes its images, so its next start downloads them again (5 minutes or more). The new sandbox's own image is in use by then, so it's kept. Windows starting at the same time don't get in each other's way.
 3. **Prepares** the sandbox: copies in `sandbox/` and that folder's history for the agent (and, for Docker Agent and Kiro, sbx's skills), then runs `sandbox/setup.sh`. For every agent, setup sets the git identity, makes git ignore the empty `shim-start.lock` that sbx leaves in each workspace, installs the tooling (`sandbox/tools.sh`), and adds the sandbox's working rules and the earlier-sessions note to the agent's guidance file. For Claude it also restores the history, installs the `rm -r` guard hook, updates Claude Code and applies your defaults. For OpenCode it imports the saved sessions, updates OpenCode to the newest 2.x, adds your [Ollama](#ollama) server's models when it finds one (as it does for Codex, Copilot and Docker Agent), installs the `rm -r` guard and plan-usage plugins and, in `auto` [approval mode](#opencodes-approval-mode), the approval plugin. If any of this fails, the agent isn't started and the message says why. Earlier sessions are mounted read-only when the sandbox is created.
 4. **Starts the agent** in the sandbox, with your arguments.
 5. **On exit**, including Ctrl+C, has setup save the agent's history inside the sandbox (`setup.sh --save`), copies it back out and deletes the sandbox. If the save fails, it warns you and stops the sandbox instead, so the next run can retry.
@@ -436,9 +435,9 @@ Each run of an agent:
 | `tests/agents.tsv` | The agent table both wrappers must match: each agent's id, host binary and the settings passed to setup |
 | `docs/sbx-cli.md` | Real `sbx` output the wrappers depend on, for working on them from inside a sandbox, where `sbx` isn't available |
 | `docs/setup.md`, `docs/troubleshooting.md` | Setup by hand, requirements and uninstall; fixes for common problems and managing sandboxes by hand |
-| `docs/adr/` | Decision records: why there are two wrappers, why setup, launch and close live in `sandbox/`, and how the install treats Nowhere |
+| `docs/adr/` | Decision records: why there are two wrappers, why setup, launch and close live in `sandbox/`, how the install treats Nowhere, and why output is short and logged |
 | `GLOSSARY.md` | The terms the code and docs use (agent, chosen agents, project key, history store, sweep, ...) |
-| `CODING_STANDARDS.md` | What a review checks beyond the linters: both wrappers changed together, real `sbx` behaviour, short messages with the rest in the log |
+| `CODING_STANDARDS.md` | What a review checks beyond the linters: both wrappers changed together, real `sbx` behavior, short messages with the rest in the log |
 | `.githooks/` | Optional pre-commit lint, the same as CI's (ShellCheck is skipped where it isn't installed): `git config core.hooksPath .githooks` |
 
 Keep these files together, as the clone leaves them: the wrappers look for the others next to themselves.
@@ -450,7 +449,7 @@ Run `tests/check.sh` before committing: it runs ShellCheck, the text checks, the
   <img alt="" src=".github/assets/divider-light.png">
 </picture>
 
-[Setup by hand](docs/setup.md) · [Troubleshooting](docs/troubleshooting.md) · [Network policy](NETWORK-POLICY.md) · [Glossary](GLOSSARY.md) · [`sbx` reference](docs/sbx-cli.md) · [Issues](https://github.com/mookeyj79/Agent-Sandbox/issues)
+[Setup by hand](docs/setup.md) · [Troubleshooting](docs/troubleshooting.md) · [Network policy](NETWORK-POLICY.md) · [Issues](https://github.com/mookeyj79/Agent-Sandbox/issues)
 
 ## License
 
