@@ -37,7 +37,7 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
 @test "no --agent: fails, listing the table with the chosen agents marked" {
     AGENT_SANDBOX_AGENTS=claude run agent-sandbox
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: missing --agent"*"agent-sandbox --agent <id>"* ]]
+    [[ "$output" == *"[X] Missing --agent"*"agent-sandbox --agent <id>"* ]]
     for id in $(tsv_ids); do [[ "$output" == *"$id"* ]]; done
     [[ "$output" == *"* claude"* ]]
     AGENT_SANDBOX_AGENTS= run agent-sandbox
@@ -49,18 +49,18 @@ tsv_ids() { grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | cut -f1; }
 @test "an unknown agent id fails with the valid ids" {
     run agent-sandbox --agent claud --resume
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: unknown agent 'claud'"* ]]
+    [[ "$output" == *"[X] Unknown agent 'claud'"* ]]
     [[ "$output" == *"$(tsv_ids | tr '\n' ' ' | sed 's/ $//' | sed 's/ /, /g')"* ]]
     [ -z "$(sbx_calls)" ]
     run agent-sandbox --agent
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: unknown agent ''"* ]]
+    [[ "$output" == *"[X] Unknown agent ''"* ]]
 }
 
 @test "anything before --agent is refused as reserved" {
     run agent-sandbox --name x --agent claude
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: '--name' before --agent is reserved"* ]]
+    [[ "$output" == *"[X] '--name' before --agent is reserved"* ]]
     [ -z "$(sbx_calls)" ]
 }
 
@@ -73,10 +73,10 @@ approvals() { printf '%s\n' 'network:aa-1_A box-a api.example.com:443' 'network:
     [ "$(sbx_calls)" = "policy approval ls --no-input
 policy approval respond network:aa-1_A --option allow --no-input
 policy approval respond network:bb2 --option allow --no-input" ]
-    [[ "$output" == *"allowed api.example.com:443 in box-a"*"allowed cdn.example.com:443 in box-ab"* ]]
+    [[ "$output" == *"Allowed api.example.com:443 in box-a"*"Allowed cdn.example.com:443 in box-ab"* ]]
     run agent-sandbox --allow-all-network
     [ "$status" -eq 0 ]
-    [[ "$output" == *"no network requests are waiting"* ]]
+    [[ "$output" == *"No network requests are waiting"* ]]
 }
 
 @test "--allow-all-network <sandbox> approves only that sandbox's requests" {
@@ -91,12 +91,12 @@ policy approval respond network:bb2 --option allow --no-input" ]
     echo network:aa-1_A >"$FAKE_SBX_DIR/approval-fails"
     run agent-sandbox --allow-all-network
     [ "$status" -eq 1 ]
-    [[ "$output" == *"ERROR: couldn't allow api.example.com:443 in box-a"*"sbx policy approval respond network:aa-1_A --option allow"* ]]
-    [[ "$output" == *"allowed cdn.example.com:443 in box-ab"* ]]
+    [[ "$output" == *"[X] Couldn't allow api.example.com:443 in box-a"*"sbx policy approval respond network:aa-1_A --option allow"* ]]
+    [[ "$output" == *"Allowed cdn.example.com:443 in box-ab"* ]]
     touch "$FAKE_SBX_DIR/approval-ls-fails"
     run agent-sandbox --allow-all-network
     [ "$status" -eq 1 ]
-    [[ "$output" == *"ERROR: couldn't list the waiting requests"* ]]
+    [[ "$output" == *"[X] Couldn't list the waiting requests"* ]]
 }
 
 @test "usage errors exit 2" {
@@ -108,12 +108,12 @@ policy approval respond network:bb2 --option allow --no-input" ]
     done
 }
 
-@test "a missing sbx fails with the tag, exit 127, and how to run the agent on the host" {
+@test "a missing sbx fails with exit 127, and how to run the agent on the host" {
     # Not `run`: it warns about a 127 unless given a flag, which needs bats 1.5 or newer.
     local code=0
     PATH="$BATS_TEST_TMPDIR/empty" agent-sandbox --agent claude 2>"$BATS_TEST_TMPDIR/err" || code=$?
     [ "$code" -eq 127 ]
-    [[ "$(cat "$BATS_TEST_TMPDIR/err")" == "agent-sandbox: ERROR: 'sbx' not found."*"claude-local"* ]]
+    [[ "$(cat "$BATS_TEST_TMPDIR/err")" == "[X] 'sbx' not found."*"claude-local"* ]]
 }
 
 @test "docker agent is a host command only when Docker's CLI has the agent plugin" {

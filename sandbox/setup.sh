@@ -52,6 +52,13 @@ c="$HOME/.claude"
 # Files copied in by `sbx cp` arrive owned by root, so anything setup writes goes here instead.
 work="$HOME/.cache/agent-sandbox"
 mkdir -p "$work"
+# What it reports, on stderr. The wrapper reads these lines, so the marker comes first and has no
+# color: [*] and [!] and [X] go on screen, [D] to launch.log. Anything unmarked goes there too.
+say() { echo "[*] $*" >&2; }
+warn() { echo "[!] $*" >&2; }
+fail() { echo "[X] $*" >&2; }
+detail() { echo "[D] $*" >&2; }
+
 tools_log="$work/tools.log"
 
 # ---- History ------------------------------------------------------------------------------
@@ -264,7 +271,7 @@ set_git_identity() {
     fi
     IFS=$'\t' read -r id login name <<< "$user"
     if [ -z "$id" ] || [ -z "$login" ]; then
-        echo "agent-sandbox: WARNING: couldn't read the GitHub account, so git has no identity. Set it by hand: git config --global user.name <name>; git config --global user.email <id>+<login>@users.noreply.github.com" >&2
+        warn "Couldn't read the GitHub account, so git has no identity. Set it by hand: git config --global user.name <name>; git config --global user.email <id>+<login>@users.noreply.github.com"
         return 0
     fi
     git config --global user.name "$name" &&
@@ -281,8 +288,8 @@ ignore_sbx_files() {
     grep -qxF "$line" "$f" 2>/dev/null && return 0
     # The image's file has no newline at the end.
     [ -s "$f" ] && [ -n "$(tail -c1 "$f")" ] && line=$'\n'"$line"
-    mkdir -p "$(dirname "$f")" && printf '%s\n' "$line" >> "$f" ||
-        echo "agent-sandbox: WARNING: couldn't add shim-start.lock to git's global ignore file $f" >&2
+    { mkdir -p "$(dirname "$f")" && printf '%s\n' "$line" >> "$f"; } ||
+        warn "Couldn't add shim-start.lock to git's global ignore file $f"
 }
 
 # ---- Tooling ------------------------------------------------------------------------------
@@ -296,7 +303,7 @@ ignore_sbx_files() {
 tools_pid=""
 start_tools() {
     tools_installed && return 0
-    echo "agent-sandbox: install tooling" >&2
+    say "Installing tooling..."
     install_tools > "$tools_log" 2>&1 &
     tools_pid=$!
 }
@@ -307,18 +314,19 @@ finish_tools() {
     [ -n "$tools_pid" ] || return 0
     wait "$tools_pid"
     [ "$(tail -n 1 "$tools_log")" = "exit status 0" ] && return 0
-    echo "agent-sandbox: WARNING: $(tail -n 1 "$tools_log" | sed 's/^exit status 1: //'). Log: $tools_log. To retry: bash $stage/setup.sh --install-tools" >&2
+    warn "$(tail -n 1 "$tools_log" | sed 's/^exit status 1: failed/Failed/'). Log: $tools_log. To retry: bash $stage/setup.sh --install-tools"
 }
 
 # Update Claude Code now, so the session starts on the latest version instead of updating in the
 # background and asking for a /restart. A failed update just leaves the image's version in place.
 # Prints agent-updated if the version changed.
 update_claude() {
-    local was
-    echo "agent-sandbox: updating Claude Code" >&2
+    local was now
+    detail "Updating Claude Code"
     was="$(claude --version 2>/dev/null)"
-    timeout 180 claude update >/dev/null 2>&1 || echo "agent-sandbox: update failed, continuing with $was" >&2
-    [ "$(claude --version 2>/dev/null)" = "$was" ] || echo agent-updated
+    timeout 180 claude update >/dev/null 2>&1 || warn "Couldn't update Claude Code, continuing with $was"
+    now="$(claude --version 2>/dev/null)"
+    [ "$now" = "$was" ] || { say "Updated Claude Code to ${now%% *}"; echo agent-updated; }
 }
 
 # Update agent $1, if it's one setup updates, in the template's sandbox. claude writes a machine and
@@ -344,7 +352,7 @@ check_settings() {
     for s in ${settings[@]+"${settings[@]}"}; do
         case "$s" in
             [A-Z_]*-|[A-Z_]*=*) ;;
-            *) echo "agent-sandbox: bad setting '$s' from the wrapper; expected NAME-, NAME= or NAME=value" >&2; return 1 ;;
+            *) fail "Bad setting '$s' from the wrapper; expected NAME-, NAME= or NAME=value"; return 1 ;;
         esac
     done
 }
@@ -436,28 +444,28 @@ probe_ollama() {
     code="$(curl -sS --max-time "$wait" -o "$body" -w '%{http_code}' "http://$addr/api/tags" 2>/dev/null)"
     [ "$code" = 200 ] && ollama_models="$(jq -r '.models[] | select(.capabilities == null or (.capabilities | index("tools"))) | .name' "$body" 2>/dev/null)" &&
         left="$(jq -r '[.models[] | select(.capabilities != null and (.capabilities | index("tools") | not)) | .name] | join(", ")' "$body")" && listed=1
-    [ -z "$left" ] || note="left out $(tr -cd , <<< "$left" | wc -c | awk '{print $1 + 1}') that can't use tools: $left"
+    [ -z "$left" ] || note="left out $(tr -cd , <<< "$left" | wc -c | awk '{print $1 + 1}') Ollama models that can't use tools: $left"
     if [ -n "$listed" ] && [ -n "$ollama_models" ]; then
         ollama_url="http://$addr"
         rm -f "$body"
         if [ -n "$detect" ]; then
-            echo "agent-sandbox: found Ollama at $value ($(wc -l <<< "$ollama_models" | tr -d ' ') models${note:+; $note}), so $agent can use its models. AGENT_SANDBOX_OLLAMA=unset turns this off." >&2
+            detail "Found Ollama at $value ($(wc -l <<< "$ollama_models" | tr -d ' ') models${note:+; ${note/ Ollama models/}}), so $agent can use its models. AGENT_SANDBOX_OLLAMA=unset turns this off."
         elif [ -n "$note" ]; then
-            echo "agent-sandbox: ${note/that/Ollama models that}" >&2
+            detail "${note/left out/Left out}"
         fi
         return 0
     fi
     case "$code" in
-        200) if [ -n "$left" ]; then reason="the Ollama server at http://$addr has no models that can use tools (only $left)"
-             elif [ -n "$listed" ]; then reason="the Ollama server at http://$addr has no models"
-             else reason="its model list (/api/tags) couldn't be read"; fi ;;
-        ""|000) reason="no answer from the Ollama server at http://$addr" ;;
-        *) reason="the Ollama server at http://$addr answered HTTP $code: $(head -c 300 "$body" 2>/dev/null | tr -s '\r\n' ' ')" ;;
+        200) if [ -n "$left" ]; then reason="The Ollama server at http://$addr has no models that can use tools (only $left)"
+             elif [ -n "$listed" ]; then reason="The Ollama server at http://$addr has no models"
+             else reason="Its model list (/api/tags) couldn't be read"; fi ;;
+        ""|000) reason="No answer from the Ollama server at http://$addr" ;;
+        *) reason="The Ollama server at http://$addr answered HTTP $code: $(head -c 300 "$body" 2>/dev/null | tr -s '\r\n' ' ')" ;;
     esac
     rm -f "$body"
     ollama_models=""
     [ -n "$detect" ] ||
-        echo "agent-sandbox: WARNING: $reason, so $agent starts without its ollama provider. Check that Ollama is running and AGENT_SANDBOX_OLLAMA=$value is right, then start a new sandbox." >&2
+        warn "$reason, so $agent starts without its ollama provider. Check that Ollama is running and AGENT_SANDBOX_OLLAMA=$value is right, then start a new sandbox."
     return 1
 }
 
@@ -496,13 +504,13 @@ add_ollama_opencode() {
     # required template" at 4096, host check #103), so say how to give the server more.
     small="$(awk -F'\t' '$2 != "" && $2 + 0 < 16384 { printf "%s%s (%s tokens)", (n++ ? ", " : ""), $1, $2 }' <<< "$contexts")"
     [ -z "$small" ] ||
-        echo "agent-sandbox: WARNING: Ollama runs $small with too small a context for OpenCode, which fails when it compacts a long session. On the Ollama host, set OLLAMA_CONTEXT_LENGTH (e.g. 32768) and restart Ollama, then start a new sandbox." >&2
+        warn "Ollama runs $small with too small a context for OpenCode, which fails when it compacts a long session. On the Ollama host, set OLLAMA_CONTEXT_LENGTH (e.g. 32768) and restart Ollama, then start a new sandbox."
     # A model with no known context runs with whatever the server defaults to (often 4096, too
     # small for OpenCode's first prompt), and OpenCode can't tell when to compact. Only num_ctx in
     # the Modelfile both fixes it and tells OpenCode, so warn on every start until it's there.
     unknown="$(awk -F'\t' 'NR == FNR { known[$1]; next } $0 != "" && !($0 in known)' <(printf '%s\n' "$contexts") <(printf '%s\n' "$ollama_models") | paste -sd, - | sed 's/,/, /g')"
     [ -z "$unknown" ] ||
-        echo "agent-sandbox: WARNING: Ollama didn't say what context $unknown $( [[ "$unknown" == *,* ]] && echo run || echo runs ) with, so OpenCode can't tell when to compact, and Ollama's default (often 4096 tokens) is too small for it. Give each a num_ctx of 32768 or more in its Modelfile (README: Ollama), then start a new sandbox." >&2
+        warn "Ollama didn't say what context $unknown $( [[ "$unknown" == *,* ]] && echo run || echo runs ) with, so OpenCode can't tell when to compact, and Ollama's default (often 4096 tokens) is too small for it. Give each a num_ctx of 32768 or more in its Modelfile (README: Ollama), then start a new sandbox."
     { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
         jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$contexts" '
             ([$contexts | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
@@ -516,7 +524,7 @@ add_ollama_opencode() {
                     | from_entries)
             }
         ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } ||
-        { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so OpenCode starts without it" >&2; }
+        { rm -f "$f.tmp"; warn "Couldn't add the ollama provider to $f, so OpenCode starts without it"; }
 }
 
 # Codex's provider, at <server>/v1 on the Responses API, in its config.toml. `ollama` is a
@@ -534,7 +542,7 @@ add_ollama_codex() {
         printf '[model_providers.%s]\n# Models on the server: %s. Use one with: codex -c model_provider=%s -m <model>\nname = "Ollama"\nbase_url = "%s/v1"\nwire_api = "responses"\n' \
             "$id" "$(paste -sd, - <<< "$ollama_models" | sed 's/,/, /g')" "$id" "$ollama_url" >> "$f.tmp" &&
         mv "$f.tmp" "$f"; } ||
-        { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the Ollama provider to $f, so Codex starts without it" >&2; }
+        { rm -f "$f.tmp"; warn "Couldn't add the Ollama provider to $f, so Codex starts without it"; }
 }
 
 # Copilot's ollama provider in its providers.json (BYOK), on chat completions (Ollama's
@@ -550,7 +558,7 @@ add_ollama_copilot() {
           | .models = ([.models[]? | select(.provider != "ollama")]
                 + [$models | split("\n")[] | select(. != "") | {id: ., provider: "ollama"}])
         ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; } ||
-        { rm -f "$f.tmp"; echo "agent-sandbox: WARNING: couldn't add the ollama provider to $f, so Copilot starts without it" >&2; }
+        { rm -f "$f.tmp"; warn "Couldn't add the ollama provider to $f, so Copilot starts without it"; }
 }
 
 # Docker Agent has no user config to add a provider to, so it gets an agent file listing the
@@ -573,20 +581,20 @@ add_ollama_docker_agent() {
                     toolsets: [{type: "filesystem"}, {type: "shell"}, {type: "think"}, {type: "todo"}]
                 }}
             }' > "$f.tmp" && mv "$f.tmp" "$f"; } ||
-        { rm -f "$f" "$f.tmp"; echo "agent-sandbox: WARNING: couldn't write the Ollama agent file $f, so Docker Agent starts without it" >&2; }
+        { rm -f "$f" "$f.tmp"; warn "Couldn't write the Ollama agent file $f, so Docker Agent starts without it"; }
 }
 
 # ---- Claude -------------------------------------------------------------------------------
 # Claude's own prepare steps, run alongside the tooling install. Fails if Claude mustn't start.
 prepare_claude() {
-    restore_history || { echo "agent-sandbox: couldn't restore session history from $stage/history" >&2; return 1; }
+    restore_history || { fail "Couldn't restore session history from $stage/history"; return 1; }
     dedupe_guidance "$c/CLAUDE.md"
     disclose_sbx_guidance "$c/CLAUDE.md"
     note_earlier_sessions claude "$c/CLAUDE.md"
     note_sandbox_rules claude "$c/CLAUDE.md"
     update_claude
-    write_settings || { echo "agent-sandbox: couldn't write $c/settings.json" >&2; return 1; }
-    install_rm_guard || echo "agent-sandbox: WARNING: couldn't install the rm guard hook in $c/settings.json" >&2
+    write_settings || { fail "Couldn't write $c/settings.json"; return 1; }
+    install_rm_guard || warn "Couldn't install the rm guard hook in $c/settings.json"
 }
 
 # Claude's history for the store: projects/ (every session) and history.jsonl (prompt history,
@@ -594,7 +602,7 @@ prepare_claude() {
 # always creates it. lost+found, from the volume behind projects/, is root's and left out.
 save_claude() {
     local f
-    [ -d "$c/projects" ] || { echo "agent-sandbox: $c/projects is missing" >&2; return 1; }
+    [ -d "$c/projects" ] || { fail "$c/projects is missing"; return 1; }
     mkdir -p "$out/projects" || return 1
     for f in "$c/projects"/* "$c/projects"/.[!.]*; do
         { [ -e "$f" ] && [ "${f##*/}" != lost+found ]; } || continue
@@ -646,11 +654,11 @@ restore_opencode_history() {
 # newer save of it. No database or credentials leave the sandbox.
 save_opencode() {
     local rows id u last stored
-    rows="$(opencode_sessions)" || { echo "agent-sandbox: couldn't list OpenCode's sessions" >&2; return 1; }
+    rows="$(opencode_sessions)" || { fail "Couldn't list OpenCode's sessions"; return 1; }
     while IFS=$'\t' read -r id u; do
         [ -n "$id" ] || continue
         case "$id" in
-            *[!A-Za-z0-9_-]*) echo "agent-sandbox: WARNING: skipped OpenCode session '$id': not a usable file name" >&2; continue ;;
+            *[!A-Za-z0-9_-]*) warn "Skipped OpenCode session '$id': not a usable file name"; continue ;;
         esac
         if [[ "$u" =~ ^[0-9]+$ ]]; then
             last="$(awk -F'\t' -v id="$id" '$1 == id { print $2; exit }' "$opencode_imported" 2>/dev/null)"
@@ -660,7 +668,7 @@ save_opencode() {
         fi
         if ! opencode session export "$id" > "$out/$id.json" || [ ! -s "$out/$id.json" ]; then
             rm -f "$out/$id.json"
-            echo "agent-sandbox: couldn't export OpenCode session $id" >&2
+            fail "Couldn't export OpenCode session $id"
             return 1
         fi
     done <<< "$rows"
@@ -692,16 +700,16 @@ install_plan_usage_plugin() {
 # disabled and a default model that works is set.
 prepare_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/AGENTS.md"
-    restore_opencode_history || { echo "agent-sandbox: couldn't restore OpenCode's sessions from $stage/history" >&2; return 1; }
-    mkdir -p "$(dirname "$f")" || { echo "agent-sandbox: couldn't make $(dirname "$f")" >&2; return 1; }
+    restore_opencode_history || { fail "Couldn't restore OpenCode's sessions from $stage/history"; return 1; }
+    mkdir -p "$(dirname "$f")" || { fail "Couldn't make $(dirname "$f")"; return 1; }
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"
     note_earlier_sessions opencode "$f"
     note_sandbox_rules opencode "$f"
     update_opencode
     add_ollama_opencode
-    install_rm_guard_plugin || echo "agent-sandbox: WARNING: couldn't install the rm guard plugin in $(dirname "$f")/plugins" >&2
-    install_plan_usage_plugin || echo "agent-sandbox: WARNING: couldn't install the plan-usage plugin in $(dirname "$f")/plugins" >&2
+    install_rm_guard_plugin || warn "Couldn't install the rm guard plugin in $(dirname "$f")/plugins"
+    install_plan_usage_plugin || warn "Couldn't install the plan-usage plugin in $(dirname "$f")/plugins"
     prepare_claude_subscription
     set_opencode_permission_mode
     disable_unusable_providers
@@ -782,7 +790,7 @@ disable_unusable_providers() {
     { mkdir -p "$(dirname "$cfg")" && { [ -s "$cfg" ] || echo '{}' > "$cfg"; } &&
         jq '.disabled_providers = (((.disabled_providers // []) + $ARGS.positional) | unique)' "$cfg" --args "${off[@]}" > "$cfg.tmp" &&
         mv "$cfg.tmp" "$cfg"; } ||
-        { rm -f "$cfg.tmp"; echo "agent-sandbox: WARNING: couldn't disable OpenCode's providers without a key (${off[*]}) in $cfg; picking one of their models fails with an invalid key" >&2; }
+        { rm -f "$cfg.tmp"; warn "Couldn't disable OpenCode's providers without a key (${off[*]}) in $cfg; picking one of their models fails with an invalid key"; }
 }
 
 # OpenCode's default model: AGENT_SANDBOX_OPENCODE_MODEL when set ("" or unset: the sandbox's own).
@@ -808,7 +816,7 @@ set_opencode_model() {
     fi
     { mkdir -p "$(dirname "$cfg")" && { [ -s "$cfg" ] || echo '{}' > "$cfg"; } &&
         jq --arg m "$m" '.model = $m' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"; } ||
-        { rm -f "$cfg.tmp"; echo "agent-sandbox: WARNING: couldn't make $m OpenCode's default model in $cfg" >&2; }
+        { rm -f "$cfg.tmp"; warn "Couldn't make $m OpenCode's default model in $cfg"; }
 }
 
 # OpenCode's approval mode, from AGENT_SANDBOX_OPENCODE_PERMISSION_MODE: auto puts in the
@@ -821,10 +829,10 @@ set_opencode_permission_mode() {
     case "$mode" in
         auto) ;;
         allow|"") rm -f "$d/approval-judge.ts"; return 0 ;;
-        *) echo "agent-sandbox: WARNING: AGENT_SANDBOX_OPENCODE_PERMISSION_MODE=$mode isn't a mode; use auto or allow. Using auto." >&2 ;;
+        *) warn "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE=$mode isn't a mode; use auto or allow. Using auto." ;;
     esac
     { mkdir -p "$d" && cp "$stage/approval-judge.ts" "$d/approval-judge.ts"; } ||
-        echo "agent-sandbox: WARNING: couldn't install the approval plugin in $d, so OpenCode runs without asking (the kit's allow-all)" >&2
+        warn "Couldn't install the approval plugin in $d, so OpenCode runs without asking (the kit's allow-all)"
 }
 
 # Update OpenCode to the newest 2.x.y of @opencode/cli on the npm registry, so the session gets
@@ -833,7 +841,7 @@ set_opencode_permission_mode() {
 # Any failure only warns, leaving the kit's version in place. Prints agent-updated after an update.
 update_opencode() {
     local meta v now
-    echo "agent-sandbox: updating OpenCode" >&2
+    detail "Updating OpenCode"
     # It prints "opencode v2.4.5" (docs/sbx-cli.md); only the number is compared.
     now="$(opencode --version 2>/dev/null)"
     now="${now##* }" && now="${now#v}"
@@ -842,10 +850,11 @@ update_opencode() {
         v="$(jq -r '[.versions | keys[] | select(test("^2\\.[0-9]+\\.[0-9]+$"))]
             | sort_by(split(".") | map(tonumber)) | last // empty' <<< "$meta" 2>/dev/null)" || v=""
     if [ -z "$v" ]; then
-        echo "agent-sandbox: WARNING: couldn't find OpenCode 2.x on the npm registry, continuing with $now. To update by hand: opencode upgrade <version>" >&2
+        warn "Couldn't find OpenCode 2.x on the npm registry, continuing with $now. To update by hand: opencode upgrade <version>"
         return 0
     fi
     [ "$v" != "$now" ] || return 0
+    say "Updating OpenCode to $v..."
     if curl -fsS --max-time 10 -o /dev/null https://opencode.ai/install 2>/dev/null; then
         # Stock macOS, where the tests also run, has no timeout(1).
         if command -v timeout >/dev/null 2>&1; then
@@ -856,7 +865,7 @@ update_opencode() {
     else
         install_opencode_from_npm "$meta" "$v" && echo agent-updated && return 0
     fi
-    echo "agent-sandbox: WARNING: couldn't update OpenCode to $v, continuing with $now. To retry: opencode upgrade $v" >&2
+    warn "Couldn't update OpenCode to $v, continuing with $now. To retry: opencode upgrade $v"
 }
 
 # Put OpenCode version $2 in place of the opencode on PATH, from its Linux binary package on the
@@ -922,7 +931,7 @@ install_subscription_claude() {
             cp "$stage/claude-subscription/claude" "$versions/$v" && chmod 755 "$versions/$v" &&
             ln -s "$versions/$v" "$own" || return 1
     else
-        echo "agent-sandbox: installing Claude Code for OpenCode's claude-agent (once; later sandboxes reuse it)" >&2
+        say "Installing Claude Code for OpenCode's claude-agent (once; later sandboxes reuse it)..."
         curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1
         [ -x "$own" ] || return 1
     fi
@@ -947,7 +956,7 @@ prepare_claude_subscription() {
     [ "$(resolve_setting AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION "")" = 1 ] || return 0
     touch "$work/claude-subscription-on"
     if ! install_subscription_claude || ! write_subscription_wrapper; then
-        echo "agent-sandbox: WARNING: couldn't install Claude Code, so OpenCode's claude-agent models won't work in this sandbox. To retry: start opencode again" >&2
+        warn "Couldn't install Claude Code, so OpenCode's claude-agent models won't work in this sandbox. To retry: start opencode again"
         return 0
     fi
     # Updated alongside the steps below, and saved by close for the next sandbox when it changed.
@@ -961,10 +970,10 @@ prepare_claude_subscription() {
     { opencode service set env OPENCODE_CLAUDE_PATH "$bin/claude-subscription" &&
         opencode service restart &&
         opencode auth login claude-agent </dev/null; } >/dev/null 2>&1 ||
-        echo "agent-sandbox: WARNING: couldn't connect OpenCode's claude-agent. To connect it by hand: opencode service set env OPENCODE_CLAUDE_PATH $bin/claude-subscription; opencode service restart; opencode auth login claude-agent" >&2
+        warn "Couldn't connect OpenCode's claude-agent. To connect it by hand: opencode service set env OPENCODE_CLAUDE_PATH $bin/claude-subscription; opencode service restart; opencode auth login claude-agent"
     if [ -f "$saved" ] && claude_login_live "$saved"; then
-        mkdir -p "$c" && cp "$saved" "$c/.credentials.json" && chmod 600 "$c/.credentials.json" ||
-            echo "agent-sandbox: WARNING: couldn't restore the saved Claude login to $c/.credentials.json" >&2
+        { mkdir -p "$c" && cp "$saved" "$c/.credentials.json" && chmod 600 "$c/.credentials.json"; } ||
+            warn "Couldn't restore the saved Claude login to $c/.credentials.json"
     fi
     wait "$update_pid"
     method="$("$bin/claude-subscription" auth status 2>/dev/null | jq -r '.authMethod // empty' 2>/dev/null)"
@@ -979,7 +988,7 @@ save_claude_subscription() {
     local keep="$stage/claude-subscription-out" own="$HOME/.local/bin/claude" real
     rm -rf "$keep" 2>/dev/null
     if [ -e "$keep" ] || ! { mkdir "$keep" 2>/dev/null || sudo install -d -o "$(id -u)" -g "$(id -g)" "$keep"; }; then
-        echo "agent-sandbox: couldn't make $keep to save the Claude login to" >&2
+        fail "Couldn't make $keep to save the Claude login to"
         return 1
     fi
     [ -f "$work/claude-subscription-on" ] || return 0
@@ -999,7 +1008,7 @@ save_claude_subscription() {
 # no save step, so --save writes nothing.
 prepare_basic() {
     local agent="$1" f="$2"
-    mkdir -p "$(dirname "$f")" || { echo "agent-sandbox: couldn't make $(dirname "$f")" >&2; return 1; }
+    mkdir -p "$(dirname "$f")" || { fail "Couldn't make $(dirname "$f")"; return 1; }
     dedupe_guidance "$f"
     disclose_sbx_guidance "$f"
     note_earlier_sessions "$agent" "$f"
@@ -1017,7 +1026,7 @@ prepare_droid() { prepare_basic droid "$HOME/.factory/AGENTS.md"; }
 place_skills() {
     [ -d "$stage/skills" ] || return 0
     mkdir -p "$1" 2>/dev/null && cp -r "$stage/skills/." "$1/" 2>/dev/null && return 0
-    echo "agent-sandbox: couldn't copy the skills to $1" >&2
+    fail "Couldn't copy the skills to $1"
     return 1
 }
 # Hyphenated, as the main step calls prepare_<id>; bash allows it.
@@ -1040,7 +1049,7 @@ fi
 if [ "${1:-}" = --template ]; then
     case " $agents " in
         *" ${2:-} "*) ;;
-        *) echo "agent-sandbox: usage: bash setup.sh --template <id>, with one of: $agents" >&2; exit 2 ;;
+        *) fail "Usage: bash setup.sh --template <id>, with one of: $agents"; exit 2 ;;
     esac
     # The install's output goes to stderr too: the wrapper keeps it, as the sandbox is removed.
     install_tools 2>&1 | tee "$tools_log" >&2
@@ -1049,17 +1058,17 @@ if [ "${1:-}" = --template ]; then
     # Every sandbox made from the template starts with this disk: the wrapper copies sandbox/ to
     # a staging path that must not exist yet, and nothing of setup's should carry over.
     rm -rf "$work"
-    sudo rm -rf "$stage" || { echo "agent-sandbox: couldn't remove $stage" >&2; exit 1; }
+    sudo rm -rf "$stage" || { fail "Couldn't remove $stage"; exit 1; }
     exit 0
 fi
 if [ "${1:-}" != --agent ]; then
-    echo "agent-sandbox: usage: bash setup.sh --agent <id> [--save | NAME-|NAME=value ...]" >&2
+    fail "Usage: bash setup.sh --agent <id> [--save | NAME-|NAME=value ...]"
     exit 2
 fi
 agent="${2:-}"
 case " $agents " in
     *" $agent "*) ;;
-    *) echo "agent-sandbox: unknown agent '$agent'; this setup.sh knows: $agents" >&2; exit 2 ;;
+    *) fail "Unknown agent '$agent'; this setup.sh knows: $agents"; exit 2 ;;
 esac
 shift 2
 
@@ -1068,13 +1077,13 @@ if [ "${1:-}" = --save ]; then
     out="$stage/out"
     rm -rf "$out" 2>/dev/null
     if [ -e "$out" ] || ! { mkdir "$out" 2>/dev/null || sudo install -d -o "$(id -u)" -g "$(id -g)" "$out"; }; then
-        echo "agent-sandbox: couldn't make $out to save history to" >&2
+        fail "Couldn't make $out to save history to"
         exit 1
     fi
     # Kept outside out/, which goes to the history store.
     if [ "$agent" = opencode ]; then save_claude_subscription || exit 1; fi
     if ! command -v "save_$agent" >/dev/null 2>&1; then exit 0; fi
-    "save_$agent" || { echo "agent-sandbox: couldn't save $agent's history to $out" >&2; exit 1; }
+    "save_$agent" || { fail "Couldn't save $agent's history to $out"; exit 1; }
     exit 0
 fi
 

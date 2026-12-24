@@ -6,7 +6,7 @@
 set -u
 
 if [ "${1:-}" != --agent ]; then
-    echo "agent-sandbox: usage: bash launch.sh --agent <id> [args...]" >&2
+    echo "[X] Usage: bash launch.sh --agent <id> [args...]" >&2
     exit 2
 fi
 agent="${2:-}"
@@ -41,5 +41,5 @@ case "$agent" in
     docker-agent) exec docker-agent run --yolo "$@" ;;
     droid) exec droid --auto high "$@" ;;
     kiro) exec kiro-cli chat --trust-all-tools "$@" ;;
-    *) echo "agent-sandbox: unknown agent '$agent'; launch.sh can't start it" >&2; exit 2 ;;
+    *) echo "[X] Unknown agent '$agent'; launch.sh can't start it" >&2; exit 2 ;;
 esac

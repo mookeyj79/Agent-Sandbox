@@ -119,7 +119,7 @@ nowhere() {
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
     ! grep -q NowhereGotoBookmarks "$HOME/.bashrc"
     [[ "$output" == *"Log out and back in"* ]]
-    [[ "$output" != *"Still to do"* ]]
+    [[ "$output" != *"    Run: "* ]]
 }
 
 @test "Ubuntu: sbx comes from Docker's apt repository" {
@@ -168,7 +168,7 @@ nowhere() {
     [ "$status" -eq 0 ]
     [ -z "$(sbx_calls '^(login|policy)')" ]
     [ -z "$(tool_calls '^(gh auth login|usermod|apt-get)')" ]
-    [[ "$output" == *"network policy: already set"* ]]
+    [[ "$output" == *"Network policy: already set"* ]]
     [[ "$output" == *"Open a new terminal"* ]]
 }
 
@@ -280,7 +280,7 @@ nowhere() {
     echo ". '$BATS_TEST_TMPDIR/other/agent-sandbox.sh'" >"$HOME/.bashrc"
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"keeping the clone your shell loads, at $BATS_TEST_TMPDIR/other"* ]]
+    [[ "$output" == *"Keeping the clone your shell loads, at $BATS_TEST_TMPDIR/other"* ]]
     [ ! -e "$clone" ]
     [ "$(tail -n 1 "$HOME/.bashrc")" = ". '$BATS_TEST_TMPDIR/other/agent-sandbox.sh'" ]
 }
@@ -292,7 +292,7 @@ nowhere() {
     cp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
     AGENT_SANDBOX_DIR=$BATS_TEST_TMPDIR/b install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"agent-sandbox install: $HOME/.bashrc already loads a wrapper from another clone"*"AGENT_SANDBOX_DIR"* ]]
+    [[ "$output" == *"[X] $HOME/.bashrc already loads a wrapper from another clone"*"AGENT_SANDBOX_DIR"* ]]
     cmp "$HOME/.bashrc" "$BATS_TEST_TMPDIR/bashrc"
 }
 
@@ -301,7 +301,7 @@ nowhere() {
     [ "$status" -eq 0 ]
     [ -z "$(tool_calls '^gh auth login')" ]
     [ -z "$(sbx_calls '^(login|policy|secret)')" ]
-    [[ "$output" == *"Still to do, in a terminal:"*"gh auth login"*"sbx login"*"sbx policy init balanced"*"sbx secret set github --command 'gh auth token' -f"* ]]
+    [[ "$output" == *"Left to do:"*"gh auth login"*"sbx login"*"sbx policy init balanced"*"sbx secret set github --command 'gh auth token' -f"* ]]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
 }
 
@@ -310,8 +310,8 @@ nowhere() {
     touch "$FAKE_SBX_DIR/secret-fails"
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"agent-sandbox install: couldn't store the github secret"* ]]
-    [[ "$output" == *"Still to do"*"sbx secret set github --command 'gh auth token' -f"* ]]
+    [[ "$output" == *"[!] Giving sandboxes GitHub access...failed"* ]]
+    [[ "$output" == *"Left to do"*"sbx secret set github --command 'gh auth token' -f"* ]]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
 }
 
@@ -337,7 +337,7 @@ nowhere() {
     git -C "$origin" -c user.name=t -c user.email=t@example.com commit -qam broken
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"agent-sandbox install: couldn't install the skills; the first run of an agent tries again"* ]]
+    [[ "$output" == *"[!] Couldn't install the skills; the first run of an agent tries again"* ]]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
 }
 
@@ -360,8 +360,8 @@ settings set claude.remoteControl true --no-input" ]
     install
     [ "$status" -eq 0 ]
     [ "$(sbx_calls '^settings' | grep -c .)" -eq 3 ]
-    [[ "$output" == *"agent-sandbox install: couldn't turn on the sbx setting clipboard.textCopy"* ]]
-    [[ "$output" == *"Still to do"*"sbx settings set clipboard.textCopy true"* ]]
+    [[ "$output" == *"[!] Turning on the sbx setting clipboard.textCopy...failed"* ]]
+    [[ "$output" == *"Left to do"*"sbx settings set clipboard.textCopy true"* ]]
     [[ "$output" != *"sbx settings set clipboard.imagePaste true"* ]]
 }
 
@@ -381,7 +381,7 @@ settings set claude.remoteControl true --no-input" ]
     printf 'Types: deb\nURIs: https://cli.github.com/packages\nSuites: stable\n' >"$AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources"
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"agent-sandbox install: $AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list and $AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources both list"* ]]
+    [[ "$output" == *"[X] $AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list and $AGENT_SANDBOX_APT_DIR/sources.list.d/nowhere-gh.sources both list"* ]]
     [[ "$output" == *"sudo rm -f $AGENT_SANDBOX_APT_DIR/sources.list.d/github-cli.list"* ]]
 }
 
@@ -408,7 +408,7 @@ settings set claude.remoteControl true --no-input" ]
     ready
     run bash "$REPO_ROOT/install.sh"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"cloning Agent-Sandbox into $clone"* ]]
+    [[ "$output" == *"Downloading Agent-Sandbox to $clone...done."* ]]
     grep -qx "source '$clone/agent-sandbox.sh'" "$HOME/.bashrc"
 }
 
@@ -416,8 +416,8 @@ settings set claude.remoteControl true --no-input" ]
     ready
     AGENT_SANDBOX_DIR=$REPO_ROOT run bash "$REPO_ROOT/install.sh"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"using the clone at $REPO_ROOT, which this script runs from"* ]]
-    [[ "$output" != *"updating"* ]]
+    [[ "$output" == *"Using the clone at $REPO_ROOT, which this script runs from"* ]]
+    [[ "$output" != *"Updating"* ]]
     [ ! -e "$clone" ]
     grep -qx "source '$REPO_ROOT/agent-sandbox.sh'" "$HOME/.bashrc"
 }
@@ -428,8 +428,8 @@ settings set claude.remoteControl true --no-input" ]
     [ "$status" -eq 0 ]
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"keeping the clone your shell loads, at $BATS_TEST_TMPDIR/a"* ]]
-    [[ "$output" == *"updating $BATS_TEST_TMPDIR/a"* ]]
+    [[ "$output" == *"Keeping the clone your shell loads, at $BATS_TEST_TMPDIR/a"* ]]
+    [[ "$output" == *"Updating $BATS_TEST_TMPDIR/a"* ]]
     [ ! -e "$clone" ]
     grep -qx "source '$BATS_TEST_TMPDIR/a/agent-sandbox.sh'" "$HOME/.bashrc"
 }
@@ -458,7 +458,7 @@ settings set claude.remoteControl true --no-input" ]
     os debian 12
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"agent-sandbox install: Debian 12: the install supports Debian 13+ and Ubuntu 24.04+"* ]]
+    [[ "$output" == *"[X] Debian 12: the install supports Debian 13+ and Ubuntu 24.04+"* ]]
     [ -z "$(tool_calls '^(apt-get|usermod)')" ]
 }
 
@@ -466,7 +466,7 @@ settings set claude.remoteControl true --no-input" ]
     printf 'ID=linuxmint\nVERSION_ID="21.3"\nID_LIKE="ubuntu debian"\nUBUNTU_CODENAME=jammy\n' >"$AGENT_SANDBOX_OS_RELEASE"
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"agent-sandbox install: linuxmint 21.3 (ubuntu jammy): the install supports"* ]]
+    [[ "$output" == *"[X] linuxmint 21.3 (ubuntu jammy): the install supports"* ]]
     printf 'ID=linuxmint\nVERSION_ID="22"\nID_LIKE="ubuntu debian"\n' >"$AGENT_SANDBOX_OS_RELEASE"
     install
     [ "$status" -eq 1 ]
@@ -474,7 +474,7 @@ settings set claude.remoteControl true --no-input" ]
     os arch ""
     install
     [ "$status" -eq 1 ]
-    [[ "$output" == *"agent-sandbox install: arch: the install supports"* ]]
+    [[ "$output" == *"[X] arch: the install supports"* ]]
     [ -z "$(tool_calls '^(apt-get|usermod)')" ]
 }
 
@@ -537,24 +537,24 @@ settings set claude.remoteControl true --no-input" ]
     answers "claud" "1, claude"
     install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"unknown agent 'claud'"* ]]
+    [[ "$output" == *"Unknown agent 'claud'"* ]]
     [ "$(grep -c 'Numbers or ids' <<<"$output")" -eq 2 ]
     [ "$(agents_in "$HOME/.bashrc")" = claude ]
     answers ","
     install
-    [[ "$output" == *"choose at least one agent"* ]]
+    [[ "$output" == *"Choose at least one agent"* ]]
 }
 
 @test "no terminal and no flag: the recorded set is kept, and install says so" {
     ready
     AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install
     [ "$status" -eq 0 ]
-    [[ "$output" == *"agents: keeping claude (no terminal to ask in"*"--agents"* ]]
+    [[ "$output" == *"Agents: keeping claude (no terminal to ask in"*"--agents"* ]]
     [ "$(agents_in "$HOME/.bashrc")" = claude ]
     # A set changed by hand is read back from the block
     sed -i "s/^export AGENT_SANDBOX_AGENTS=.*/export AGENT_SANDBOX_AGENTS='claude,later'/" "$HOME/.bashrc"
     AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install
-    [[ "$output" == *"agents: keeping claude,later"* ]]
+    [[ "$output" == *"Agents: keeping claude,later"* ]]
     [ "$(agents_in "$HOME/.bashrc")" = claude,later ]
     # and is what Enter keeps at a terminal
     answers ""
@@ -578,7 +578,7 @@ settings set claude.remoteControl true --no-input" ]
     ready
     install --agents "$(tsv_ids | tr '\n' , | sed 's/,$//')"
     [ "$status" -eq 0 ]
-    [ "$(sed -n "s/^==> \([a-z-]*\) has no plain '.*/\1/p" <<<"$output")" = "$(grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | awk -F'\t' '$3 == "no" { print $1 }')" ]
+    [ "$(sed -n "s/^\[\*\] \([a-z-]*\) has no plain '.*/\1/p" <<<"$output")" = "$(grep -v '^#' "$REPO_ROOT/tests/agents.tsv" | awk -F'\t' '$3 == "no" { print $1 }')" ]
 }
 
 @test "the last line never says to run an IDE's own command" {
@@ -604,7 +604,7 @@ settings set claude.remoteControl true --no-input" ]
 @test "--agents is checked against the table before any step runs" {
     install --agents claude,nope
     [ "$status" -eq 1 ]
-    [[ "$output" == *"agent-sandbox install: unknown agent 'nope' in --agents; the agents are: $(tsv_ids | tr '\n' ' ' | sed 's/ $//' | sed 's/ /, /g')"* ]]
+    [[ "$output" == *"[X] Unknown agent 'nope' in --agents; the agents are: $(tsv_ids | tr '\n' ' ' | sed 's/ $//' | sed 's/ /, /g')"* ]]
     install --agents ,
     [ "$status" -eq 1 ]
     [[ "$output" == *"--agents needs at least one agent"* ]]
@@ -637,7 +637,7 @@ subscription_in() { sed -n 's/^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION
     # Before the wrapper loads, like the agent set.
     [ "$(grep -A1 '^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=' "$HOME/.bashrc" | tail -n 1)" = "source '$clone/agent-sandbox.sh'" ]
     # The login steps.
-    [[ "$output" == *"claude auth login"* ]]
+    [[ "$output" == *"Log in to Claude for OpenCode"* ]]
 }
 
 @test "the Claude subscription question defaults to No, and on a re-run to the current value" {
@@ -645,7 +645,7 @@ subscription_in() { sed -n 's/^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION
     answers "claude,opencode" ""
     install
     [ -z "$(subscription_in "$HOME/.bashrc")" ]
-    [[ "$output" != *"claude auth login"* ]]
+    [[ "$output" != *"Log in to Claude for OpenCode"* ]]
     answers "" "yes"
     install
     [ "$(subscription_in "$HOME/.bashrc")" = 1 ]
@@ -664,7 +664,7 @@ subscription_in() { sed -n 's/^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION
     [ "$status" -eq 0 ]
     [[ "$output" != *"[y/N]"* ]]
     [ "$(subscription_in "$HOME/.bashrc")" = 1 ]
-    [[ "$output" == *"claude auth login"* ]]
+    [[ "$output" == *"Log in to Claude for OpenCode"* ]]
     # No terminal and no flag: kept.
     AGENT_SANDBOX_TTY=$BATS_TEST_TMPDIR/no-tty install --agents claude,opencode
     [ "$(subscription_in "$HOME/.bashrc")" = 1 ]

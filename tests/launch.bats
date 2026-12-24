@@ -128,7 +128,7 @@ host_claude() {
     while IFS=$'\t' read -r id rest; do
         run agent-sandbox --agent "$id"
         [ "$status" -ne 0 ]
-        [[ "$output" == *"ERROR: setting up $id-$key-"*"failed (see above), so $id wasn't started"* ]]
+        [[ "$output" == *"[X] Setting up $id-$key-"*"failed, so $id wasn't started"* ]]
         [ -z "$(calls_matching 'launch\.sh')" ]
     done < <(agent_rows)
 }
@@ -139,7 +139,7 @@ host_claude() {
     printf '#!/bin/sh\n[ "$1" = cp ] && exit 1\nexec "%s" "$@"\n' "$REPO_ROOT/tests/fake-sbx/sbx" > "$BATS_TEST_TMPDIR/bin/sbx"
     chmod +x "$BATS_TEST_TMPDIR/bin/sbx"
     run claude
-    [[ "$output" == *"ERROR: couldn't copy setup files and history into claude-$key-"*"so claude wasn't started"* ]]
+    [[ "$output" == *"[X] Couldn't copy setup files and history into claude-$key-"*"so claude wasn't started"* ]]
     [ -z "$(calls_matching 'setup\.sh --agent claude AGENT')" ]
     [ -z "$(calls_matching 'launch\.sh')" ]
 }
@@ -185,7 +185,7 @@ host_claude() {
         : > "$FAKE_SBX_DIR/calls"
         run agent-sandbox --agent "$id"
         [ "$status" -ne 0 ]
-        [[ "$output" == *"ERROR: couldn't copy the host's skills into $id-$key-"*"so $id wasn't started"* ]]
+        [[ "$output" == *"[X] Couldn't copy the host's skills into $id-$key-"*"so $id wasn't started"* ]]
         [ -z "$(calls_matching "setup\.sh --agent $id( [A-Z]|\$)")" ]   # no prepare
         [ -z "$(calls_matching 'launch\.sh')" ]
     done < <(agent_rows)
@@ -194,7 +194,7 @@ host_claude() {
     touch "$FAKE_SBX_DIR/skills-ls-fails"
     run agent-sandbox --agent kiro
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: couldn't copy the host's skills into kiro-$key-"* ]]
+    [[ "$output" == *"[X] Couldn't copy the host's skills into kiro-$key-"* ]]
     [ -z "$(calls_matching 'launch\.sh')" ]
 }
 
@@ -227,8 +227,8 @@ host_claude() {
 @test "a bad or unset size leaves it to sbx; a bad one says so" {
     AGENT_SANDBOX_CPUS=lots AGENT_SANDBOX_MEMORY=4GB run claude
     [ "$status" -eq 0 ]
-    [[ "$output" == *"WARNING: AGENT_SANDBOX_CPUS=lots isn't a whole number"* ]]
-    [[ "$output" == *"WARNING: AGENT_SANDBOX_MEMORY=4GB isn't a size"* ]]
+    [[ "$output" == *"[!] AGENT_SANDBOX_CPUS=lots isn't a whole number"* ]]
+    [[ "$output" == *"[!] AGENT_SANDBOX_MEMORY=4GB isn't a size"* ]]
     [[ "$(calls_matching '^create ')" == "create --no-input --name "* ]]
 }
 
@@ -238,16 +238,16 @@ host_claude() {
     [ "$status" -eq 0 ]
     [ -d "$XDG_DATA_HOME/agent-sandbox/history" ]
     [ "$(calls_matching '^create ' | wc -l)" -eq 1 ]
-    [[ "$output" != *"couldn't mount earlier sessions"* ]]
+    [[ "$output" != *"Couldn't mount earlier sessions"* ]]
 }
 
 @test "starts without the mounts if sbx rejects them" {
     touch "$FAKE_SBX_DIR/create-fails-with-mounts"
     run claude
     [ "$status" -eq 0 ]
-    [[ "$output" == *"couldn't mount earlier sessions, starting without them"* ]]
+    [[ "$output" == *"Couldn't mount earlier sessions, starting without them"* ]]
     # Both lines carry the tag with the wrapper's commit.
-    [[ "$output" == *"agent-sandbox ("*"): WARNING: these mounts need sbx 0.51.0 or newer"* ]]
+    [[ "$output" == *"[!] These mounts need sbx 0.51.0 or newer"* ]]
     [ "$(calls_matching '^create ' | wc -l)" -eq 2 ]
     [ -n "$(calls_matching 'launch\.sh --agent claude$')" ]
 }
@@ -256,8 +256,8 @@ host_claude() {
     touch "$FAKE_SBX_DIR/workspace-sensitive"
     run claude
     [ "$status" -ne 0 ]
-    [[ "$output" == *"ERROR: "*"can't be a sandbox workspace"* ]]
-    [[ "$output" != *"couldn't mount earlier sessions"* ]]
+    [[ "$output" == *"[X] "*"can't be a sandbox workspace"* ]]
+    [[ "$output" != *"Couldn't mount earlier sessions"* ]]
     [[ "$output" != *"sbx version"* ]]
     [ "$(calls_matching '^create ' | wc -l)" -eq 1 ]
     [ -z "$(calls_matching '^exec ')" ]
@@ -268,7 +268,7 @@ host_claude() {
     touch "$FAKE_SBX_DIR/save-fails"
     while IFS=$'\t' read -r id rest; do
         run agent-sandbox --agent "$id"
-        [[ "$output" == *"WARNING: couldn't save history from $id-$key-"*", so the sandbox was kept"* ]]
+        [[ "$output" == *"[!] Couldn't save history from $id-$key-"*", so the sandbox was kept"* ]]
         name=$(ls "$FAKE_SBX_DIR/sandboxes" | grep "^$id-")
         [ "$(cat "$FAKE_SBX_DIR/sandboxes/$name/status")" = stopped ]
         [ -z "$(calls_matching "^rm --force $name")" ]
@@ -305,7 +305,7 @@ host_claude() {
         make_sandbox "$id-$key-old1" stopped
         mkdir -p "$FAKE_SBX_DIR/save"; echo "$id" > "$FAKE_SBX_DIR/save/from-old1"
         run claude
-        [[ "$output" == *"cleaning up leftover sandbox $id-$key-old1"* ]]
+        [[ "$output" == *"Cleaning up leftover sandbox $id-$key-old1"* ]]
         [ -n "$(calls_matching "^exec $id-$key-old1 bash /tmp/agent-sandbox/setup.sh --agent $id --save\$")" ]
         [ "$(cat "$XDG_DATA_HOME/agent-sandbox/history/$id/$key/from-old1")" = "$id" ]
         [ ! -d "$FAKE_SBX_DIR/sandboxes/$id-$key-old1" ]
@@ -321,7 +321,7 @@ host_claude() {
     make_sandbox agent-sandbox-template-claude running
     : > "$tdir/claude.lock"
     run claude
-    [[ "$output" == *"removing leftover template build sandbox agent-sandbox-template-opencode"* ]]
+    [[ "$(launch_log)" == *"Removing leftover template build sandbox agent-sandbox-template-opencode"* ]]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-opencode" ]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-codex" ]
     [ -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
@@ -365,7 +365,7 @@ host_claude() {
 
 @test "says which commit of the wrapper is running" {
     run claude
-    [[ "$output" == *"agent-sandbox ($(git -C "$REPO_ROOT" rev-parse --short HEAD)): starting claude-$key-"* ]]
+    [[ "$(launch_log)" == *"agent-sandbox ($(git -C "$REPO_ROOT" rev-parse --short HEAD)): --agent claude"*"[*] Starting claude-$key-"* ]]
 }
 
 @test "removes unused images only after its own sandbox exists, so its image is kept" {
@@ -472,7 +472,7 @@ token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
     [ "$status" -eq 0 ]
     box=$(calls_matching '^create ' | cut -d' ' -f4)
     [ "$(grep -c 'claude auth login' <<<"$output")" -eq 1 ]
-    [[ "$output" == *"WARNING: "*"sbx exec -it $box claude auth login"* ]]
+    [[ "$output" == *"[!] "*"sbx exec -it $box claude auth login"* ]]
     [[ "$output" != *"claude-login-needed"* ]]
     [ -n "$(calls_matching 'launch\.sh --agent opencode')" ]
 }

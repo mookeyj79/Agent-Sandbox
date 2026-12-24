@@ -40,7 +40,7 @@ head_of() { git -C "$1" rev-parse --short HEAD; }
     run _agent_sandbox_self_update "$clone"
     [ "$status" -eq 0 ]
     [ "$(head_of "$clone")" = "$(head_of "$work")" ]
-    [ "$output" = "agent-sandbox: updated $old -> $(head_of "$work") (2 commits)" ]
+    [ "$output" = "[*] Updated Agent-Sandbox $old -> $(head_of "$work") (2 commits)" ]
     [ -f "$stamp" ]
 }
 
@@ -58,7 +58,7 @@ head_of() { git -C "$1" rev-parse --short HEAD; }
     run _agent_sandbox_self_update "$clone"
     [ "$status" -eq 1 ]
     [ "$(head_of "$clone")" = "$old" ]
-    [[ "$output" == *"updates available, but $clone has local changes or commits"* ]]
+    [[ "$output" == *"Updates available, but $clone has local changes or commits"* ]]
     [[ "$output" == *"git -C '$clone' pull"* ]]
     [ "$(tail -c 5 "$clone/file")" = "mine" ]
 }
@@ -73,7 +73,7 @@ head_of() { git -C "$1" rev-parse --short HEAD; }
     run _agent_sandbox_self_update "$clone"
     [ "$status" -eq 1 ]
     [ "$(head_of "$clone")" = "$mine" ]
-    [[ "$output" == *"updates available, but $clone has local changes or commits"* ]]
+    [[ "$output" == *"Updates available, but $clone has local changes or commits"* ]]
 }
 
 @test "untracked files don't count as local changes" {
@@ -136,7 +136,7 @@ head_of() { git -C "$1" rev-parse --short HEAD; }
     git -C "$clone" remote set-url origin "$BATS_TEST_TMPDIR/gone.git"
     run _agent_sandbox_self_update "$clone"
     [ "$status" -eq 1 ]
-    [[ "$output" == "agent-sandbox"*"couldn't check for updates to $clone"* ]]
+    [[ "$output" == "[!] Couldn't check for updates to $clone"* ]]
     [[ "$output" == *"git -C '$clone' pull --ff-only"* ]]
     [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ]
     [ -f "$stamp" ]
@@ -167,7 +167,7 @@ EOF
     wrapper_clone
     run agent-sandbox --agent claude -p hi
     [ "$status" -eq 0 ]
-    [[ "$output" == *"agent-sandbox: updated "*" (1 commit)"* ]]
+    [[ "$output" == *"[*] Updated Agent-Sandbox "*" (1 commit)"* ]]
     [[ "$output" == *"new main: claude -p hi"* ]]
     [ "$(sbx_calls)" = "" ]
 }

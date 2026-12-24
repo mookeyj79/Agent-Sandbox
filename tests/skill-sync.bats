@@ -42,7 +42,7 @@ record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
     run _agent_sandbox_sync_skills
     [ "$status" -eq 0 ]
     [[ "$output" == *"network error"* ]]
-    [[ "$output" == *"couldn't install skill mookeyj79/Skills, will retry next run. To try now: sbx skills add mookeyj79/Skills --force"* ]]
+    [[ "$output" == *"Couldn't install skill mookeyj79/Skills, will retry next run. To try now: sbx skills add mookeyj79/Skills --force"* ]]
     [ "$(installed)" = $'clean-git\nmattpocock/skills' ]
 
     rm "$FAKE_SBX_DIR/skill-mookeyj79__Skills"
@@ -58,8 +58,8 @@ record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
     SECONDS=0
     run _agent_sandbox_sync_skills
     [ "$SECONDS" -lt 10 ]
-    [[ "$output" == *"installing skill mookeyj79/Skills took over 1s, skipped."* ]]
-    [[ "$output" == *"couldn't install skill mookeyj79/Skills"* ]]
+    [[ "$output" == *"Installing skill mookeyj79/Skills took over 1s, skipped."* ]]
+    [[ "$output" == *"Couldn't install skill mookeyj79/Skills"* ]]
     [ "$(installed)" = "mattpocock/skills" ]
 }
 
@@ -76,7 +76,7 @@ record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
     echo fail > "$FAKE_SBX_DIR/skill-mattpocock__skills"
     run _agent_sandbox_sync_skills
     [ "$status" -eq 0 ]
-    [[ "$output" == *"couldn't install skill mattpocock/skills, will retry next run. To try now: sbx skills add mattpocock/skills"* ]]
+    [[ "$output" == *"Couldn't install skill mattpocock/skills, will retry next run. To try now: sbx skills add mattpocock/skills"* ]]
     [ "$(installed)" = "mookeyj79/Skills" ]
 }
 

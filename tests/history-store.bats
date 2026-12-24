@@ -100,7 +100,7 @@ setup() {
         touch "$FAKE_SBX_DIR/sandboxes/$b/fail-save"
         run _agent_sandbox_close "$b"
         [ "$status" -ne 0 ]
-        [[ "$output" == *"couldn't save history from $b, so the sandbox was kept"* ]]
+        [[ "$output" == *"Couldn't save history from $b, so the sandbox was kept"* ]]
         [ "$(cat "$FAKE_SBX_DIR/sandboxes/$b/status")" = stopped ]
     done < <(agent_rows)
 }
@@ -110,7 +110,7 @@ setup() {
     touch "$FAKE_SBX_DIR/sandboxes/$box/fail-cp"
     run _agent_sandbox_close "$box"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"couldn't save history from $box, so the sandbox was kept"* ]]
+    [[ "$output" == *"Couldn't save history from $box, so the sandbox was kept"* ]]
     [ "$(cat "$FAKE_SBX_DIR/sandboxes/$box/status")" = stopped ]
 }
 
@@ -124,7 +124,7 @@ setup() {
     make_sandbox "nobody-$key-x1y2" stopped
     run _agent_sandbox_sweep
     while IFS=$'\t' read -r id rest; do
-        [[ "$output" == *"cleaning up leftover sandbox $id-$key-x1y2"* ]]
+        [[ "$output" == *"Cleaning up leftover sandbox $id-$key-x1y2"* ]]
         [ -n "$(sbx_calls | grep -x "exec $id-$key-x1y2 bash /tmp/agent-sandbox/setup.sh --agent $id --save")" ]
         [ ! -d "$FAKE_SBX_DIR/sandboxes/$id-$key-x1y2" ]
         [ -d "$FAKE_SBX_DIR/sandboxes/$id-$key-busy" ]

@@ -54,7 +54,7 @@ Describe 'Invoke-AgentSandboxSelfUpdate' {
         $out = Invoke-AgentSandboxSelfUpdate $clone 6>&1
         $out[-1] | Should -BeTrue
         Get-Head $clone | Should -Be (Get-Head $work)
-        "$($out[0])" | Should -Be "agent-sandbox: updated $old -> $(Get-Head $work) (2 commits)"
+        "$($out[0])$($out[1])" | Should -Be "[*] Updated Agent-Sandbox $old -> $(Get-Head $work) (2 commits)"
         $stamp | Should -Exist
     }
 
@@ -70,8 +70,8 @@ Describe 'Invoke-AgentSandboxSelfUpdate' {
         $out = Invoke-AgentSandboxSelfUpdate $clone 6>&1
         $out[-1] | Should -BeFalse
         Get-Head $clone | Should -Be $old
-        "$($out[0])" | Should -BeLike "*updates available, but $clone has local changes or commits*"
-        "$($out[0])" | Should -BeLike "*git -C '$clone' pull*"
+        "$($out[0])$($out[1])" | Should -BeLike "*Updates available, but $clone has local changes or commits*"
+        "$($out[1])" | Should -BeLike "*git -C '$clone' pull*"
     }
 
     It 'leaves a clone with local commits alone' {
@@ -83,7 +83,7 @@ Describe 'Invoke-AgentSandboxSelfUpdate' {
         $out = Invoke-AgentSandboxSelfUpdate $clone 6>&1
         $out[-1] | Should -BeFalse
         Get-Head $clone | Should -Be $mine
-        "$($out[0])" | Should -BeLike "*updates available, but $clone has local changes or commits*"
+        "$($out[0])$($out[1])" | Should -BeLike "*Updates available, but $clone has local changes or commits*"
     }
 
     It "doesn't count untracked files as local changes" {
@@ -136,10 +136,10 @@ Describe 'Invoke-AgentSandboxSelfUpdate' {
     It 'warns once on a failed fetch, keeps this version, and waits a day to retry' {
         Invoke-Git -C $clone remote set-url origin (Join-Path $root 'gone.git')
         $out = @(Invoke-AgentSandboxSelfUpdate $clone 6>&1)
-        $out.Count | Should -Be 2
+        $out.Count | Should -Be 3   # marker, text, result
         $out[-1] | Should -BeFalse
-        "$($out[0])" | Should -BeLike "agent-sandbox*couldn't check for updates to $clone*"
-        "$($out[0])" | Should -BeLike "*git -C '$clone' pull --ff-only*"
+        "$($out[0])$($out[1])" | Should -BeLike "``[!``] Couldn't check for updates to $clone*"
+        "$($out[1])" | Should -BeLike "*git -C '$clone' pull --ff-only*"
         $stamp | Should -Exist
         Invoke-AgentSandboxSelfUpdate $clone 6>&1 | Should -Be @($false)
     }
@@ -167,7 +167,7 @@ Describe 'Invoke-AgentSandboxSelfUpdate' {
 
         It 'agent-sandbox reruns on the new wrapper after an update' {
             $out = agent-sandbox --agent claude -p hi 6>&1
-            ($out | ForEach-Object { "$_" }) -join "`n" | Should -BeLike '*agent-sandbox: updated * (1 commit)*'
+            ($out | ForEach-Object { "$_" }) -join "`n" | Should -BeLike '*`[`*`]*Updated Agent-Sandbox * (1 commit)*'
             $out[-1] | Should -Be 'new main: claude -p hi'
             Get-SbxCall | Should -BeNullOrEmpty
         }

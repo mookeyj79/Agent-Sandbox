@@ -7,6 +7,7 @@ setup_fake_sbx() {
     export FAKE_SBX_DIR="$BATS_TEST_TMPDIR/sbx"
     export HOME="$BATS_TEST_TMPDIR/home"
     export XDG_DATA_HOME="$HOME/.local/share"
+    unset XDG_STATE_HOME _AGENT_SANDBOX_LOG NO_COLOR   # launch.log goes in the throwaway HOME
     mkdir -p "$FAKE_SBX_DIR" "$HOME"
     : > "$FAKE_SBX_DIR/calls"
     # Start from none of the user's wrapper settings, so a test sees only what it sets.
@@ -30,6 +31,9 @@ sbx_calls() {
     python3 -c 'import json,sys
 for line in open(sys.argv[1]): print(" ".join(json.loads(line)))' "$FAKE_SBX_DIR/calls"
 }
+
+# What the launches so far logged.
+launch_log() { cat "$HOME/.local/state/agent-sandbox/launch.log"; }
 
 # A sandbox in the fake, with a status and optional files: make_sandbox <name> <status>
 make_sandbox() {

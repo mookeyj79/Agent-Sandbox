@@ -50,7 +50,7 @@ Describe 'agent-sandbox' {
     It 'fails without --agent, listing the table with the chosen agents marked' {
         $env:AGENT_SANDBOX_AGENTS = 'claude'
         $out = (Invoke-NonStop { agent-sandbox 2>&1 6>&1 }) -join "`n"
-        $out | Should -Match 'ERROR: missing --agent.*agent-sandbox --agent <id>'
+        $out | Should -Match '\[X\]\s+Missing --agent.*agent-sandbox --agent <id>'
         foreach ($id in $tsvIds) { $out | Should -Match ([regex]::Escape($id)) }
         $out | Should -Match '\* claude'
         $env:AGENT_SANDBOX_AGENTS = 'other'
@@ -62,15 +62,15 @@ Describe 'agent-sandbox' {
 
     It 'fails on an unknown agent id with the valid ids' {
         $out = (Invoke-NonStop { agent-sandbox --agent claud --resume 2>&1 6>&1 }) -join "`n"
-        $out | Should -Match "ERROR: unknown agent 'claud'"
+        $out | Should -Match "\[X\]\s+Unknown agent 'claud'"
         $out | Should -Match ([regex]::Escape($tsvIds -join ', '))
         Get-SbxCall | Should -BeNullOrEmpty
-        (Invoke-NonStop { agent-sandbox --agent 2>&1 6>&1 }) -join "`n" | Should -Match "ERROR: unknown agent ''"
+        (Invoke-NonStop { agent-sandbox --agent 2>&1 6>&1 }) -join "`n" | Should -Match "\[X\]\s+Unknown agent ''"
     }
 
     It 'refuses anything before --agent as reserved' {
         $out = (Invoke-NonStop { agent-sandbox --name x --agent claude 2>&1 6>&1 }) -join "`n"
-        $out | Should -Match "ERROR: '--name' before --agent is reserved"
+        $out | Should -Match "\[X\]\s+'--name' before --agent is reserved"
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
@@ -99,10 +99,10 @@ Describe 'agent-sandbox' {
             Set-Content (Join-Path $env:FAKE_SBX_DIR 'approval-fails') 'network:aa-1_A'
             $out = (agent-sandbox --allow-all-network 6>&1) -join "`n"
             $LASTEXITCODE | Should -Be 1
-            $out | Should -Match "ERROR: couldn't allow api.example.com:443 in box-a.*sbx policy approval respond network:aa-1_A --option allow"
+            $out | Should -Match "\[X\]\s+Couldn't allow api.example.com:443 in box-a.*sbx policy approval respond network:aa-1_A --option allow"
             $out | Should -Match 'allowed cdn.example.com:443 in box-ab'
             New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'approval-ls-fails') | Out-Null
-            (agent-sandbox --allow-all-network 6>&1) -join "`n" | Should -Match "ERROR: couldn't list the waiting requests"
+            (agent-sandbox --allow-all-network 6>&1) -join "`n" | Should -Match "\[X\]\s+Couldn't list the waiting requests"
             $LASTEXITCODE | Should -Be 1
         }
     }
@@ -115,24 +115,24 @@ Describe 'agent-sandbox' {
             $global:LASTEXITCODE | Should -Be 2 -Because "agent-sandbox $call"
             $err = @($out | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
             $err | Should -HaveCount 1 -Because "agent-sandbox $call"
-            "$($err[0])" | Should -Match '^agent-sandbox: ERROR: '
+            "$($err[0])" | Should -Match '^\[X\]\s+'
         }
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
     It "throws a usage error under ErrorActionPreference Stop, with LASTEXITCODE 2 already set" {
         $global:LASTEXITCODE = 0
-        { & { $ErrorActionPreference = 'Stop'; agent-sandbox --agent claud 6>$null } } | Should -Throw "agent-sandbox: ERROR: unknown agent 'claud'*"
+        { & { $ErrorActionPreference = 'Stop'; agent-sandbox --agent claud 6>$null } } | Should -Throw "``[X``] Unknown agent 'claud'*"
         $global:LASTEXITCODE | Should -Be 2
     }
 
-    It 'fails with the tag, an error record and LASTEXITCODE 127 when sbx is missing' {
+    It 'fails with an error record and LASTEXITCODE 127 when sbx is missing' {
         $env:PATH = Join-Path $root 'empty'
         $global:LASTEXITCODE = 0
         $out = @(Invoke-NonStop { agent-sandbox --agent claude 2>&1 6>$null })
         $env:PATH = $savedPath
         $global:LASTEXITCODE | Should -Be 127
-        "$($out | Where-Object { $_ -is [Management.Automation.ErrorRecord] })" | Should -Match "^agent-sandbox: ERROR: 'sbx' not found.*claude-local"
+        "$($out | Where-Object { $_ -is [Management.Automation.ErrorRecord] })" | Should -Match "^\[X\]\s+'sbx' not found.*claude-local"
     }
 }
 

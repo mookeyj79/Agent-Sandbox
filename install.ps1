@@ -34,6 +34,9 @@
 #  do is listed at the end, with the commands to run. Anything else that fails
 #  stops it with an error, without closing the window.
 #
+#  What each command prints goes to %LOCALAPPDATA%\agent-sandbox\install.log; -Debug
+#  shows it on screen too (docs/adr/0006).
+#
 #  AGENT_SANDBOX_REPO points it at another remote. The tests move the home
 #  folder and PowerShell 7's profile with AGENT_SANDBOX_HOME and
 #  AGENT_SANDBOX_PROFILE, and set AGENT_SANDBOX_TTY to 'none' for no terminal
@@ -51,8 +54,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$DebugPreference = 'SilentlyContinue'   # -Debug is ours, not every cmdlet's
+$ShowOutput = [bool]$PSBoundParameters['Debug']
 
-$Tag = 'agent-sandbox install'
 $Repo = $env:AGENT_SANDBOX_REPO
 if (-not $Repo) { $Repo = 'https://github.com/mookeyj79/Agent-Sandbox.git' }
 $InstallHome = $env:AGENT_SANDBOX_HOME
@@ -68,9 +72,39 @@ $NoPlainCommand = @('cursor', 'kiro')
 $SbxMin = [version]'0.51.0'
 $Left = New-Object System.Collections.Generic.List[string]   # commands left for you, listed at the end
 
-function Write-Step([string]$Message) { Write-Host "==> $Message" }
-function Write-InstallWarning([string]$Message) { Write-Host "${Tag}: $Message" -ForegroundColor Yellow }
-function Exit-Install([string]$Message) { throw "${Tag}: $Message" }
+# --- Messages and the log ----------------------------------------------------------------
+# [*] progress, [!] worth knowing, [X] failed, [?] waiting for you. Only the marker has a color,
+# one of the terminal's own sixteen; with NO_COLOR there is none.
+$Log = $null
+function Write-LogText([string]$Text) { if ($Log) { try { [IO.File]::AppendAllText($Log, "$Text`r`n") } catch { $null = $_ } } }
+function Write-Marker([string]$Sign, [string]$Color) {
+    if ($env:NO_COLOR) { Write-Host "[$Sign]" -NoNewline } else { Write-Host "[$Sign]" -NoNewline -ForegroundColor $Color }
+}
+function Write-Step([string]$Message) { Write-LogText "[*] $Message"; Write-Marker '*' Green; Write-Host " $Message" }
+function Write-InstallWarning([string]$Message) { Write-LogText "[!] $Message"; Write-Marker '!' Yellow; Write-Host " $Message" }
+function Write-InstallError([string]$Message) { Write-LogText "[X] $Message"; Write-Marker 'X' Red; Write-Host " $Message" }
+function Write-Question([string]$Message, [switch]$NoNewline) { Write-LogText "[?] $Message"; Write-Marker '?' Magenta; Write-Host " $Message" -NoNewline:$NoNewline }
+# A throw, not an exit, which would close the window of someone who pasted the one line
+function Exit-Install([string]$Message) { Write-LogText "[X] $Message"; throw "[X] $Message" }
+
+function Open-Log {
+    # At 5 MB the log becomes install.log.1; .1 to .5 are kept. Without a log the install goes on.
+    if (-not $env:LOCALAPPDATA) { return }
+    $dir = Join-Path $env:LOCALAPPDATA 'agent-sandbox'
+    $file = Join-Path $dir 'install.log'
+    try {
+        $null = New-Item -ItemType Directory -Force -Path $dir
+        if ((Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -ge 5MB) {
+            foreach ($n in 4, 3, 2, 1) {
+                if (Test-Path -LiteralPath "$file.$n") { Move-Item -LiteralPath "$file.$n" -Destination "$file.$($n + 1)" -Force }
+            }
+            Move-Item -LiteralPath $file -Destination "$file.1" -Force
+        }
+        [IO.File]::AppendAllText($file, "`r`n=== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') install.ps1 ===`r`n")
+        $file
+    } catch { $null = $_ }
+}
+$Log = Open-Log
 
 function Invoke-Quiet {
     # Runs a command with its output and errors captured as text. Windows PowerShell turns
@@ -80,6 +114,20 @@ function Invoke-Quiet {
     $global:LASTEXITCODE = 0
     $text = & $Command 2>&1 | ForEach-Object { "$_" } | Out-String
     [pscustomobject]@{ Output = $text; ExitCode = $global:LASTEXITCODE }
+}
+
+function Invoke-Run([string]$Text, [scriptblock]$Command, [switch]$Optional) {
+    # One line for one command: "[*] <text>...done." What it prints goes to the log; when it fails,
+    # its last 10 lines are shown too. $true when it worked. -Optional is for a command the install
+    # goes on without: a [!], not an [X].
+    $r = Invoke-Quiet $Command
+    $lines = @($r.Output -split '\r?\n' | Where-Object { $_.Trim() } | ForEach-Object { "    $(($_ -split "`r")[-1])" })
+    foreach ($l in $lines) { Write-LogText $l; if ($ShowOutput) { Write-Host $l } }
+    if ($r.ExitCode -eq 0) { Write-Step "$Text...done."; return $true }
+    if ($Optional) { Write-InstallWarning "$Text...failed (exit $($r.ExitCode))." } else { Write-InstallError "$Text...failed (exit $($r.ExitCode))." }
+    $lines | Select-Object -Last 10 | ForEach-Object { Write-Host $_ }
+    if ($Log) { Write-Host "    Log: $Log" }
+    $false
 }
 
 function ConvertTo-Literal([string]$s) { "'" + $s.Replace("'", "''") + "'" }
@@ -120,7 +168,7 @@ $chosen = $null
 # Checked before any step runs, so a typo leaves nothing half done
 if ($fromFlag) {
     $r = ConvertTo-AgentSet ($Agents -join ',') -IdsOnly
-    if ($r.Bad) { Exit-Install "unknown agent '$($r.Bad)' in -Agents; the agents are: $agentList" }
+    if ($r.Bad) { Exit-Install "Unknown agent '$($r.Bad)' in -Agents; the agents are: $agentList" }
     if (-not $r.Set) { Exit-Install "-Agents needs at least one agent; the agents are: $agentList" }
     $chosen = $r.Set
 }
@@ -139,11 +187,8 @@ function Add-RegistryPath {
 
 function Install-WingetTool([string]$Command, [string]$Id) {
     if (Test-Tool $Command) { return }
-    Write-Step "installing $Id with winget"
-    $global:LASTEXITCODE = 0
-    winget install --id $Id --exact --silent --accept-package-agreements --accept-source-agreements | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        Exit-Install "winget couldn't install $Id (exit $LASTEXITCODE); run: winget install --id $Id --exact, then re-run"
+    if (-not (Invoke-Run "Installing $Id" { winget install --id $Id --exact --silent --accept-package-agreements --accept-source-agreements })) {
+        Exit-Install "winget couldn't install $Id; run: winget install --id $Id --exact, then re-run"
     }
     Add-RegistryPath
     if (-not (Test-Tool $Command)) { Exit-Install "$Id is installed, but $Command isn't on PATH yet; open a new terminal and re-run" }
@@ -214,7 +259,7 @@ $recorded = Get-RecordedAgent $target
 $tty = $env:AGENT_SANDBOX_TTY
 $haveTerminal = if ($tty) { $tty -ne 'none' } else { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected }
 if ($fromFlag) {
-    Write-Step "agents: $chosen (from -Agents)"
+    Write-Step "Agents: $chosen (from -Agents)"
 } elseif ($haveTerminal) {
     # Ticked: the recorded set, else claude and the agents found on the host
     $ticked = $recorded
@@ -222,7 +267,7 @@ if ($fromFlag) {
         $found = @('claude') + @($AgentTable.Keys | Where-Object { Test-HostAgent $AgentTable[$_] })
         $ticked = (ConvertTo-AgentSet ($found -join ',')).Set
     }
-    Write-Host 'Which agents do you want? Each one gets a command that runs it in a sandbox.'
+    Write-Question 'Which agents do you want? Each one gets a command that runs it in a sandbox.'
     $i = 0
     foreach ($id in $AgentTable.Keys) {
         $i++
@@ -231,18 +276,18 @@ if ($fromFlag) {
         Write-Host "  [$mark] $i) $id$note"
     }
     while (-not $chosen) {
-        Write-Host "Numbers or ids, separated by commas (Enter keeps $ticked): " -NoNewline
+        Write-Host "    Numbers or ids, separated by commas (Enter keeps $ticked): " -NoNewline
         $answer = Read-Host
         if (-not "$answer".Trim()) { $chosen = $ticked; break }
         $r = ConvertTo-AgentSet $answer
         if ($r.Set) { $chosen = $r.Set }
-        elseif ($r.Bad) { Write-Host "unknown agent '$($r.Bad)'; the agents are: $agentList" }
-        else { Write-Host 'choose at least one agent' }
+        elseif ($r.Bad) { Write-InstallWarning "Unknown agent '$($r.Bad)'; the agents are: $agentList" }
+        else { Write-InstallWarning 'Choose at least one agent' }
     }
-    Write-Step "agents: $chosen"
+    Write-Step "Agents: $chosen"
 } else {
     $chosen = if ($recorded) { $recorded } else { 'claude' }
-    Write-Step "agents: keeping $chosen (no terminal to ask in; choose them with -Agents id,id...)"
+    Write-Step "Agents: keeping $chosen (no terminal to ask in; choose them with -Agents id,id...)"
 }
 
 function Write-NoPlainCommand {
@@ -274,18 +319,17 @@ else {
     if ($both -and $haveTerminal) {
         $hint = if ($subscription) { 'Y/n' } else { 'y/N' }
         while ($true) {
-            Write-Host "Use your Claude subscription in OpenCode? [$hint] " -NoNewline
+            Write-Question "Use your Claude subscription in OpenCode? [$hint] " -NoNewline
             $answer = "$(Read-Host)".Trim()
             if (-not $answer) { break }
             if ($answer -match '^(y|yes)$') { $subscription = $true; break }
             if ($answer -match '^(n|no)$') { $subscription = $false; break }
-            Write-Host 'answer y or n'
+            Write-InstallWarning 'Answer y or n'
         }
     }
 }
 
 # --- 1. Windows Hypervisor Platform ---------------------------------------------------
-Write-Step 'checking Windows Hypervisor Platform'
 $feature = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='HypervisorPlatform'"
 if (-not $feature -or $feature.InstallState -ne 1) {
     Exit-Install "Windows Hypervisor Platform is off, and sbx needs it. From an elevated PowerShell run: Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All ; then reboot and re-run."
@@ -339,24 +383,20 @@ if ($env:AGENT_SANDBOX_DIR) {
 } else {
     $Dir = Get-LoadedClone
     if ($Dir) {
-        Write-Step "keeping the clone your shell loads, at $Dir (set AGENT_SANDBOX_DIR to move it)"
+        Write-Step "Keeping the clone your shell loads, at $Dir (set AGENT_SANDBOX_DIR to move it)"
     } else {
         $Dir = Join-Path $InstallHome '.agent-sandbox'
     }
 }
 if ($self -and (Test-Path -LiteralPath $Dir -PathType Container) -and
     (& $full (Resolve-Path -LiteralPath $Dir).ProviderPath) -eq (& $full $self)) {
-    Write-Step "using the clone at $Dir, which this script runs from"   # yours to update, maybe on a branch
+    Write-Step "Using the clone at $Dir, which this script runs from"   # yours to update, maybe on a branch
 } elseif (Test-Path -LiteralPath (Join-Path $Dir '.git')) {
-    Write-Step "updating $Dir"
-    $r = Invoke-Quiet { git -C $Dir pull --ff-only }
-    if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install "couldn't fast-forward $Dir; sort it out by hand, then re-run" }
+    if (-not (Invoke-Run "Updating $Dir" { git -C $Dir pull --ff-only })) { Exit-Install "Couldn't fast-forward $Dir; sort it out by hand, then re-run" }
 } elseif (Test-Path -LiteralPath $Dir) {
     Exit-Install "$Dir exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
 } else {
-    Write-Step "cloning Agent-Sandbox into $Dir"
-    $r = Invoke-Quiet { git clone $Repo $Dir }
-    if ($r.ExitCode -ne 0) { Write-Host $r.Output; Exit-Install 'git clone failed; fix the error above and re-run' }
+    if (-not (Invoke-Run "Downloading Agent-Sandbox to $Dir" { git clone $Repo $Dir })) { Exit-Install 'git clone failed; fix the error above and re-run' }
 }
 $Dir = (Resolve-Path -LiteralPath $Dir).ProviderPath
 $Wrapper = Join-Path $Dir 'agent-sandbox.ps1'
@@ -366,7 +406,7 @@ if (-not (Test-Path -LiteralPath $Wrapper)) { Exit-Install "$Dir has no agent-sa
 if ((Invoke-Quiet { gh auth status }).ExitCode -eq 0) {
     Write-Step 'GitHub: signed in'
 } else {
-    Write-Step 'signing in to GitHub (gh auth login)'
+    Write-Question 'GitHub needs you to sign in (gh auth login)'
     $global:LASTEXITCODE = 0
     gh auth login
     if ($LASTEXITCODE -ne 0) { Write-InstallWarning "gh auth login didn't finish" }
@@ -379,12 +419,11 @@ function Get-SbxDiagnosis { (Invoke-Quiet { sbx diagnose }).Output }
 $authPattern = '(?m)Authentication\s+\S+\s+authenticated\s*$'
 $policyPattern = '(?m)Global network policy\s+\S+\s+initialized\s*$'
 
-Write-Step 'checking sbx (sbx diagnose)'
 $diagnosis = Get-SbxDiagnosis
 if ($diagnosis -match $authPattern) {
     Write-Step 'Docker: signed in'
 } else {
-    Write-Step 'signing in to Docker (sbx login)'
+    Write-Question 'Docker needs you to sign in (sbx login)'
     $global:LASTEXITCODE = 0
     sbx login
     if ($LASTEXITCODE -eq 0) { $diagnosis = Get-SbxDiagnosis } else { Write-InstallWarning "sbx login didn't finish" }
@@ -398,17 +437,13 @@ if ($diagnosis -notmatch $authPattern) {
     $Left.Add($secretCmd)
 } else {
     if ($diagnosis -match $policyPattern) {
-        Write-Step 'network policy: already set'
+        Write-Step 'Network policy: already set'
     } else {
-        Write-Step 'setting the network policy (sbx policy init balanced)'
-        $r = Invoke-Quiet { sbx policy init balanced --no-input }
-        if ($r.ExitCode -ne 0) { Write-Host $r.Output; Write-InstallWarning 'sbx policy init failed'; $Left.Add('sbx policy init balanced') }
+        if (-not (Invoke-Run 'Setting the network policy' { sbx policy init balanced --no-input } -Optional)) { $Left.Add('sbx policy init balanced') }
     }
     if ($ghOk) {
         # Stored as a command, so sbx reads the current token itself and a new token needs nothing.
-        Write-Step "giving sandboxes GitHub access (the github secret, as 'gh auth token')"
-        $r = Invoke-Quiet { sbx secret set github --command 'gh auth token' -f --no-input }
-        if ($r.ExitCode -ne 0) { Write-Host $r.Output; Write-InstallWarning "couldn't store the github secret"; $Left.Add($secretCmd) }
+        if (-not (Invoke-Run 'Giving sandboxes GitHub access' { sbx secret set github --command 'gh auth token' -f --no-input } -Optional)) { $Left.Add($secretCmd) }
     } else {
         $Left.Add("$secretCmd   # after gh auth login")
     }
@@ -418,10 +453,8 @@ if ($diagnosis -notmatch $authPattern) {
 if ($NoSbxSettings) {
     Write-Step 'sbx settings: left as they are (-NoSbxSettings)'
 } else {
-    Write-Step "turning on clipboard copy, image paste and Claude's remote control (-NoSbxSettings skips this)"
     foreach ($key in 'clipboard.textCopy', 'clipboard.imagePaste', 'claude.remoteControl') {
-        $r = Invoke-Quiet { sbx settings set $key true --no-input }
-        if ($r.ExitCode -ne 0) { Write-Host $r.Output; Write-InstallWarning "couldn't turn on the sbx setting $key"; $Left.Add("sbx settings set $key true") }
+        if (-not (Invoke-Run "Turning on the sbx setting $key" { sbx settings set $key true --no-input } -Optional)) { $Left.Add("sbx settings set $key true") }
     }
 }
 
@@ -429,12 +462,14 @@ if ($NoSbxSettings) {
 # installed stay in one place. It reports a failed install itself, and each run of an agent
 # retries it. In a PowerShell 7 of its own: the wrapper needs 7, and this may be 5.1.
 if ($diagnosis -match $authPattern) {
-    Write-Step 'installing the skills for sandboxes (mookeyj79/Skills, mattpocock/skills)'
+    Write-Step 'Installing the skills for sandboxes (mookeyj79/Skills, mattpocock/skills)'
     $pwsh = if ($PSVersionTable.PSVersion.Major -ge 7) { (Get-Process -Id $PID).Path } else { 'pwsh' }
     $sync = ". $(ConvertTo-Literal $Wrapper); Sync-AgentSandboxSkill"
+    $env:_AGENT_SANDBOX_LOG = $Log
     $r = Invoke-Quiet { & $pwsh -NoProfile -NonInteractive -Command $sync }
+    $env:_AGENT_SANDBOX_LOG = $null
     if ($r.Output.Trim()) { Write-Host $r.Output.TrimEnd() }
-    if ($r.ExitCode -ne 0) { Write-InstallWarning "couldn't install the skills; the first run of an agent tries again" }
+    if ($r.ExitCode -ne 0) { Write-InstallWarning "Couldn't install the skills; the first run of an agent tries again" }
 }
 
 # --- 6. The wrapper in new shells -----------------------------------------------------
@@ -501,20 +536,13 @@ if ($new -ceq $file.Text) {
 }
 
 # --- Done -----------------------------------------------------------------------------
-Write-Host ''
-Write-Step "Agent-Sandbox installed in $Dir"
-if ($Left.Count) {
-    Write-Host 'Still to do, in a terminal:'
-    foreach ($c in $Left) { Write-Host "    $c" }
-}
+Write-Step "Agent-Sandbox is installed in $Dir"
 $login = if (($chosen -split ',') -ccontains 'claude') { ' Inside Claude, run /login once.' } else { '' }
 # What to run first: the first chosen agent with a plain <id> command; for IDE launchers alone,
 # the entry point, as their plain name opens the IDE.
 $first = @($chosen -split ',' | Where-Object { $NoPlainCommand -notcontains $_ })[0]
 if (-not $first) { $first = "agent-sandbox --agent $(($chosen -split ',')[0])" }
-Write-Host "Open a new PowerShell 7 window (pwsh), cd into a project and run $first.$login"
-if ($subscription) {
-    Write-Host "OpenCode will use your Claude subscription. To log in: start opencode in a project, run the"
-    Write-Host "'sbx exec -it <sandbox> claude auth login' command it prints in a second terminal, and finish"
-    Write-Host "in the browser. Later OpenCode sandboxes reuse that login."
-}
+Write-Step 'Left to do:'
+foreach ($c in $Left) { Write-Host "    Run: $c" }
+Write-Host "    Open a new PowerShell 7 window (pwsh), cd into a project and run $first.$login"
+if ($subscription) { Write-Host '    Log in to Claude for OpenCode: README, "Claude subscription in OpenCode"' }

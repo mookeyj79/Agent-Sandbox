@@ -31,9 +31,10 @@ ROWS
 removals() { sbx_calls | grep '^template rm' || true; }
 
 @test "removes each unused image that isn't the newest of a recently started agent, and keeps the ones in use" {
+    _agent_sandbox_log_open test
     run _agent_sandbox_prune_images
     [ "$status" -eq 0 ]
-    [[ "$output" == *"removing 4 unused sandbox images"* ]]
+    [[ "$(launch_log)" == *"Removing 4 unused sandbox images"* ]]
     [ "$(removals)" = $'template rm --force --no-input 55dabccee96c\ntemplate rm --force --no-input 01b847e74f7a\ntemplate rm --force --no-input bbbb33334444\ntemplate rm --force --no-input cccc55556666' ]
 }
 
@@ -102,7 +103,7 @@ removals() { sbx_calls | grep '^template rm' || true; }
     echo fail > "$FAKE_SBX_DIR/image-55dabccee96c"
     run _agent_sandbox_prune_images
     [ "$status" -eq 0 ]
-    [[ "$output" == *"couldn't remove image 55dabccee96c. To try now: sbx template rm 55dabccee96c"* ]]
+    [[ "$output" == *"Couldn't remove image 55dabccee96c. To try now: sbx template rm 55dabccee96c"* ]]
     [[ "$(removals)" == *"01b847e74f7a"* ]]
 }
 
