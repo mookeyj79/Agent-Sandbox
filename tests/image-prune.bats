@@ -105,3 +105,15 @@ removals() { sbx_calls | grep '^template rm' || true; }
     [[ "$output" == *"couldn't remove image 55dabccee96c. To try now: sbx template rm 55dabccee96c"* ]]
     [[ "$(removals)" == *"01b847e74f7a"* ]]
 }
+
+@test "zsh: a start with no template yet cleans up and carries on" {
+    command -v zsh >/dev/null || skip "zsh isn't installed"
+    run zsh -fc "source '$REPO_ROOT/agent-sandbox.sh'; _agent_sandbox_mark_started claude; _agent_sandbox_prune_images && echo carried-on"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *carried-on* && "$output" != *"no matches found"* ]]
+    # and forgets an old agent's template, as in bash
+    mkdir -p "$XDG_DATA_HOME/agent-sandbox/templates"
+    : > "$XDG_DATA_HOME/agent-sandbox/templates/codex"; : > "$XDG_DATA_HOME/agent-sandbox/templates/claude"
+    zsh -fc "source '$REPO_ROOT/agent-sandbox.sh'; _agent_sandbox_prune_images" 2>/dev/null
+    [ ! -e "$XDG_DATA_HOME/agent-sandbox/templates/codex" ] && [ -e "$XDG_DATA_HOME/agent-sandbox/templates/claude" ]
+}

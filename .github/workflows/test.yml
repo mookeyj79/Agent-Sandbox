@@ -20,9 +20,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      # wl-clipboard: the clients in wayland-clipboard.bats.
+      # wl-clipboard: the clients in wayland-clipboard.bats. zsh: the tests of the wrapper in zsh.
       - name: Install bats
-        run: sudo apt-get update && sudo apt-get install -y bats wl-clipboard
+        run: sudo apt-get update && sudo apt-get install -y bats wl-clipboard zsh
       - uses: oven-sh/setup-bun@v2
       - name: bats
         run: tests/check.sh test
