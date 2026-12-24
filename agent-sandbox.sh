@@ -639,12 +639,13 @@ $ids
 EOT
         fi
         # A template whose agent isn't recent was just removed, or soon will be.
-        for agent in "$dir"/templates/*; do
-            [ -f "$agent" ] || continue
+        # find, not a glob: with no template yet, zsh stops at a pattern that matches nothing.
+        while IFS= read -r agent; do
             agent="${agent##*/}"
-            case "$agent" in *.*) continue ;; esac
-            case " $recent " in *" $agent "*) ;; *) rm -f "$dir/templates/$agent" ;; esac
-        done
+            case " $recent " in *" $agent "*) ;; *) rm -f "$dir/templates/${agent:-.none}" ;; esac
+        done <<EOT
+$(find "$dir/templates" -type f ! -name '*.*' 2>/dev/null)
+EOT
     fi
     rm -f "$lock"
 }
