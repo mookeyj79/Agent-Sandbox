@@ -53,9 +53,85 @@
 # Git Bash note: run it inside Windows Terminal (the old mintty window has no real console).
 
 _AGENT_SANDBOX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
-# Prefix for the lines users paste back when something goes wrong. _agent_sandbox_main adds
-# the wrapper's commit, so a stale checkout shows at a glance.
-_AGENT_SANDBOX_TAG="agent-sandbox"
+
+# ---- Messages and the log -------------------------------------------------------------------
+# Every line starts with a marker: [*] progress, [!] worth knowing, [X] failed, [D] detail, which
+# is on screen only with AGENT_SANDBOX_DEBUG=1 (a flag would be the agent's). Only the marker has
+# a color, one of the terminal's own sixteen; without a terminal, or with NO_COLOR, there is none.
+# All of it, and what the commands behind it print, goes to launch.log in
+# ${XDG_STATE_HOME:-~/.local/state}/agent-sandbox (docs/adr/0006). Everything goes to stderr: stdout
+# is the agent's.
+_AGENT_SANDBOX_LOG="${_AGENT_SANDBOX_LOG:-}"   # install.sh passes its own on
+_AGENT_SANDBOX_LINE=""                         # a line on screen that waits for its result
+
+_agent_sandbox_log() { [ -z "$_AGENT_SANDBOX_LOG" ] || printf '%s\n' "$*" 2>/dev/null >> "$_AGENT_SANDBOX_LOG" || :; }
+
+# Start this run's part of launch.log, under a header with the wrapper's commit, so a stale
+# checkout shows. At 5 MB the log becomes launch.log.1; .1 to .5 are kept. Windows can share it.
+_agent_sandbox_log_open() {
+    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/agent-sandbox" log size n
+    log="$dir/launch.log"
+    _AGENT_SANDBOX_LOG=""
+    { mkdir -p "$dir" && chmod 700 "$dir" && (umask 077; : >> "$log"); } 2>/dev/null || return 0
+    size=$(wc -c < "$log" | tr -d ' ')
+    if [ "$size" -ge "${_AGENT_SANDBOX_LOG_MAX:-5242880}" ]; then
+        for n in 4 3 2 1; do
+            [ ! -e "$log.$n" ] || mv -f "$log.$n" "$log.$((n + 1))" 2>/dev/null
+        done
+        mv -f "$log" "$log.1" 2>/dev/null
+        (umask 077; : >> "$log") 2>/dev/null
+    fi
+    _AGENT_SANDBOX_LOG="$log"
+    _agent_sandbox_log ""
+    _agent_sandbox_log "=== $(date '+%Y-%m-%d %H:%M:%S') agent-sandbox ($(git -C "$_AGENT_SANDBOX_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)): $* ==="
+}
+
+# _agent_sandbox_mark <color number> <sign>: the marker, colored when stderr is a terminal
+_agent_sandbox_mark() {
+    if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then printf '\033[%sm[%s]\033[0m ' "$1" "$2" >&2; else printf '[%s] ' "$2" >&2; fi
+}
+_agent_sandbox_message() {
+    _agent_sandbox_log "[$2] $3"
+    [ -z "$_AGENT_SANDBOX_LINE" ] || printf '\r\033[K' >&2
+    _AGENT_SANDBOX_LINE=""
+    _agent_sandbox_mark "$1" "$2"
+    printf '%s\n' "$3" >&2
+}
+_agent_sandbox_say() { _agent_sandbox_message 32 '*' "$*"; }
+_agent_sandbox_warn() { _agent_sandbox_message 33 '!' "$*"; }
+_agent_sandbox_fail() { _agent_sandbox_message 31 X "$*"; }
+_agent_sandbox_detail() {
+    if [ "${AGENT_SANDBOX_DEBUG-}" = 1 ]; then _agent_sandbox_message 36 D "$*"; else _agent_sandbox_log "[D] $*"; fi
+}
+
+# What a command printed: all of it to the log ...
+_agent_sandbox_output() {
+    [ -n "$1" ] || return 0
+    _agent_sandbox_log "$(printf '%s\n' "$1" | sed 's/^/    /')"
+    [ "${AGENT_SANDBOX_DEBUG-}" != 1 ] || printf '%s\n' "$1" | sed 's/^/    /' >&2
+}
+# ... and, after the [X] or [!] line of one that failed, its last 10 lines on screen too.
+_agent_sandbox_why() {
+    [ -z "$1" ] || printf '%s\n' "$1" | tail -n 10 | sed 's/^/    /' >&2
+    [ -z "$_AGENT_SANDBOX_LOG" ] || printf '    Log: %s\n' "$_AGENT_SANDBOX_LOG" >&2
+    _agent_sandbox_log "$(printf '%s\n' "$1" | sed 's/^/    /')"
+}
+
+# What sandbox/setup.sh reports on stderr, line by line as it comes: its marked lines become ours.
+# Anything else is a command's own output, for the log and for file $1.
+_agent_sandbox_relay() {
+    local line
+    while IFS= read -r line; do
+        line="${line%$'\r'}"
+        case "$line" in
+            "[*] "*) _agent_sandbox_say "${line#"[*] "}" ;;
+            "[!] "*) _agent_sandbox_warn "${line#"[!] "}" ;;
+            "[X] "*) _agent_sandbox_fail "${line#"[X] "}" ;;
+            "[D] "*) _agent_sandbox_detail "${line#"[D] "}" ;;
+            *) printf '%s\n' "$line" >> "$1"; _agent_sandbox_output "$line" ;;
+        esac
+    done
+}
 
 # ---- Agent table --------------------------------------------------------------------------
 # Every agent the wrapper can run, by sbx agent id: its host binary (alternatives split by "|",
@@ -143,7 +219,7 @@ _agent_sandbox_size_args() {
     local cpus="${AGENT_SANDBOX_CPUS-4}" mem="${AGENT_SANDBOX_MEMORY-4g}" host
     case "$cpus" in
         ""|unset) ;;
-        *[!0-9]*|0*) echo "$_AGENT_SANDBOX_TAG: WARNING: AGENT_SANDBOX_CPUS=$cpus isn't a whole number of CPUs, so sbx picks the sandbox's CPUs" >&2 ;;
+        *[!0-9]*|0*) _agent_sandbox_warn "AGENT_SANDBOX_CPUS=$cpus isn't a whole number of CPUs, so sbx picks the sandbox's CPUs" ;;
         *)  host="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null)"
             [[ "$host" =~ ^[1-9][0-9]*$ ]] && [ "$cpus" -gt "$host" ] && cpus="$host"
             printf -- '--cpus\n%s\n' "$cpus" ;;
@@ -151,7 +227,7 @@ _agent_sandbox_size_args() {
     case "$mem" in
         ""|unset) ;;
         *)  if [[ "$mem" =~ ^[1-9][0-9]*[mMgG]$ ]]; then printf -- '--memory\n%s\n' "$mem"
-            else echo "$_AGENT_SANDBOX_TAG: WARNING: AGENT_SANDBOX_MEMORY=$mem isn't a size like 4g or 6144m, so sbx picks the sandbox's memory" >&2
+            else _agent_sandbox_warn "AGENT_SANDBOX_MEMORY=$mem isn't a size like 4g or 6144m, so sbx picks the sandbox's memory"
             fi ;;
     esac
 }
@@ -268,19 +344,19 @@ _agent_sandbox_setting() {
 # the agent's settings. Fails, having said why, if any step did; the agent shouldn't start in a
 # half-prepared sandbox.
 _agent_sandbox_prepare() {
-    local name="$1" id store row v
+    local name="$1" id store row v out
     id="$(_agent_sandbox_agent_of "$name")"
     store="$(_agent_sandbox_store_of "$name")"
     mkdir -p "$store"
     # sandbox/ first: copied to a path that doesn't exist yet, it lands as the folder itself.
     if ! sbx cp "$(_agent_sandbox_hostpath "$_AGENT_SANDBOX_DIR/sandbox")" "$name:$_AGENT_SANDBOX_STAGE" >/dev/null 2>&1 ||
        ! sbx cp "$(_agent_sandbox_hostpath "$store")" "$name:$_AGENT_SANDBOX_STAGE/history" >/dev/null 2>&1; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't copy setup files and history into $name, so $id wasn't started. Run it again to retry." >&2
+        _agent_sandbox_fail "Couldn't copy setup files and history into $name, so $id wasn't started. Run it again to retry."
         return 1
     fi
     row="$(_agent_sandbox_agent "$id")"
     if [ "$(printf '%s' "$row" | cut -f3)" = copy ] && ! _agent_sandbox_copy_skills "$name"; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't copy the host's skills into $name, so $id wasn't started. Run it again to retry; to see why, run: sbx skills ls" >&2
+        _agent_sandbox_fail "Couldn't copy the host's skills into $name, so $id wasn't started. Run it again to retry; to see why, run: sbx skills ls"
         return 1
     fi
     local settings=()
@@ -291,13 +367,22 @@ _agent_sandbox_prepare() {
     # The project's path on the host, so setup can name its folder of host Claude sessions.
     settings+=("HOST_DIR=$(_agent_sandbox_here)")
     _agent_sandbox_subscription_in "$name" "$id"
-    # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
-    local said rc
-    said="$(sbx exec "$name" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" ${settings[@]+"${settings[@]}"})"
-    rc=$?
-    _agent_sandbox_setup_said "$name" "$said"
+    # setup.sh reports progress on stderr; its stdout is for requests to the wrapper. fd 3 carries
+    # that around the relay, with setup's exit status as its last line.
+    local said rc raw
+    raw="$(mktemp)" || return 1
+    said="$({
+        { sbx exec "$name" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" ${settings[@]+"${settings[@]}"}; echo "exit-status $?"; } \
+            2>&1 >&3 | _agent_sandbox_relay "$raw"
+    } 3>&1)"
+    rc="${said##*exit-status }"
+    said="${said%exit-status *}"
+    _agent_sandbox_setup_said "$name" "${said%$'\n'}"
+    out="$(cat "$raw")"
+    rm -f "$raw"
     if [ "$rc" -ne 0 ]; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: setting up $name failed (see above), so $id wasn't started. Run it again to retry." >&2
+        _agent_sandbox_fail "Setting up $name failed, so $id wasn't started. Run it again to retry."
+        _agent_sandbox_why "$out"
         return 1
     fi
 }
@@ -342,7 +427,7 @@ _agent_sandbox_setup_said() {
     while IFS= read -r line; do
         case "$line" in
             claude-login-needed)
-                echo "$_AGENT_SANDBOX_TAG: WARNING: Claude isn't logged in in $1, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $1 claude auth login" >&2 ;;
+                _agent_sandbox_warn "Claude isn't logged in in $1, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $1 claude auth login" ;;
             agent-updated) agent_updated=1 ;;
             *) printf '%s\n' "$line" ;;
         esac
@@ -369,7 +454,7 @@ _agent_sandbox_subscription_in() {
     dir="$(_agent_sandbox_subscription_dir)"
     [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ] || return 0
     sbx cp "$(_agent_sandbox_hostpath "$dir")" "$1:$_AGENT_SANDBOX_STAGE/claude-subscription" >/dev/null 2>&1 ||
-        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't copy the saved Claude login into $1; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)." >&2
+        _agent_sandbox_warn "Couldn't copy the saved Claude login into $1; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)."
 }
 
 # When the access token in Claude credentials file $1 expires (0 if unknown), which says which of
@@ -400,7 +485,7 @@ _agent_sandbox_subscription_out() {
          { cp "$keep/.credentials.json" "$dir/.credentials.tmp" && mv -f "$dir/.credentials.tmp" "$dir/.credentials.json"; }; }; then
         :
     else
-        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't keep the Claude login from $1, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)." >&2
+        _agent_sandbox_warn "Couldn't keep the Claude login from $1, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)."
     fi
     rm -rf "$tmp"
 }
@@ -409,10 +494,12 @@ _agent_sandbox_subscription_out() {
 # staging out/ (sandbox/setup.sh --save), which is then merged into the store. Fails if the save
 # step or the copy did.
 _agent_sandbox_save_history() {
-    local sandbox="$1" id store tmp failed=0
+    local sandbox="$1" id store tmp out failed=0
     id="$(_agent_sandbox_agent_of "$sandbox")" || return 1
     store="$(_agent_sandbox_store_of "$sandbox")"
-    sbx exec "$sandbox" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" --save </dev/null >/dev/null 2>&1 || return 1
+    out="$(sbx exec "$sandbox" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --agent "$id" --save </dev/null 2>&1)" || failed=1
+    _agent_sandbox_output "$out"
+    [ "$failed" = 0 ] || return 1
     tmp="$(mktemp -d)" || return 1
     if sbx cp "$sandbox:$_AGENT_SANDBOX_STAGE/out" "$(_agent_sandbox_hostpath "$tmp")/out" >/dev/null 2>&1 && [ -d "$tmp/out" ]; then
         mkdir -p "$store" && cp -R "$tmp/out/." "$store/" || failed=1
@@ -431,9 +518,20 @@ _agent_sandbox_close() {
         sbx rm --force "$1" >/dev/null 2>&1
     else
         sbx stop "$1" >/dev/null 2>&1
-        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't save history from $1, so the sandbox was kept. The next launch will retry. To give up on it and delete it: sbx rm --force $1" >&2
+        _agent_sandbox_warn "Couldn't save history from $1, so the sandbox was kept. The next launch will retry. To give up on it and delete it: sbx rm --force $1"
         return 1
     fi
+}
+
+# Close sandbox $1 as its agent ends, on one line: "Saving history...done."
+_agent_sandbox_finish() {
+    if [ -t 2 ] && [ "${AGENT_SANDBOX_DEBUG-}" != 1 ]; then
+        _agent_sandbox_mark 32 '*'
+        printf 'Saving history...' >&2
+        _AGENT_SANDBOX_LINE=1
+    fi
+    _agent_sandbox_close "$1" || return   # it said why
+    _agent_sandbox_say "Saving history...done."
 }
 
 # Sweep: close sandboxes left behind (window closed, crash).
@@ -449,13 +547,13 @@ _agent_sandbox_sweep() {
     list=$(sbx ls 2>/dev/null)
     printf '%s\n' "$list" | awk '$3 == "stopped" || $4 == "stopped" { print $1 }' | while read -r name; do
         _agent_sandbox_agent_of "$name" >/dev/null || continue
-        echo "agent-sandbox: cleaning up leftover sandbox $name" >&2
+        _agent_sandbox_say "Cleaning up leftover sandbox $name"
         _agent_sandbox_close "$name" || :   # kept and reported; retried next run
     done
     printf '%s\n' "$list" | awk '$1 ~ /^agent-sandbox-template-./ { print $1 }' | while read -r name; do
         lock="$(_agent_sandbox_template_dir)/${name#agent-sandbox-template-}.lock"
         [ -f "$lock" ] && [ -z "$(find "$lock" -mmin +60 2>/dev/null)" ] && continue
-        echo "agent-sandbox: removing leftover template build sandbox $name" >&2
+        _agent_sandbox_detail "Removing leftover template build sandbox $name"
         sbx rm --force "$name" >/dev/null 2>&1 || :
     done
 }
@@ -505,26 +603,27 @@ _agent_sandbox_self_update() {
 
     # Before the fetch, so a network that's down costs one timeout a day, not one a run.
     date > "$stamp"
+    _agent_sandbox_log_open self-update
     if ! _agent_sandbox_with_limit "$limit" env GIT_TERMINAL_PROMPT=0 \
             git -C "$dir" fetch --quiet origin </dev/null >/dev/null 2>&1; then
-        echo "$_AGENT_SANDBOX_TAG: couldn't check for updates to $dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$dir' pull --ff-only" >&2
+        _agent_sandbox_warn "Couldn't check for updates to $dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$dir' pull --ff-only"
         return 1
     fi
     n=$(git -C "$dir" rev-list --count "HEAD..$upstream" 2>/dev/null) || return 1
     [ "$n" -gt 0 ] || return 1
     if [ "$(git -C "$dir" rev-list --count "$upstream..HEAD")" -gt 0 ] ||
         ! git -C "$dir" diff --quiet HEAD -- 2>/dev/null; then
-        echo "$_AGENT_SANDBOX_TAG: updates available, but $dir has local changes or commits, so it was left as it is. To update when ready: git -C '$dir' pull" >&2
+        _agent_sandbox_warn "Updates available, but $dir has local changes or commits, so it was left as it is. To update when ready: git -C '$dir' pull"
         return 1
     fi
     old=$(git -C "$dir" rev-parse --short HEAD)
     if ! git -C "$dir" merge --ff-only --quiet "$upstream" </dev/null >/dev/null 2>&1; then
-        echo "$_AGENT_SANDBOX_TAG: updates available, but couldn't fast-forward $dir, so it was left as it is. To update by hand: git -C '$dir' pull --ff-only" >&2
+        _agent_sandbox_warn "Updates available, but couldn't fast-forward $dir, so it was left as it is. To update by hand: git -C '$dir' pull --ff-only"
         return 1
     fi
     new=$(git -C "$dir" rev-parse --short HEAD)
     [ "$n" -eq 1 ] && n="1 commit" || n="$n commits"
-    echo "agent-sandbox: updated $old -> $new ($n)" >&2
+    _agent_sandbox_say "Updated Agent-Sandbox $old -> $new ($n)"
 }
 
 # Self-update this clone, and when it moved, load the new wrapper into this shell. Returns 0 when
@@ -588,9 +687,9 @@ _agent_sandbox_add_skill() {
     if [ "$rc" -eq 0 ] || [[ "$out" == *"prompts are disabled by --no-input"* ]]; then
         echo "$what" >> "$added"
     else
-        [ "$rc" -eq 143 ] && echo "$_AGENT_SANDBOX_TAG: installing skill $what took over ${limit}s, skipped." >&2
-        [ -n "$out" ] && echo "$out" >&2
-        echo "$_AGENT_SANDBOX_TAG: couldn't install skill $what, will retry next run. To try now: sbx skills add $*" >&2
+        [ "$rc" -eq 143 ] && _agent_sandbox_warn "Installing skill $what took over ${limit}s, skipped."
+        _agent_sandbox_warn "Couldn't install skill $what, will retry next run. To try now: sbx skills add $*"
+        _agent_sandbox_why "$out"
     fi
 }
 
@@ -630,10 +729,10 @@ _agent_sandbox_prune_images() {
         ids=$(printf '%s\n' "$df" | _agent_sandbox_unused_images "$recent")
         if [ -n "$ids" ]; then
             n=$(printf '%s\n' "$ids" | wc -l | tr -d ' ')
-            echo "$_AGENT_SANDBOX_TAG: removing $n unused sandbox images" >&2
+            _agent_sandbox_detail "Removing $n unused sandbox images"
             while IFS= read -r id; do
                 sbx template rm --force --no-input "$id" </dev/null >/dev/null 2>&1 ||
-                    echo "$_AGENT_SANDBOX_TAG: couldn't remove image $id. To try now: sbx template rm $id" >&2
+                    _agent_sandbox_warn "Couldn't remove image $id. To try now: sbx template rm $id"
             done <<EOT
 $ids
 EOT
@@ -755,7 +854,7 @@ _agent_sandbox_template_warning() {
     local f
     f="$(_agent_sandbox_template_dir)/$1.warning"
     [ -f "$f" ] || return 0
-    cat "$f" >&2
+    _agent_sandbox_warn "$(cat "$f")"
     rm -f "$f"
 }
 
@@ -815,7 +914,7 @@ _agent_sandbox_template_build() {
         rm -f "$dir/$id.warning"
         _agent_sandbox_template_prune "$id" "$tag"
     else
-        echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't build $id's template ($why failed), so $id sandboxes still install their tooling at each start. The next $id start tries again." > "$dir/$id.warning"
+        echo "Couldn't build $id's template ($why failed), so $id sandboxes still install their tooling at each start. The next $id start tries again." > "$dir/$id.warning"
     fi
     rm -f "$dir/$id.lock"
     return 0
@@ -842,10 +941,10 @@ _agent_sandbox_template_prune() {
 
 _agent_sandbox_main() {
     export MSYS_NO_PATHCONV=1   # Git Bash: don't rewrite "name:/tmp/..." arguments
-    _AGENT_SANDBOX_TAG="agent-sandbox ($(git -C "$_AGENT_SANDBOX_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown))"
     local id="$1"
     shift
 
+    _agent_sandbox_log_open "--agent $id"
     _agent_sandbox_sync_skills
     _agent_sandbox_sweep
     # Before the create, so a cleanup in another window keeps this agent's images.
@@ -867,7 +966,7 @@ _agent_sandbox_main() {
             mounts+=("$(_agent_sandbox_hostpath "$HOME/.claude/projects"):/claude-history-host:ro")
     fi
 
-    echo "$_AGENT_SANDBOX_TAG: starting $name" >&2
+    _agent_sandbox_say "Starting $name..."
     local size=() line
     while IFS= read -r line; do size+=("$line"); done < <(_agent_sandbox_size_args)
     _agent_sandbox_template_warning "$id"
@@ -890,7 +989,7 @@ _agent_sandbox_main() {
         else
             # A workspace sbx refuses fails the kit's create too, which says why.
             [[ "$out" == *"overlaps Sandboxes configuration"* ]] ||
-            echo "$_AGENT_SANDBOX_TAG: WARNING: couldn't create $name from template $tag, so it starts from $id's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(_agent_sandbox_sbx_said "$out")" >&2
+            _agent_sandbox_warn "Couldn't create $name from template $tag, so it starts from $id's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(_agent_sandbox_sbx_said "$out")"
             sbx rm --force "$name" >/dev/null 2>&1
             tag=""
         fi
@@ -898,23 +997,25 @@ _agent_sandbox_main() {
     if [ -z "$tag" ] && ! out="$(sbx create --no-input "${size[@]}" --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
         # sbx refuses a workspace that holds its own state: the home folder or anything above it.
         if [[ "$out" == *"overlaps Sandboxes configuration"* ]]; then
-            echo "$_AGENT_SANDBOX_TAG: ERROR: $here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $id from a project folder, or $id-local to run it on the host." >&2
+            _agent_sandbox_fail "$here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $id from a project folder, or $id-local to run it on the host."
             return 1
         fi
         # Earlier sessions are a convenience: a bad mount shouldn't stop the agent from starting.
-        [ "${#mounts[@]}" -gt 0 ] || { echo "$out" >&2; return 1; }
-        echo "$_AGENT_SANDBOX_TAG: couldn't mount earlier sessions, starting without them: $out" >&2
-        echo "$_AGENT_SANDBOX_TAG: WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version" >&2
+        [ "${#mounts[@]}" -gt 0 ] || { _agent_sandbox_fail "Couldn't create $name"; _agent_sandbox_why "$out"; return 1; }
+        _agent_sandbox_warn "Couldn't mount earlier sessions, starting without them: $out"
+        _agent_sandbox_warn "These mounts need sbx 0.51.0 or newer. Check with: sbx version"
         sbx rm --force "$name" >/dev/null 2>&1
         if ! out="$(sbx create --no-input "${size[@]}" --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" 2>&1)"; then
-            echo "$out" >&2
+            _agent_sandbox_fail "Couldn't create $name"
+            _agent_sandbox_why "$out"
             return 1
         fi
     fi
+    _agent_sandbox_output "$out"
     [ -n "$tag" ] || rebuild_kit="$(_agent_sandbox_kit_of "$out")"
 
     # shellcheck disable=SC2064  # expand $name now: it's local and gone by the time the trap runs
-    trap "echo 'agent-sandbox: saving history and removing $name' >&2; _agent_sandbox_close '$name'" EXIT
+    trap "_agent_sandbox_finish '$name'" EXIT
     trap 'exit 130' INT TERM HUP
 
     _agent_sandbox_prune_images
@@ -947,20 +1048,21 @@ _agent_sandbox_chosen() {
 # a request made later still asks, and one a deny rule blocks never waits here.
 _agent_sandbox_allow_network() {
     local only="${1-}" out rows id box title failed=0
+    _agent_sandbox_log_open "--allow-all-network${only:+ $only}"
     if ! out="$(sbx policy approval ls --no-input 2>&1 </dev/null)"; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't list the waiting requests; retry with: sbx policy approval ls. sbx said: $out" >&2
+        _agent_sandbox_fail "Couldn't list the waiting requests; retry with: sbx policy approval ls. sbx said: $out"
         return 1
     fi
     rows="$(printf '%s\n' "$out" | awk -v box="$only" '$1 ~ /^network:/ && (box == "" || $2 == box) { print $1 "\t" $2 "\t" $3 }')"
     if [ -z "$rows" ]; then
-        echo "agent-sandbox: no network requests are waiting for approval${only:+ in $only}"
+        _agent_sandbox_say "No network requests are waiting for approval${only:+ in $only}"
         return 0
     fi
     while IFS=$'\t' read -r id box title; do
         if out="$(sbx policy approval respond "$id" --option allow --no-input 2>&1 </dev/null)"; then
-            echo "agent-sandbox: allowed $title in $box"
+            _agent_sandbox_say "Allowed $title in $box"
         else
-            echo "$_AGENT_SANDBOX_TAG: ERROR: couldn't allow $title in $box; retry with: sbx policy approval respond $id --option allow. sbx said: $out" >&2
+            _agent_sandbox_fail "Couldn't allow $title in $box; retry with: sbx policy approval respond $id --option allow. sbx said: $out"
             failed=1
         fi
     done <<EOF
@@ -981,11 +1083,11 @@ agent-sandbox() {
     if [ "${1-}" = --allow-all-network ]; then
         case "${2-}" in -*) set -- "$1" "$2" extra ;; esac   # a flag isn't a sandbox name
         if [ $# -gt 2 ]; then
-            echo "$_AGENT_SANDBOX_TAG: ERROR: --allow-all-network takes at most a sandbox name, and can't be combined with --agent. Run: agent-sandbox --allow-all-network [sandbox]" >&2
+            _agent_sandbox_fail "--allow-all-network takes at most a sandbox name, and can't be combined with --agent. Run: agent-sandbox --allow-all-network [sandbox]"
             return 2
         fi
         if ! command -v sbx >/dev/null 2>&1; then
-            echo "$_AGENT_SANDBOX_TAG: ERROR: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/" >&2
+            _agent_sandbox_fail "'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/"
             return 127
         fi
         _agent_sandbox_allow_network "${2-}"
@@ -994,11 +1096,11 @@ agent-sandbox() {
     if [ "${1-}" != --agent ]; then
         for a in "$@"; do
             [ "$a" = --agent ] || continue
-            echo "$_AGENT_SANDBOX_TAG: ERROR: '$1' before --agent is reserved for wrapper flags, and that isn't one. Put --agent first: agent-sandbox --agent <id> [args...]" >&2
+            _agent_sandbox_fail "'$1' before --agent is reserved for wrapper flags, and that isn't one. Put --agent first: agent-sandbox --agent <id> [args...]"
             return 2
         done
         {
-            echo "$_AGENT_SANDBOX_TAG: ERROR: missing --agent. Run: agent-sandbox --agent <id> [args...]"
+            _agent_sandbox_fail "Missing --agent. Run: agent-sandbox --agent <id> [args...]"
             echo "Agents (* = chosen, with their own <id> command):"
             for id in $(_agent_sandbox_agent_ids); do
                 if _agent_sandbox_chosen "$id"; then echo "  * $id"; else echo "    $id"; fi
@@ -1008,12 +1110,12 @@ agent-sandbox() {
     fi
     id="${2-}"
     if [ -z "$id" ] || ! _agent_sandbox_agent "$id" >/dev/null; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: unknown agent '$id'. Valid ids: $ids" >&2
+        _agent_sandbox_fail "Unknown agent '$id'. Valid ids: $ids"
         return 2
     fi
     shift 2
     if ! command -v sbx >/dev/null 2>&1; then
-        echo "$_AGENT_SANDBOX_TAG: ERROR: 'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/ (or use: $id-local)" >&2
+        _agent_sandbox_fail "'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/ (or use: $id-local)"
         return 127
     fi
     # Subshell so the cleanup trap fires on exit / Ctrl+C without touching your shell.

@@ -48,11 +48,81 @@
 #   $env:AGENT_SANDBOX_NO_UPDATE = '1'   turn it off
 
 $script:AgentSandboxDir   = $PSScriptRoot
-# Prefix for the lines users paste back when something goes wrong. Each launch adds the
-# wrapper's commit, so a stale checkout shows at a glance.
-$script:AgentSandboxTag   = 'agent-sandbox'
 # The history store: one folder per agent and project, history\<agent>\<key>.
 $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'history'
+
+# ---- Messages and the log -------------------------------------------------------------------
+# Every line starts with a marker: [*] progress, [!] worth knowing, [X] failed, [D] detail, which
+# is on screen only with $env:AGENT_SANDBOX_DEBUG = '1' (a flag would be the agent's). Only the
+# marker has a color, one of the terminal's own sixteen; with NO_COLOR there is none. All of it,
+# and what the commands behind it print, goes to %LOCALAPPDATA%\agent-sandbox\launch.log
+# (docs/adr/0006).
+$script:AgentSandboxLog    = $env:_AGENT_SANDBOX_LOG   # install.ps1 passes its own on
+$script:AgentSandboxLogMax = 5MB
+$script:AgentSandboxLine   = $false                    # a line on screen waits for its result
+$script:AgentSandboxColors = @{ '*' = 'Green'; '!' = 'Yellow'; 'X' = 'Red'; 'D' = 'Cyan' }
+
+function Write-AgentSandboxLog {
+    param([string]$Text)
+    if (-not $script:AgentSandboxLog) { return }
+    try { [IO.File]::AppendAllText($script:AgentSandboxLog, "$Text$([Environment]::NewLine)") } catch { $null = $_ }
+}
+
+function Open-AgentSandboxLog {
+    # Start this run's part of launch.log, under a header with the wrapper's commit, so a stale
+    # checkout shows. At 5 MB the log becomes launch.log.1; .1 to .5 are kept. Windows can share it.
+    param([string]$What)
+    $dir = Join-Path $env:LOCALAPPDATA 'agent-sandbox'
+    $log = Join-Path $dir 'launch.log'
+    $script:AgentSandboxLog = $null
+    try {
+        New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null
+        if ((Test-Path $log) -and (Get-Item $log).Length -ge $script:AgentSandboxLogMax) {
+            foreach ($n in 4, 3, 2, 1) {
+                if (Test-Path "$log.$n") { Move-Item "$log.$n" "$log.$($n + 1)" -Force -ErrorAction SilentlyContinue }
+            }
+            Move-Item $log "$log.1" -Force -ErrorAction SilentlyContinue
+        }
+        [IO.File]::AppendAllText($log, '')
+        $script:AgentSandboxLog = $log
+    } catch { return }
+    $rev = $null
+    if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
+        $rev = & git -C $script:AgentSandboxDir rev-parse --short HEAD 2>$null
+    }
+    if (-not $rev) { $rev = 'unknown' }
+    Write-AgentSandboxLog ''
+    Write-AgentSandboxLog "=== $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') agent-sandbox ($rev): $What ==="
+}
+
+function Write-AgentSandboxMarker {
+    param([string]$Sign)
+    if ($env:NO_COLOR) { Write-Host "[$Sign]" -NoNewline }
+    else { Write-Host "[$Sign]" -NoNewline -ForegroundColor $script:AgentSandboxColors[$Sign] }
+}
+
+function Write-AgentSandboxMessage {
+    param([string]$Sign, [string]$Text)
+    if ($Sign -eq 'D' -and $env:AGENT_SANDBOX_DEBUG -ne '1') { Write-AgentSandboxLog "[D] $Text"; return }
+    Write-AgentSandboxLog "[$Sign] $Text"
+    if ($script:AgentSandboxLine) { Write-Host "`r$(' ' * 30)`r" -NoNewline }
+    $script:AgentSandboxLine = $false
+    Write-AgentSandboxMarker $Sign
+    Write-Host " $Text"
+}
+
+function Write-AgentSandboxOutput {
+    # What a command printed, for the log. With -Failed, after the [X] or [!] line of one that
+    # failed, its last 10 lines go on screen too.
+    param([object[]]$Lines, [switch]$Failed)
+    $text = @($Lines | ForEach-Object { "$_" -split "`r?`n" } | Where-Object { "$_".Trim() } | ForEach-Object { "    $_" })
+    if ($text) { Write-AgentSandboxLog ($text -join [Environment]::NewLine) }
+    if ($Failed) {
+        $text | Select-Object -Last 10 | ForEach-Object { Write-Host $_ }
+        if ($script:AgentSandboxLog) { Write-Host "    Log: $($script:AgentSandboxLog)" }
+    }
+    elseif ($env:AGENT_SANDBOX_DEBUG -eq '1') { $text | ForEach-Object { Write-Host $_ } }
+}
 
 $script:AgentSandboxStateDir      = $HOME   # skill-sync markers; tests point this elsewhere
 $script:AgentSandboxSkillTimeoutSec = 120
@@ -159,11 +229,11 @@ function Invoke-AgentSandboxImagePrune {
         if (-not ($df -match 'Images space usage')) { return }
         $ids = @(Get-AgentSandboxUnusedImage $df $recent)
         if ($ids) {
-            Write-Host "$($script:AgentSandboxTag): removing $($ids.Count) unused sandbox images" -ForegroundColor DarkGray
+            Write-AgentSandboxMessage 'D' "Removing $($ids.Count) unused sandbox images"
             foreach ($id in $ids) {
                 & sbx template rm --force --no-input $id *> $null
                 if ($LASTEXITCODE -ne 0) {
-                    Write-Host "$($script:AgentSandboxTag): couldn't remove image $id. To try now: sbx template rm $id" -ForegroundColor Yellow
+                    Write-AgentSandboxMessage '!' "Couldn't remove image $id. To try now: sbx template rm $id"
                 }
             }
         }
@@ -247,7 +317,7 @@ function Add-AgentSandboxSkill {
             # Whole tree: sbx (or a .cmd shim) may have started children that hold the logs open.
             try { $p.Kill($true) } catch { $p | Stop-Process -Force -ErrorAction SilentlyContinue }
             $null = $p.WaitForExit(5000)
-            Write-Host "$($script:AgentSandboxTag): installing skill $What took over $($script:AgentSandboxSkillTimeoutSec)s, skipped." -ForegroundColor Yellow
+            Write-AgentSandboxMessage '!' "Installing skill $What took over $($script:AgentSandboxSkillTimeoutSec)s, skipped."
             $timedOut = $true
         } else {
             $timedOut = $false
@@ -256,8 +326,8 @@ function Add-AgentSandboxSkill {
         if (-not $timedOut -and ($p.ExitCode -eq 0 -or $out -match 'prompts are disabled by --no-input')) {
             Add-Content -Path $Added -Value $What
         } else {
-            if ($out) { Write-Host $out.TrimEnd() }
-            Write-Host "$($script:AgentSandboxTag): couldn't install skill $What, will retry next run. To try now: sbx skills add $($SbxArgs -join ' ')" -ForegroundColor Yellow
+            Write-AgentSandboxMessage '!' "Couldn't install skill $What, will retry next run. To try now: sbx skills add $($SbxArgs -join ' ')"
+            Write-AgentSandboxOutput @($out) -Failed
         }
     } finally {
         Remove-Item $in, $log, $err -ErrorAction SilentlyContinue
@@ -292,6 +362,7 @@ function Invoke-AgentSandboxSelfUpdate {
 
     # Before the fetch, so a network that's down costs one timeout a day, not one a run.
     Set-Content -Path $stamp -Value (Get-Date -Format o)
+    Open-AgentSandboxLog 'self-update'
     $limit = $script:AgentSandboxUpdateTimeoutSec
     $in  = New-TemporaryFile
     $log = New-TemporaryFile
@@ -314,7 +385,7 @@ function Invoke-AgentSandboxSelfUpdate {
         Remove-Item $in, $log, $err -ErrorAction SilentlyContinue
     }
     if (-not $fetched) {
-        Write-Host "$($script:AgentSandboxTag): couldn't check for updates to $Dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$Dir' pull --ff-only" -ForegroundColor Yellow
+        Write-AgentSandboxMessage '!' "Couldn't check for updates to $Dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$Dir' pull --ff-only"
         return $false
     }
     $n = [int](& $git -C $Dir rev-list --count "HEAD..$upstream" 2>$null)
@@ -322,18 +393,18 @@ function Invoke-AgentSandboxSelfUpdate {
     $ahead = [int](& $git -C $Dir rev-list --count "$upstream..HEAD" 2>$null)
     & $git -C $Dir diff --quiet HEAD -- 2>$null
     if ($ahead -gt 0 -or $LASTEXITCODE -ne 0) {
-        Write-Host "$($script:AgentSandboxTag): updates available, but $Dir has local changes or commits, so it was left as it is. To update when ready: git -C '$Dir' pull" -ForegroundColor Yellow
+        Write-AgentSandboxMessage '!' "Updates available, but $Dir has local changes or commits, so it was left as it is. To update when ready: git -C '$Dir' pull"
         return $false
     }
     $old = & $git -C $Dir rev-parse --short HEAD
     & $git -C $Dir merge --ff-only --quiet $upstream *> $null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "$($script:AgentSandboxTag): updates available, but couldn't fast-forward $Dir, so it was left as it is. To update by hand: git -C '$Dir' pull --ff-only" -ForegroundColor Yellow
+        Write-AgentSandboxMessage '!' "Updates available, but couldn't fast-forward $Dir, so it was left as it is. To update by hand: git -C '$Dir' pull --ff-only"
         return $false
     }
     $new = & $git -C $Dir rev-parse --short HEAD
     $commits = if ($n -eq 1) { '1 commit' } else { "$n commits" }
-    Write-Host "agent-sandbox: updated $old -> $new ($commits)" -ForegroundColor DarkGray
+    Write-AgentSandboxMessage '*' "Updated Agent-Sandbox $old -> $new ($commits)"
     return $true
 }
 
@@ -408,13 +479,13 @@ function Get-AgentSandboxSizeFlag {
             $flags += '--cpus', "$n"
         }
         elseif (-not $Quiet) {
-            Write-Host "$($script:AgentSandboxTag): WARNING: AGENT_SANDBOX_CPUS=$cpus isn't a whole number of CPUs, so sbx picks the sandbox's CPUs" -ForegroundColor Yellow
+            Write-AgentSandboxMessage '!' "AGENT_SANDBOX_CPUS=$cpus isn't a whole number of CPUs, so sbx picks the sandbox's CPUs"
         }
     }
     if ($mem -ne 'unset') {
         if ($mem -match '^[1-9][0-9]*[mMgG]$') { $flags += '--memory', $mem }
         elseif (-not $Quiet) {
-            Write-Host "$($script:AgentSandboxTag): WARNING: AGENT_SANDBOX_MEMORY=$mem isn't a size like 4g or 6144m, so sbx picks the sandbox's memory" -ForegroundColor Yellow
+            Write-AgentSandboxMessage '!' "AGENT_SANDBOX_MEMORY=$mem isn't a size like 4g or 6144m, so sbx picks the sandbox's memory"
         }
     }
     return ,$flags
@@ -516,11 +587,11 @@ function Initialize-AgentSandbox {
         $ok = $LASTEXITCODE -eq 0
     }
     if (-not $ok) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: couldn't copy setup files and history into $Sandbox, so $id wasn't started. Run it again to retry." -ForegroundColor Red
+        Write-AgentSandboxMessage 'X' "Couldn't copy setup files and history into $Sandbox, so $id wasn't started. Run it again to retry."
         return $false
     }
     if ($script:AgentSandboxAgents[$id].Skills -eq 'copy' -and -not (Copy-AgentSandboxSkill $Sandbox)) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: couldn't copy the host's skills into $Sandbox, so $id wasn't started. Run it again to retry; to see why, run: sbx skills ls" -ForegroundColor Red
+        Write-AgentSandboxMessage 'X' "Couldn't copy the host's skills into $Sandbox, so $id wasn't started. Run it again to retry; to see why, run: sbx skills ls"
         return $false
     }
     $settings = @(foreach ($v in $script:AgentSandboxAgents[$id].Settings) { ConvertTo-AgentSandboxSetting $v })
@@ -532,11 +603,20 @@ function Initialize-AgentSandbox {
     $settings += "HOST_DIR=$(Get-AgentSandboxHere)"
     Copy-AgentSandboxSubscriptionIn $Sandbox $id
     # setup.sh reports progress on stderr; its stdout is for requests to the wrapper.
-    $said = @(& sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings)
+    # Its marked lines become ours as they come; anything else there is a command's own output.
+    $said = [Collections.Generic.List[string]]::new()
+    $raw = [Collections.Generic.List[string]]::new()
+    $ErrorActionPreference = 'Continue'   # a line on stderr isn't an error here
+    & sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id @settings 2>&1 | ForEach-Object {
+        if ($_ -isnot [Management.Automation.ErrorRecord]) { $said.Add("$_") }
+        elseif ("$_" -cmatch '^\[([*!XD])\] (.*)$') { Write-AgentSandboxMessage $Matches[1] $Matches[2] }
+        else { $raw.Add("$_"); Write-AgentSandboxOutput "$_" }
+    }
     $rc = $LASTEXITCODE
     Write-AgentSandboxSetupSaid $Sandbox $said
     if ($rc -ne 0) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: setting up $Sandbox failed (see above), so $id wasn't started. Run it again to retry." -ForegroundColor Red
+        Write-AgentSandboxMessage 'X' "Setting up $Sandbox failed, so $id wasn't started. Run it again to retry."
+        Write-AgentSandboxOutput $raw -Failed
         return $false
     }
     return $true
@@ -590,7 +670,7 @@ function Write-AgentSandboxSetupSaid {
     param([string]$Sandbox, [object[]]$Lines)
     foreach ($line in $Lines) {
         if ($line -ceq 'claude-login-needed') {
-            Write-Host "$($script:AgentSandboxTag): WARNING: Claude isn't logged in in $Sandbox, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $Sandbox claude auth login" -ForegroundColor Yellow
+            Write-AgentSandboxMessage '!' "Claude isn't logged in in $Sandbox, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $Sandbox claude auth login"
         } elseif ($line -ceq 'agent-updated') {
             $script:AgentSandboxAgentUpdated = $true
         } else {
@@ -622,7 +702,7 @@ function Copy-AgentSandboxSubscriptionIn {
     if (-not (Test-Path $dir -PathType Container) -or -not (Get-ChildItem -Force $dir)) { return }
     & sbx cp $dir "${Sandbox}:$($script:AgentSandboxStage)/claude-subscription" *> $null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "$($script:AgentSandboxTag): WARNING: couldn't copy the saved Claude login into $Sandbox; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)." -ForegroundColor Yellow
+        Write-AgentSandboxMessage '!' "Couldn't copy the saved Claude login into $Sandbox; starting anyway, and OpenCode's claude-agent may need a new login (the next start retries)."
     }
 }
 
@@ -663,7 +743,7 @@ function Save-AgentSandboxSubscription {
         } catch { $ok = $false }
     }
     if (-not $ok) {
-        Write-Host "$($script:AgentSandboxTag): WARNING: couldn't keep the Claude login from $Sandbox, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)." -ForegroundColor Yellow
+        Write-AgentSandboxMessage '!' "Couldn't keep the Claude login from $Sandbox, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)."
     }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -676,8 +756,11 @@ function Save-AgentSandboxHistory {
     $id = Get-AgentSandboxAgent $Sandbox
     if (-not $id) { return $false }
     $store = Get-AgentSandboxStore $Sandbox
-    & sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id --save *> $null
-    if ($LASTEXITCODE -ne 0) { return $false }
+    $ErrorActionPreference = 'Continue'   # a line on stderr isn't an error here
+    $said = @(& sbx exec $Sandbox bash "$($script:AgentSandboxStage)/setup.sh" --agent $id --save 2>&1)
+    $rc = $LASTEXITCODE
+    Write-AgentSandboxOutput $said
+    if ($rc -ne 0) { return $false }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) "agent-sandbox-$Sandbox"
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $tmp, $store | Out-Null
@@ -704,8 +787,19 @@ function Close-AgentSandbox {
         return $true
     }
     & sbx stop $Sandbox *> $null
-    Write-Host "$($script:AgentSandboxTag): WARNING: couldn't save history from $Sandbox, so the sandbox was kept. The next launch will retry. To give up on it and delete it: sbx rm --force $Sandbox" -ForegroundColor Yellow
+    Write-AgentSandboxMessage '!' "Couldn't save history from $Sandbox, so the sandbox was kept. The next launch will retry. To give up on it and delete it: sbx rm --force $Sandbox"
     return $false
+}
+
+function Complete-AgentSandbox {
+    # Close a sandbox as its agent ends, on one line: "Saving history...done."
+    param([string]$Sandbox)
+    if (-not [Console]::IsOutputRedirected -and $env:AGENT_SANDBOX_DEBUG -ne '1') {
+        Write-AgentSandboxMarker '*'
+        Write-Host ' Saving history...' -NoNewline
+        $script:AgentSandboxLine = $true
+    }
+    if (Close-AgentSandbox $Sandbox) { Write-AgentSandboxMessage '*' 'Saving history...done.' }   # else it said why
 }
 
 function Invoke-AgentSandboxSweep {
@@ -718,12 +812,12 @@ function Invoke-AgentSandboxSweep {
         if ($s.name -cmatch '^agent-sandbox-template-(.+)$') {
             $lock = Join-Path (Get-AgentSandboxTemplateDir) "$($Matches[1]).lock"
             if ((Test-Path $lock) -and (Get-Item $lock -Force).LastWriteTime -ge (Get-Date).AddHours(-1)) { continue }
-            Write-Host "agent-sandbox: removing leftover template build sandbox $($s.name)" -ForegroundColor DarkGray
+            Write-AgentSandboxMessage 'D' "Removing leftover template build sandbox $($s.name)"
             & sbx rm --force $s.name *> $null
             continue
         }
         if ($s.status -ne 'stopped' -or -not (Get-AgentSandboxAgent $s.name)) { continue }
-        Write-Host "agent-sandbox: cleaning up leftover sandbox $($s.name)" -ForegroundColor DarkGray
+        Write-AgentSandboxMessage '*' "Cleaning up leftover sandbox $($s.name)"
         $null = Close-AgentSandbox $s.name
     }
 }
@@ -784,7 +878,7 @@ function Write-AgentSandboxTemplateWarning {
     param([string]$Agent)
     $f = Join-Path (Get-AgentSandboxTemplateDir) "$Agent.warning"
     if (-not (Test-Path $f)) { return }
-    Write-Host "$(Get-Content -Raw $f)".Trim() -ForegroundColor Yellow
+    Write-AgentSandboxMessage '!' ("$(Get-Content -Raw $f)".Trim())
     Remove-Item $f -Force -ErrorAction SilentlyContinue
 }
 
@@ -797,7 +891,7 @@ function Invoke-AgentSandboxTemplateRebuild {
     if ($env:_AGENT_SANDBOX_TEMPLATE_MODE -eq 'sync') { Invoke-AgentSandboxTemplateBuild $Agent $Kit; return }
     $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
     $cmd = ". $(& $q (Join-Path $script:AgentSandboxDir 'agent-sandbox.ps1')); " +
-           "`$script:AgentSandboxTag = $(& $q $script:AgentSandboxTag); Invoke-AgentSandboxTemplateBuild $(& $q $Agent) $(& $q $Kit)"
+           "Invoke-AgentSandboxTemplateBuild $(& $q $Agent) $(& $q $Kit)"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
     Start-Process (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -WindowStyle Hidden
 }
@@ -856,7 +950,7 @@ function Invoke-AgentSandboxTemplateBuild {
             Invoke-AgentSandboxTemplatePrune $Agent $tag
         }
         else {
-            Set-Content -Path (Join-Path $dir "$Agent.warning") -Value "$($script:AgentSandboxTag): WARNING: couldn't build $Agent's template ($why failed), so $Agent sandboxes still install their tooling at each start. The next $Agent start tries again."
+            Set-Content -Path (Join-Path $dir "$Agent.warning") -Value "Couldn't build $Agent's template ($why failed), so $Agent sandboxes still install their tooling at each start. The next $Agent start tries again."
         }
     }
     finally {
@@ -899,10 +993,10 @@ function Test-AgentSandboxChosen {
 }
 
 function Write-AgentSandboxUsageError {
-    # One of agent-sandbox's usage errors: an error record with the tag, and $LASTEXITCODE 2.
+    # One of agent-sandbox's usage errors: an error record, and $LASTEXITCODE 2.
     param([string]$Message)
     $global:LASTEXITCODE = 2
-    Write-Error -Message "$($script:AgentSandboxTag): ERROR: $Message" -Category InvalidArgument
+    Write-Error -Message "[X] $Message" -Category InvalidArgument
 }
 
 function Invoke-AgentSandboxNetworkApproval {
@@ -911,10 +1005,11 @@ function Invoke-AgentSandboxNetworkApproval {
     # destination and sandbox; a request made later still asks, and one a deny rule blocks never
     # waits here. $LASTEXITCODE is 1 when the list or any approval failed.
     param([string]$Only)
+    Open-AgentSandboxLog ("--allow-all-network $Only".TrimEnd())
     $ErrorActionPreference = 'Continue'   # Windows PowerShell turns redirected stderr into errors
     $out = @(& sbx policy approval ls --no-input 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "$($script:AgentSandboxTag): ERROR: couldn't list the waiting requests; retry with: sbx policy approval ls. sbx said: $($out -join ' ')" -ForegroundColor Red
+        Write-AgentSandboxMessage 'X' "Couldn't list the waiting requests; retry with: sbx policy approval ls. sbx said: $($out -join ' ')"
         $global:LASTEXITCODE = 1
         return
     }
@@ -926,14 +1021,14 @@ function Invoke-AgentSandboxNetworkApproval {
         $found = $true
         $said = @(& sbx policy approval respond $id --option allow --no-input 2>&1 | ForEach-Object { "$_" })
         if ($LASTEXITCODE -eq 0) {
-            Write-Host "agent-sandbox: allowed $title in $box"
+            Write-AgentSandboxMessage '*' "Allowed $title in $box"
         }
         else {
-            Write-Host "$($script:AgentSandboxTag): ERROR: couldn't allow $title in $box; retry with: sbx policy approval respond $id --option allow. sbx said: $($said -join ' ')" -ForegroundColor Red
+            Write-AgentSandboxMessage 'X' "Couldn't allow $title in $box; retry with: sbx policy approval respond $id --option allow. sbx said: $($said -join ' ')"
             $failed = 1
         }
     }
-    if (-not $found) { Write-Host "agent-sandbox: no network requests are waiting for approval$(if ($Only) { " in $Only" })" }
+    if (-not $found) { Write-AgentSandboxMessage '*' "No network requests are waiting for approval$(if ($Only) { " in $Only" })" }
     $global:LASTEXITCODE = $failed
 }
 
@@ -971,12 +1066,12 @@ function agent-sandbox {
         foreach ($id in $ids) {
             if (Test-AgentSandboxChosen $id) { Write-Host "  * $id" } else { Write-Host "    $id" }
         }
-        Write-AgentSandboxUsageError 'missing --agent. Run: agent-sandbox --agent <id> [args...]'
+        Write-AgentSandboxUsageError 'Missing --agent. Run: agent-sandbox --agent <id> [args...]'
         return
     }
     $id = if ($args.Count -gt 1) { "$($args[1])" } else { '' }
     if (-not $id -or -not $script:AgentSandboxAgents.Contains($id)) {
-        Write-AgentSandboxUsageError "unknown agent '$id'. Valid ids: $($ids -join ', ')"
+        Write-AgentSandboxUsageError "Unknown agent '$id'. Valid ids: $($ids -join ', ')"
         return
     }
     $rest = @(if ($args.Count -gt 2) { $args[2..($args.Count - 1)] })
@@ -988,17 +1083,11 @@ function Invoke-AgentSandbox {
     param([string]$Agent, [object[]]$AgentArgs)
     if (-not (Get-Command sbx -CommandType Application -ErrorAction SilentlyContinue)) {
         $global:LASTEXITCODE = 127
-        Write-Error "$($script:AgentSandboxTag): ERROR: 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
+        Write-Error "[X] 'sbx' not found. Install with: winget install -h Docker.sbx  (or use $Agent-local)"
         return
     }
 
-    $rev = $null
-    if (Get-Command git -CommandType Application -ErrorAction SilentlyContinue) {
-        $rev = & git -C $script:AgentSandboxDir rev-parse --short HEAD 2>$null
-    }
-    if (-not $rev) { $rev = 'unknown' }
-    $script:AgentSandboxTag = "agent-sandbox ($rev)"
-
+    Open-AgentSandboxLog "--agent $Agent"
     Sync-AgentSandboxSkill
     Invoke-AgentSandboxSweep
     # Before the create, so a cleanup in another window keeps this agent's images.
@@ -1019,7 +1108,7 @@ function Invoke-AgentSandbox {
         if (Test-Path $hostSessions) { $mounts += "${hostSessions}:/claude-history-host:ro" }
     }
 
-    Write-Host "$($script:AgentSandboxTag): starting $name" -ForegroundColor DarkGray
+    Write-AgentSandboxMessage '*' "Starting $name..."
     $size = Get-AgentSandboxSizeFlag
     Write-AgentSandboxTemplateWarning $Agent
     # From the agent's template if it has one for today's tooling and the kit sbx resolves now; else the normal way,
@@ -1048,7 +1137,7 @@ function Invoke-AgentSandbox {
             # sbx writes its error to stderr and the rest to stdout, so the error line isn't always last.
             $said = @($out | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
             [array]::Reverse($said)
-            if (-not $refused) { Write-Host "$($script:AgentSandboxTag): WARNING: couldn't create $name from template $tag, so it starts from $Agent's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(@(@($said | Where-Object { $_ -like 'error:*' }) + $said)[0])" -ForegroundColor Yellow }
+            if (-not $refused) { Write-AgentSandboxMessage '!' "Couldn't create $name from template $tag, so it starts from $Agent's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(@(@($said | Where-Object { $_ -like 'error:*' }) + $said)[0])" }
             & sbx rm --force $name *> $null
             $tag = $null
         }
@@ -1056,17 +1145,22 @@ function Invoke-AgentSandbox {
     if (-not $tag) { $out = & sbx create --no-input @size --name $name $Agent $path @mounts 2>&1 }
     # sbx refuses a workspace that holds its own state: the home folder or anything above it.
     if ($LASTEXITCODE -ne 0 -and ($out | Out-String) -match 'overlaps Sandboxes configuration') {
-        Write-Host "$($script:AgentSandboxTag): ERROR: $path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $Agent from a project folder, or $Agent-local to run it on the host." -ForegroundColor Red
+        Write-AgentSandboxMessage 'X' "$path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $Agent from a project folder, or $Agent-local to run it on the host."
         return
     }
     if ($LASTEXITCODE -ne 0 -and $mounts.Count -gt 0) {
         # Earlier sessions are a convenience: a bad mount shouldn't stop the agent from starting.
-        Write-Host "$($script:AgentSandboxTag): couldn't mount earlier sessions, starting without them: $out" -ForegroundColor Yellow
-        Write-Host "$($script:AgentSandboxTag): WARNING: these mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx" -ForegroundColor Yellow
+        Write-AgentSandboxMessage '!' "Couldn't mount earlier sessions, starting without them: $out"
+        Write-AgentSandboxMessage '!' "These mounts need sbx 0.51.0 or newer. Check with: sbx version. Upgrade with: winget upgrade Docker.sbx"
         & sbx rm --force $name *> $null
         $out = & sbx create --no-input @size --name $name $Agent $path 2>&1
     }
-    if ($LASTEXITCODE -ne 0) { $out | Write-Host; return }
+    if ($LASTEXITCODE -ne 0) {
+        Write-AgentSandboxMessage 'X' "Couldn't create $name"
+        Write-AgentSandboxOutput $out -Failed
+        return
+    }
+    Write-AgentSandboxOutput $out
     if (-not $tag) { $rebuildKit = Get-AgentSandboxKit $out }
 
     try {
@@ -1084,8 +1178,7 @@ function Invoke-AgentSandbox {
         & sbx exec $tty $name bash "$($script:AgentSandboxStage)/launch.sh" --agent $Agent @AgentArgs
     }
     finally {
-        Write-Host "agent-sandbox: saving history and removing $name" -ForegroundColor DarkGray
-        $null = Close-AgentSandbox $name
+        Complete-AgentSandbox $name
     }
 }
 

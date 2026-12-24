@@ -90,14 +90,14 @@ Describe 'launch' {
     It "doesn't start <Id> in a sandbox whose setup failed" -ForEach $rows {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'setup-fails') | Out-Null
         $out = (agent-sandbox --agent $Id 6>&1) -join "`n"
-        $out | Should -Match "ERROR: setting up $Id-$key-.*failed \(see above\), so $Id wasn't started"
+        $out | Should -Match "\[X\]\s+Setting up $Id-$key-.*failed, so $Id wasn't started"
         Get-SbxCall | Where-Object { $_ -like '*launch.sh*' } | Should -BeNullOrEmpty
     }
 
     It "keeps <Id>'s sandbox, stopped, when its history can't be saved" -ForEach $rows {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'save-fails') | Out-Null
         $out = (agent-sandbox --agent $Id 6>&1) -join "`n"
-        $out | Should -Match "WARNING: couldn't save history from $Id-$key-.*, so the sandbox was kept"
+        $out | Should -Match "\[!\]\s+Couldn't save history from $Id-$key-.*, so the sandbox was kept"
         $name = @(Get-ChildItem $boxes -Name)[0]
         Get-Content -Raw (Join-Path $boxes "$name/status") | Should -Be 'stopped'
         Get-SbxCall | Where-Object { $_ -ceq "rm --force $name" } | Should -BeNullOrEmpty
@@ -137,7 +137,7 @@ Describe 'launch' {
             Set-FakeFile (Join-Path $env:FAKE_SBX_DIR $fail) ''
             $out = (agent-sandbox --agent $Id 6>&1) -join "`n"
             Remove-Item (Join-Path $env:FAKE_SBX_DIR $fail)
-            $out | Should -Match "ERROR: couldn't copy the host's skills into $Id-$key-.*so $Id wasn't started"
+            $out | Should -Match "\[X\]\s+Couldn't copy the host's skills into $Id-$key-.*so $Id wasn't started"
             Get-SbxCall | Where-Object { $_ -like "*setup.sh --agent $Id" } | Should -BeNullOrEmpty
             Get-SbxCall | Where-Object { $_ -like '*launch.sh*' } | Should -BeNullOrEmpty
         }
@@ -174,8 +174,8 @@ Describe 'launch' {
         $env:AGENT_SANDBOX_CPUS = 'lots'
         $env:AGENT_SANDBOX_MEMORY = '4GB'
         $out = (claude 6>&1) -join "`n"
-        $out | Should -Match "WARNING: AGENT_SANDBOX_CPUS=lots isn't a whole number"
-        $out | Should -Match "WARNING: AGENT_SANDBOX_MEMORY=4GB isn't a size"
+        $out | Should -Match "\[!\]\s+AGENT_SANDBOX_CPUS=lots isn't a whole number"
+        $out | Should -Match "\[!\]\s+AGENT_SANDBOX_MEMORY=4GB isn't a size"
         Get-SbxCall | Where-Object { $_ -like 'create *' } | Should -BeLike 'create --no-input --name *'
     }
 
@@ -192,7 +192,7 @@ Describe 'launch' {
         $out = (claude 6>&1) -join "`n"
         $out | Should -Match "couldn't mount earlier sessions, starting without them"
         # Both lines carry the tag with the wrapper's commit.
-        $out | Should -Match 'agent-sandbox \(\w+\): WARNING: these mounts need sbx 0\.51\.0 or newer'
+        $out | Should -Match '\[!\]\s+These mounts need sbx 0\.51\.0 or newer'
         @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 2
         Get-SbxCall | Where-Object { $_ -like 'exec *launch.sh --agent claude' } | Should -Not -BeNullOrEmpty
     }
@@ -200,7 +200,7 @@ Describe 'launch' {
     It "stops at once with a plain message when the folder can't be a workspace" {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'workspace-sensitive') | Out-Null
         $out = (claude 6>&1) -join "`n"
-        $out | Should -Match "ERROR: .*can't be a sandbox workspace"
+        $out | Should -Match "\[X\]\s+.*can't be a sandbox workspace"
         $out | Should -Not -Match "couldn't mount earlier sessions"
         $out | Should -Not -Match 'sbx version'
         @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 1
@@ -243,7 +243,7 @@ Describe 'launch' {
         New-FakeSandbox agent-sandbox-template-claude running
         Set-Content (Join-Path $tdir 'claude.lock') $null
         $out = (claude 6>&1) -join "`n"
-        $out | Should -Match 'removing leftover template build sandbox agent-sandbox-template-opencode'
+        Get-Content -Raw (Join-Path $env:LOCALAPPDATA 'agent-sandbox/launch.log') | Should -Match 'removing leftover template build sandbox agent-sandbox-template-opencode'
         Join-Path $boxes 'agent-sandbox-template-opencode' | Should -Not -Exist
         Join-Path $boxes 'agent-sandbox-template-codex' | Should -Not -Exist
         Join-Path $boxes 'agent-sandbox-template-claude' | Should -Exist
@@ -304,7 +304,9 @@ Describe 'launch' {
     It 'says which commit of the wrapper is running' {
         $rev = & git -C $RepoRoot rev-parse --short HEAD
         $out = (claude 6>&1) -join "`n"
-        $out | Should -Match ([regex]::Escape("agent-sandbox ($rev): starting claude-$key-"))
+        $log = Get-Content -Raw (Join-Path $env:LOCALAPPDATA 'agent-sandbox/launch.log')
+        $log | Should -Match ([regex]::Escape("agent-sandbox ($rev): --agent claude"))
+        $log | Should -Match ([regex]::Escape("[*] Starting claude-$key-"))
     }
 
     It 'removes unused images only after its own sandbox exists, so its image is kept' {
@@ -403,7 +405,7 @@ Describe 'launch' {
             $out = (agent-sandbox --agent opencode 6>&1) -join "`n"
             $box = (((Get-SbxCall) -like 'create --no-input --name *')[0] -split ' ')[3]
             ([regex]::Matches($out, 'claude auth login')).Count | Should -Be 1
-            $out | Should -BeLike "*WARNING: *sbx exec -it $box claude auth login*"
+            $out | Should -BeLike "*``[!``]**sbx exec -it $box claude auth login*"
             $out | Should -Not -BeLike '*claude-login-needed*'
             (Get-SbxCall) -like '*launch.sh --agent opencode*' | Should -Not -BeNullOrEmpty
         }

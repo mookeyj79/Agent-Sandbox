@@ -85,7 +85,7 @@ templates() { cut -d' ' -f1 "$FAKE_SBX_DIR/templates" 2>/dev/null || true; }
         : > "$FAKE_SBX_DIR/calls"
         run agent-sandbox --agent claude
         [ "$status" -eq 0 ]
-        [[ "$output" != *WARNING* ]]
+        [[ "$output" != *"[!]"* ]]
         [ "$(session_creates | wc -l)" -eq 1 ]
         [ "$(session_creates | grep -c -- ' -t ')" -eq 0 ]
         [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
@@ -132,7 +132,7 @@ built_on() {
     : > "$FAKE_SBX_DIR/calls"
     run agent-sandbox --agent claude
     [ "$status" -eq 0 ]
-    [[ "$output" == *"WARNING: couldn't create claude-"*" from template agent-sandbox-claude:$kit, so it starts from claude's kit"*"sbx said: error: request failed: 403 Forbidden: pull failed for image \"agent-sandbox-claude:$kit\""* ]]
+    [[ "$output" == *"[!] Couldn't create claude-"*" from template agent-sandbox-claude:$kit, so it starts from claude's kit"*"sbx said: error: request failed: 403 Forbidden: pull failed for image \"agent-sandbox-claude:$kit\""* ]]
     [ "$(session_creates | grep -vc -- ' -t ')" -eq 1 ]
     [ -n "$(calls_matching '^exec -i claude-.* bash /tmp/agent-sandbox/launch.sh')" ]
     [ -n "$(calls_matching '^template save ')" ]
@@ -147,13 +147,13 @@ built_on() {
     touch "$FAKE_SBX_DIR/template-save-fails"
     run agent-sandbox --agent claude
     [ "$status" -eq 0 ]
-    [[ "$output" != *WARNING* ]]
+    [[ "$output" != *"[!]"* ]]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
     [ ! -e "$tdir/claude" ]
     rm "$FAKE_SBX_DIR/template-save-fails"
     : > "$FAKE_SBX_DIR/calls"
     run agent-sandbox --agent claude
-    [[ "$output" == *"WARNING: couldn't build claude's template (sbx template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$kit failed)"*"The next claude start tries again."* ]]
+    [[ "$output" == *"[!] Couldn't build claude's template (sbx template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$kit failed)"*"The next claude start tries again."* ]]
     # Normal start again, and this time the build works.
     [ "$(session_creates | grep -c -- ' -t ')" -eq 0 ]
     [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
@@ -166,7 +166,7 @@ built_on() {
     [ -z "$(calls_matching '^template save')" ]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
     grep -q "installing the tooling (log: $tdir/claude.log) failed" "$tdir/claude.warning"
-    grep -q 'failed to install: prek' "$tdir/claude.log"
+    grep -q 'Failed to install: prek' "$tdir/claude.log"
 }
 
 @test "a build already running for the agent isn't started twice; a lock over an hour old is taken over" {

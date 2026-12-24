@@ -77,7 +77,7 @@ claude          # first run downloads the sandbox image (~430 MB)
 
 <img alt="Claude Code open in the sandbox on Opus 5.5 with auto mode on" src=".github/assets/try-it-claude.png">
 
-The launch prints `agent-sandbox (<commit>): starting claude-<folder>-<hash>-<id>`. Inside Claude, check where you are:
+The launch prints `[*] Starting claude-<folder>-<hash>-<id>...`. Inside Claude, check where you are:
 
 ```text
 ! echo $SANDBOX_NAME
@@ -89,7 +89,7 @@ Outside a sandbox that prints nothing. OpenCode works the same way: run `opencod
 | Check | Sandboxed | Not sandboxed |
 |---|---|---|
 | `Get-Command claude` (PowerShell) / `type claude` (bash) | `Function` / `claude is a function` | `Application` / a file path |
-| On launch | `agent-sandbox (<commit>): starting claude-<folder>-<hash>-<id>` | nothing |
+| On launch | `[*] Starting claude-<folder>-<hash>-<id>...` | nothing |
 | `! echo $SANDBOX_NAME` inside Claude | `claude-my-project-1a2b3c4d-x7k2` | empty |
 | `! whoami` inside Claude | `agent` | your username |
 | `sbx ls` in another terminal | sandbox listed as `● running` | nothing |
@@ -191,6 +191,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](#claude-subscription-in-opencode). |
 | `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_NO_UPDATE` | unset | `1` stops the wrapper [updating itself](#updating). |
+| `AGENT_SANDBOX_DEBUG` | unset | `1` shows on screen what a launch otherwise only [logs](docs/troubleshooting.md#logs). |
 | `AGENT_SANDBOX_DIR` | `~/.agent-sandbox` | Install only: where to clone this repo. Unset, a re-run keeps the clone already loaded. |
 | `AGENT_SANDBOX_REPO` | `https://github.com/mookeyj79/Agent-Sandbox.git` | Install only: the repo to clone. |
 
@@ -405,7 +406,7 @@ Each run of an agent:
   - Ubuntu: `sudo apt update && sudo apt upgrade docker-sbx`
   - Debian, Fedora, RHEL, tarball: these installs have no repository to update from, so run the same [install command](docs/setup.md#2-install-sbx) again. It downloads the latest release.
   - macOS: `brew upgrade sbx`
-- **These scripts** update themselves. Once a day, the first `<id>`, `<id>-local` or `agent-sandbox` command checks GitHub. If there's something new, it fast-forwards the folder you cloned, prints `agent-sandbox: updated <old> -> <new>`, and runs the command on the new version. It updates only a clone on its default branch (`main`) with no changes or commits of your own. With changes or commits, it says so and leaves the clone alone. On any other branch it does nothing. If GitHub can't be reached, it warns once and tries again the next day. To update now: `git pull` in the folder you cloned. To turn it off: `AGENT_SANDBOX_NO_UPDATE=1`.
+- **These scripts** update themselves. Once a day, the first `<id>`, `<id>-local` or `agent-sandbox` command checks GitHub. If there's something new, it fast-forwards the folder you cloned, prints `[*] Updated Agent-Sandbox <old> -> <new>`, and runs the command on the new version. It updates only a clone on its default branch (`main`) with no changes or commits of your own. With changes or commits, it says so and leaves the clone alone. On any other branch it does nothing. If GitHub can't be reached, it warns once and tries again the next day. To update now: `git pull` in the folder you cloned. To turn it off: `AGENT_SANDBOX_NO_UPDATE=1`.
 
 ## <img src=".github/assets/icon-limitations.png" width="40" alt=""> Limitations
 
@@ -437,7 +438,7 @@ Each run of an agent:
 | `docs/setup.md`, `docs/troubleshooting.md` | Setup by hand, requirements and uninstall; fixes for common problems and managing sandboxes by hand |
 | `docs/adr/` | Decision records: why there are two wrappers, why setup, launch and close live in `sandbox/`, and how the install treats Nowhere |
 | `GLOSSARY.md` | The terms the code and docs use (agent, chosen agents, project key, history store, sweep, ...) |
-| `CODING_STANDARDS.md` | What a review checks beyond the linters: both wrappers changed together, real `sbx` behaviour, messages that show the wrapper's commit |
+| `CODING_STANDARDS.md` | What a review checks beyond the linters: both wrappers changed together, real `sbx` behaviour, short messages with the rest in the log |
 | `.githooks/` | Optional pre-commit lint, the same as CI's (ShellCheck is skipped where it isn't installed): `git config core.hooksPath .githooks` |
 
 Keep these files together, as the clone leaves them: the wrappers look for the others next to themselves.

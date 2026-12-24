@@ -10,6 +10,6 @@ A behaviour change to one wrapper lands in the other in the same change, with a 
 
 A new `sbx` call, flag, or parsed piece of `sbx` output must match `docs/sbx-cli.md`. If the doc doesn't cover it, the change adds the real output to the doc, from the user running it on the host, and teaches `tests/fake-sbx/sbx` the same behaviour. Calls that run with no terminal pass `--no-input` where `sbx` accepts it, so a prompt fails fast instead of hanging.
 
-## Messages users paste back
+## Messages
 
-Warnings and errors start with the tag that carries the wrapper's commit (`$_AGENT_SANDBOX_TAG` / `$script:AgentSandboxTag`), and say how to retry or undo by hand.
+Everything the wrappers and installs print goes through their message functions, never a bare `echo` or `Write-Host`, and follows `docs/adr/0006-output-is-short-and-logged.md`: a marker first, `[X]` only for a failure, `[!]` when the run goes on, and what a command printed in the log. A warning or error says how to retry or undo by hand. `sandbox/setup.sh` reports on stderr with plain markers, which the wrappers relay; its stdout holds only the requests they read (`agent-updated`, `claude-login-needed`).

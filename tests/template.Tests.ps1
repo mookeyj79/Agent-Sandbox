@@ -102,7 +102,7 @@ Describe 'templates' {
             Set-Content (Join-Path $tdir 'claude') "agent-sandbox-claude:$old"
             Clear-SbxCall
             $said = agent-sandbox --agent claude 6>&1 | Out-String
-            $said | Should -Not -BeLike '*WARNING*'
+            $said | Should -Not -Match '\[!\]'
             $creates = @(Get-SessionCreate)
             $creates.Count | Should -Be 1
             $creates[0] | Should -Not -BeLike '* -t *'
@@ -143,7 +143,7 @@ Describe 'templates' {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'template-create-fails') | Out-Null
         Clear-SbxCall
         $said = agent-sandbox --agent claude 6>&1 | Out-String
-        $said | Should -BeLike "*WARNING: couldn't create claude-* from template agent-sandbox-claude:$kit, so it starts from claude's kit*sbx said: error: request failed: 403 Forbidden: pull failed for image `"agent-sandbox-claude:$kit`"*"
+        $said | Should -BeLike "*``[!``]*Couldn't create claude-* from template agent-sandbox-claude:$kit, so it starts from claude's kit*sbx said: error: request failed: 403 Forbidden: pull failed for image `"agent-sandbox-claude:$kit`"*"
         @(Get-SessionCreate | Where-Object { $_ -notlike '* -t *' }).Count | Should -Be 1
         Get-SbxCall | Where-Object { $_ -like 'exec -i* claude-* bash /tmp/agent-sandbox/launch.sh*' } | Should -Not -BeNullOrEmpty
         Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
@@ -153,13 +153,13 @@ Describe 'templates' {
         $fail = Join-Path $env:FAKE_SBX_DIR 'template-save-fails'
         New-Item -ItemType File $fail | Out-Null
         $said = agent-sandbox --agent claude 6>&1 | Out-String
-        $said | Should -Not -BeLike '*WARNING*'
+        $said | Should -Not -Match '\[!\]'
         Join-Path $boxes 'agent-sandbox-template-claude' | Should -Not -Exist
         Join-Path $tdir 'claude' | Should -Not -Exist
         Remove-Item $fail
         Clear-SbxCall
         $said = agent-sandbox --agent claude 6>&1 | Out-String
-        $said | Should -BeLike "*WARNING: couldn't build claude's template (sbx template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$kit failed)*The next claude start tries again.*"
+        $said | Should -BeLike "*``[!``]*Couldn't build claude's template (sbx template save --no-input agent-sandbox-template-claude agent-sandbox-claude:$kit failed)*The next claude start tries again.*"
         @(Get-SessionCreate | Where-Object { $_ -like '* -t *' }).Count | Should -Be 0
         (Get-Content -Raw (Join-Path $tdir 'claude')).Trim() | Should -Be "agent-sandbox-claude:$kit"
         Join-Path $tdir 'claude.warning' | Should -Not -Exist

@@ -35,6 +35,9 @@
 #  rewritten in place, with the agents it holds asked about again. Steps 4 and 5 never stop the install: what they couldn't
 #  do is listed at the end, with the commands to run.
 #
+#  What each command prints goes to ~/.local/state/agent-sandbox/install.log; --debug
+#  shows it on screen too (docs/adr/0006).
+#
 #  AGENT_SANDBOX_REPO points it at another remote. The tests move the system
 #  paths it reads with AGENT_SANDBOX_OS_RELEASE (/etc/os-release),
 #  AGENT_SANDBOX_KVM (/dev/kvm), AGENT_SANDBOX_APT_DIR (/etc/apt) and
@@ -42,7 +45,6 @@
 # =============================================================================
 set -euo pipefail
 
-TAG="agent-sandbox install"
 REPO=${AGENT_SANDBOX_REPO:-https://github.com/mookeyj79/Agent-Sandbox.git}
 OS_RELEASE=${AGENT_SANDBOX_OS_RELEASE:-/etc/os-release}
 KVM=${AGENT_SANDBOX_KVM:-/dev/kvm}
@@ -59,9 +61,55 @@ AGENT_TABLE=("claude claude" "opencode opencode" "codex codex" "copilot copilot"
 # Agents whose row defines no plain <id> command: on the host that name is their IDE's launcher.
 NO_PLAIN_COMMAND="cursor kiro"
 
-step() { echo "==> $*"; }
-warn() { echo "$TAG: $*" >&2; }
-die() { warn "$*"; exit 1; }
+# --- Messages and the log ----------------------------------------------------------------
+# [*] progress, [!] worth knowing, [X] failed, [?] waiting for you. Only the marker has a color,
+# one of the terminal's own sixteen; without a terminal, or with NO_COLOR, there is none.
+LOG="" DEBUG=""
+COLOR=""
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then COLOR=1; fi
+marker() { if [ -n "$COLOR" ]; then printf '\033[%sm[%s]\033[0m' "$1" "$2"; else printf '[%s]' "$2"; fi; }
+to_log() { [ -z "$LOG" ] || printf '%s\n' "$*" >>"$LOG"; }
+step() { to_log "[*] $*"; echo "$(marker 32 '*') $*"; }
+warn() { to_log "[!] $*"; echo "$(marker 33 '!') $*" >&2; }
+error() { to_log "[X] $*"; echo "$(marker 31 X) $*" >&2; }
+die() { error "$*"; exit 1; }
+
+# At 5 MB the log becomes install.log.1; .1 to .5 are kept. Without a log the install goes on.
+open_log() {
+    local dir=${XDG_STATE_HOME:-$HOME/.local/state}/agent-sandbox log n
+    log=$dir/install.log
+    { mkdir -p "$dir" && chmod 700 "$dir" && (umask 077 && : >>"$log"); } 2>/dev/null || return 0
+    if [ -n "$(tail -c +5242880 "$log" | head -c 1 | tr '\0' x)" ]; then
+        for n in 4 3 2 1; do [ ! -e "$log.$n" ] || mv -f "$log.$n" "$log.$((n + 1))"; done
+        mv -f "$log" "$log.1"
+        (umask 077 && : >"$log")
+    fi
+    LOG=$log
+    to_log ""
+    to_log "=== $(printf '%(%Y-%m-%d %H:%M:%S)T' -1) install.sh ==="
+}
+
+# run <text> <command>...: one line, "[*] <text>...done." What the command prints goes to the log;
+# when it fails, its last 10 lines are shown too. Returns its status. run_optional is for a command
+# the install goes on without: a [!], not an [X].
+run() {
+    local text=$1 out=$TMP/run.out rc=0
+    shift
+    if [ -n "$DEBUG" ]; then
+        if "$@" </dev/null 2>&1 | tee "$out" >&2; then :; else rc=${PIPESTATUS[0]}; fi
+    else
+        "$@" </dev/null >"$out" 2>&1 || rc=$?
+    fi
+    to_log "$(sed 's/^/    /' "$out")"
+    if [ "$rc" -eq 0 ]; then
+        step "$text...done."
+    else
+        if [ -n "${OPTIONAL:-}" ]; then warn "$text...failed (exit $rc)."; else error "$text...failed (exit $rc)."; fi
+        { tail -n 10 "$out" | sed 's/^/    /'; [ -z "$LOG" ] || echo "    Log: $LOG"; } >&2
+    fi
+    return "$rc"
+}
+run_optional() { local OPTIONAL=1; run "$@"; }
 
 # installed CMD: CMD is on PATH, and isn't a stub that only says its agent isn't installed (VS
 # Code's copilot, in a copilot-shim folder; agent-sandbox.sh's _agent_sandbox_stub).
@@ -101,7 +149,7 @@ parse_agents() {
     PARSED=$out
 }
 
-usage="usage: install.sh [--agents id,id...] [--[no-]opencode-claude-subscription] [--no-sbx-settings]   (the header of install.sh lists its steps)"
+usage="usage: install.sh [--agents id,id...] [--[no-]opencode-claude-subscription] [--no-sbx-settings] [--debug]   (the header of install.sh lists its steps)"
 CHOSEN="" FROM_FLAG="" SUB="" SUB_FROM_FLAG="" SBX_SETTINGS=1
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -111,6 +159,7 @@ while [ $# -gt 0 ]; do
         --opencode-claude-subscription) SUB=1 SUB_FROM_FLAG=1; shift ;;
         --no-opencode-claude-subscription) SUB=0 SUB_FROM_FLAG=1; shift ;;
         --no-sbx-settings) SBX_SETTINGS=""; shift ;;
+        --debug) DEBUG=1; shift ;;
         *) echo "$usage" >&2; exit 2 ;;
     esac
 done
@@ -119,7 +168,7 @@ if [ -n "$FROM_FLAG" ]; then
     if parse_agents "$CHOSEN" ids; then
         CHOSEN=$PARSED
     elif [ -n "$BAD" ]; then
-        die "unknown agent '$BAD' in --agents; the agents are: $(agent_list)"
+        die "Unknown agent '$BAD' in --agents; the agents are: $(agent_list)"
     else
         die "--agents needs at least one agent; the agents are: $(agent_list)"
     fi
@@ -129,17 +178,27 @@ LEFT=()   # commands the install couldn't run for you, printed at the end
 left() { LEFT+=("$1"); }
 
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+# Before the first command that needs root: ask for the password once, on a line of its own, and
+# keep sudo active until the install ends.
+SUDO_OPEN=""
+open_sudo() {
+    [ -z "$SUDO_OPEN" ] && [ "$(id -u)" -ne 0 ] || return 0
+    SUDO_OPEN=1
+    sudo -n true 2>/dev/null || sudo -v -p "$(marker 35 '?') Password for sudo: " || die "Sudo is needed to go on"
+    (while sleep 60; do kill -0 "$$" 2>/dev/null && sudo -n true 2>/dev/null || exit 0; done) >/dev/null 2>&1 &
+}
 
 # version_ge A B: A is B or newer
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+open_log
 
 # --- Platform -------------------------------------------------------------------------
 unsupported="the install supports Debian 13+ and Ubuntu 24.04+, and distros built on them; on other systems follow Setup by hand in docs/setup.md"
 command -v apt-get >/dev/null 2>&1 || die "apt-get not found: $unsupported"
-[ -r "$OS_RELEASE" ] || die "can't read $OS_RELEASE: $unsupported"
+[ -r "$OS_RELEASE" ] || die "Can't read $OS_RELEASE: $unsupported"
 # os_release KEY: a value from os-release (the system's, read in a subshell)
 # shellcheck disable=SC1090
 os_release() { (. "$OS_RELEASE" && printf '%s' "${!1:-}"); }
@@ -209,7 +268,7 @@ choose_agents() {
         done
         parse_agents "$ticked" && ticked=$PARSED
     fi
-    echo "Which agents do you want? Each one gets a command that runs it in a sandbox."
+    echo "$(marker 35 '?') Which agents do you want? Each one gets a command that runs it in a sandbox."
     for r in "${AGENT_TABLE[@]}"; do
         id=${r%% *} host=${r#* } i=$((i + 1)) mark=" " note=""
         case ",$ticked," in *",$id,"*) mark=x ;; esac
@@ -218,7 +277,7 @@ choose_agents() {
     done
     exec 3<"$TTY"
     while :; do
-        printf 'Numbers or ids, separated by commas (Enter keeps %s): ' "$ticked"
+        printf '    Numbers or ids, separated by commas (Enter keeps %s): ' "$ticked"
         IFS= read -r answer <&3 || { answer=""; echo; }   # no more input: as Enter
         if [ -z "${answer//[[:space:]]/}" ]; then
             CHOSEN=$ticked
@@ -227,21 +286,21 @@ choose_agents() {
             CHOSEN=$PARSED
             break
         elif [ -n "$BAD" ]; then
-            echo "unknown agent '$BAD'; the agents are: $(agent_list)"
+            warn "Unknown agent '$BAD'; the agents are: $(agent_list)"
         else
-            echo "choose at least one agent"
+            warn "Choose at least one agent"
         fi
     done
     # fd 3 stays open: the Claude-subscription question below reads on from where this stopped.
 }
 if [ -n "$FROM_FLAG" ]; then
-    step "agents: $CHOSEN (from --agents)"
+    step "Agents: $CHOSEN (from --agents)"
 elif have_tty; then
     choose_agents
-    step "agents: $CHOSEN"
+    step "Agents: $CHOSEN"
 else
     CHOSEN=${RECORDED:-claude}
-    step "agents: keeping $CHOSEN (no terminal to ask in; choose them with --agents id,id...)"
+    step "Agents: keeping $CHOSEN (no terminal to ask in; choose them with --agents id,id...)"
 fi
 
 # Say which chosen agents get no plain <id> command, and how to run them instead.
@@ -270,13 +329,13 @@ ask_subscription() {
     # The agent question's fd 3, if it was asked, so a typed-ahead answer isn't read twice.
     { : <&3; } 2>/dev/null || exec 3<"$TTY"
     while :; do
-        printf 'Use your Claude subscription in OpenCode? [%s] ' "$hint"
+        printf '%s Use your Claude subscription in OpenCode? [%s] ' "$(marker 35 '?')" "$hint"
         IFS= read -r answer <&3 || { answer=""; echo; }   # no more input: as Enter
         case "$answer" in
             "") break ;;
             [yY] | [yY][eE][sS]) SUB=1; break ;;
             [nN] | [nN][oO]) SUB=0; break ;;
-            *) echo "answer y or n" ;;
+            *) warn "Answer y or n" ;;
         esac
     done
     exec 3<&-
@@ -288,15 +347,14 @@ if [ -z "$SUB_FROM_FLAG" ]; then
 fi
 
 # --- 1. KVM ---------------------------------------------------------------------------
-step "checking KVM"
 [ -e "$KVM" ] || die "$KVM is missing, and sbx runs each sandbox as a KVM microVM. Turn on virtualization (Intel VT-x / AMD-V) in the BIOS/UEFI, or nested virtualization if this machine is a VM, then re-run."
 RELOGIN=""
 ME=$(id -un)
 in_kvm() { [[ " $(id -nG "$@") " == *" kvm "* ]]; }   # no grep -q pipe, as in parse_agents
 if [ "$(id -u)" -ne 0 ]; then
     if ! in_kvm "$ME"; then
-        step "adding $ME to the kvm group"
-        as_root usermod -aG kvm "$ME" || die "couldn't add you to the kvm group; run: sudo usermod -aG kvm $ME, then re-run"
+        open_sudo
+        run "Adding $ME to the kvm group" as_root usermod -aG kvm "$ME" || exit 1
         RELOGIN=1
     elif ! in_kvm; then
         RELOGIN=1   # added earlier, but this login session predates it
@@ -309,13 +367,12 @@ apt_install() {
     local pkg missing=()
     for pkg in "$@"; do dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg"); done
     [ ${#missing[@]} -gt 0 ] || return 0
+    open_sudo
     if [ -z "$APT_UPDATED" ]; then
-        step "apt-get update"
-        as_root apt-get update || die "apt-get update failed; fix the error above and re-run"
+        run "Refreshing the package list" as_root apt-get update || exit 1
         APT_UPDATED=1
     fi
-    step "installing ${missing[*]}"
-    as_root apt-get install -y "${missing[@]}" || die "apt-get couldn't install ${missing[*]}; fix the error above and re-run"
+    run "Installing ${missing[*]}" as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}" || exit 1
 }
 apt_install git curl ca-certificates
 
@@ -344,16 +401,16 @@ elif gh_listed_elsewhere; then
 elif [ -f "$GH_LIST" ]; then
     apt_install gh
 else
-    step "adding GitHub's apt repository for gh"
+    open_sudo
+    step "Adding GitHub's apt repository for gh"
     as_root mkdir -p -m 755 "$APT_DIR/keyrings" "$APT_DIR/sources.list.d"
     curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | as_root tee "$GH_KEY" >/dev/null ||
-        die "couldn't download GitHub's apt key; check the network and re-run"
+        die "Couldn't download GitHub's apt key; check the network and re-run"
     as_root chmod go+r "$GH_KEY"
     echo "deb [arch=$ARCH signed-by=$GH_KEY] https://cli.github.com/packages stable main" | as_root tee "$GH_LIST" >/dev/null
     APT_UPDATED=""
     if dpkg -s gh >/dev/null 2>&1; then
-        step "replacing the distro's gh"
-        as_root apt-get remove -y gh || die "apt-get couldn't remove the distro's gh; fix the error above and re-run"
+        run "Removing the distro's gh" as_root apt-get remove -y gh || exit 1
     fi
     apt_install gh
 fi
@@ -361,18 +418,17 @@ fi
 if ! command -v sbx >/dev/null 2>&1; then
     if [ "$DISTRO" = ubuntu ]; then
         # Docker's apt repository, so apt upgrade keeps sbx current
-        step "adding Docker's apt repository"
-        curl -fsSL -o "$TMP/get-docker.sh" https://get.docker.com || die "couldn't download https://get.docker.com; check the network and re-run"
-        as_root env REPO_ONLY=1 sh "$TMP/get-docker.sh" || die "Docker's repository script failed; fix the error above and re-run"
+        open_sudo
+        curl -fsSL -o "$TMP/get-docker.sh" https://get.docker.com || die "Couldn't download https://get.docker.com; check the network and re-run"
+        run "Adding Docker's apt repository" as_root env REPO_ONLY=1 sh "$TMP/get-docker.sh" || exit 1
         APT_UPDATED=""
         apt_install docker-sbx
     else
         # Docker's repository has no sbx for Debian: the release package instead
         deb=DockerSandboxes-linux-$ARCH-ubuntu2404.deb
-        step "downloading $deb"
-        curl -fsSL -o "$TMP/$deb" "https://github.com/docker/sbx-releases/releases/latest/download/$deb" ||
-            die "couldn't download $deb; check the network and re-run"
-        as_root apt-get install -y "$TMP/$deb" || die "apt-get couldn't install $deb; fix the error above and re-run"
+        open_sudo
+        run "Downloading $deb" curl -fsSL -o "$TMP/$deb" "https://github.com/docker/sbx-releases/releases/latest/download/$deb" || exit 1
+        run "Installing sbx" as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "$TMP/$deb" || exit 1
     fi
     command -v sbx >/dev/null 2>&1 || die "sbx installed, but it isn't on PATH; open a new terminal and re-run"
 fi
@@ -435,24 +491,22 @@ if [ -n "${AGENT_SANDBOX_DIR:-}" ]; then
 else
     DIR=$(loaded_clone)
     if [ -n "$DIR" ]; then
-        step "keeping the clone your shell loads, at $DIR (set AGENT_SANDBOX_DIR to move it)"
+        step "Keeping the clone your shell loads, at $DIR (set AGENT_SANDBOX_DIR to move it)"
     else
         DIR=$HOME/.agent-sandbox
     fi
 fi
 if [ -n "$SELF" ] && [ -d "$DIR" ] && [ "$(cd "$DIR" && pwd -P)" = "$SELF" ]; then
-    step "using the clone at $DIR, which this script runs from"   # yours to update, maybe on a branch
+    step "Using the clone at $DIR, which this script runs from"   # yours to update, maybe on a branch
 elif [ -d "$DIR/.git" ]; then
-    step "updating $DIR"
-    git -C "$DIR" pull --ff-only || die "couldn't fast-forward $DIR; sort it out by hand, then re-run"
+    run "Updating $DIR" git -C "$DIR" pull --ff-only || exit 1
 elif [ -e "$DIR" ]; then
     die "$DIR exists and isn't a git clone; move it or set AGENT_SANDBOX_DIR, then re-run"
 else
-    step "cloning Agent-Sandbox into $DIR"
-    git clone "$REPO" "$DIR" || die "git clone failed; fix the error above and re-run"
+    run "Downloading Agent-Sandbox to $DIR" git clone "$REPO" "$DIR" || exit 1
 fi
 DIR=$(cd "$DIR" && pwd)
-case "$DIR" in *"'"*) die "the clone's path must not contain a single quote: $DIR" ;; esac
+case "$DIR" in *"'"*) die "The clone's path must not contain a single quote: $DIR" ;; esac
 [ -f "$DIR/agent-sandbox.sh" ] || die "$DIR has no agent-sandbox.sh; is it an Agent-Sandbox clone?"
 
 # --- 4. Sign-ins ----------------------------------------------------------------------
@@ -460,7 +514,7 @@ case "$DIR" in *"'"*) die "the clone's path must not contain a single quote: $DI
 if gh auth status >/dev/null 2>&1; then
     step "GitHub: signed in"
 elif have_tty; then
-    step "signing in to GitHub (gh auth login)"
+    echo "$(marker 35 '?') GitHub needs you to sign in (gh auth login)"
     gh auth login <"$TTY" || warn "gh auth login didn't finish"
 fi
 GH_OK=""
@@ -472,12 +526,11 @@ diagnose() { DIAG=$(sbx diagnose 2>&1 || true); }
 sbx_signed_in() { grep -Eq 'Authentication[[:space:]]+[^[:space:]]+[[:space:]]+authenticated[[:space:]]*$' <<<"$DIAG"; }
 sbx_policy_set() { grep -Eq 'Global network policy[[:space:]]+[^[:space:]]+[[:space:]]+initialized[[:space:]]*$' <<<"$DIAG"; }
 
-step "checking sbx (sbx diagnose)"
 diagnose
 if sbx_signed_in; then
     step "Docker: signed in"
 elif have_tty; then
-    step "signing in to Docker (sbx login)"
+    echo "$(marker 35 '?') Docker needs you to sign in (sbx login)"
     if sbx login <"$TTY"; then diagnose; else warn "sbx login didn't finish"; fi
 fi
 
@@ -489,16 +542,13 @@ if ! sbx_signed_in; then
     left "$SECRET_CMD"
 else
     if sbx_policy_set; then
-        step "network policy: already set"
+        step "Network policy: already set"
     else
-        step "setting the network policy (sbx policy init balanced)"
-        sbx policy init balanced --no-input || { warn "sbx policy init failed"; left "sbx policy init balanced"; }
+        run_optional "Setting the network policy" sbx policy init balanced --no-input || left "sbx policy init balanced"
     fi
     if [ -n "$GH_OK" ]; then
         # Stored as a command, so sbx reads the current token itself and a new token needs nothing.
-        step "giving sandboxes GitHub access (the github secret, as 'gh auth token')"
-        sbx secret set github --command 'gh auth token' -f --no-input ||
-            { warn "couldn't store the github secret"; left "$SECRET_CMD"; }
+        run_optional "Giving sandboxes GitHub access" sbx secret set github --command 'gh auth token' -f --no-input || left "$SECRET_CMD"
     else
         left "$SECRET_CMD   # after gh auth login"
     fi
@@ -506,10 +556,8 @@ fi
 
 # sbx's own settings, for every sandbox on this machine; they don't need the sign-in.
 if [ -n "$SBX_SETTINGS" ]; then
-    step "turning on clipboard copy, image paste and Claude's remote control (--no-sbx-settings skips this)"
     for key in clipboard.textCopy clipboard.imagePaste claude.remoteControl; do
-        sbx settings set "$key" true --no-input </dev/null ||
-            { warn "couldn't turn on the sbx setting $key"; left "sbx settings set $key true"; }
+        run_optional "Turning on the sbx setting $key" sbx settings set "$key" true --no-input || left "sbx settings set $key true"
     done
 else
     step "sbx settings: left as they are (--no-sbx-settings)"
@@ -519,10 +567,10 @@ fi
 # installed stay in one place. It reports a failed install itself, and each run of an agent
 # retries it.
 if sbx_signed_in; then
-    step "installing the skills for sandboxes (mookeyj79/Skills, mattpocock/skills)"
+    step "Installing the skills for sandboxes (mookeyj79/Skills, mattpocock/skills)"
     # shellcheck disable=SC2016  # $1 is the child's
-    bash -c 'source "$1/agent-sandbox.sh" && _agent_sandbox_sync_skills' _ "$DIR" </dev/null ||
-        warn "couldn't install the skills; the first run of an agent tries again"
+    _AGENT_SANDBOX_LOG=$LOG bash -c 'source "$1/agent-sandbox.sh" && _agent_sandbox_sync_skills' _ "$DIR" </dev/null ||
+        warn "Couldn't install the skills; the first run of an agent tries again"
 fi
 
 # --- 6. The wrapper in new shells -----------------------------------------------------
@@ -593,12 +641,7 @@ write_block() {
 write_block "$TARGET"
 
 # --- Done -----------------------------------------------------------------------------
-echo
-step "Agent-Sandbox installed in $DIR"
-if [ ${#LEFT[@]} -gt 0 ]; then
-    echo "Still to do, in a terminal:"
-    printf '    %s\n' "${LEFT[@]}"
-fi
+step "Agent-Sandbox is installed in $DIR"
 # What to run first: the first chosen agent with a plain <id> command; for IDE launchers alone,
 # the entry point, as their plain name opens the IDE.
 first="agent-sandbox --agent ${CHOSEN%%,*}"
@@ -609,13 +652,13 @@ for id in ${CHOSEN//,/ }; do
 done
 login=""
 case ",$CHOSEN," in *,claude,*) login=" Inside Claude, run /login once." ;; esac
+step "Left to do:"
+[ ${#LEFT[@]} -eq 0 ] || printf '    Run: %s\n' "${LEFT[@]}"
 if [ -n "$RELOGIN" ]; then
-    echo "Log out and back in (or reboot) so the kvm group applies, then cd into a project and run $first."
+    echo "    Log out and back in (or reboot) so the kvm group applies, then cd into a project and run $first."
 else
-    echo "Open a new terminal, cd into a project and run $first.$login"
+    echo "    Open a new terminal, cd into a project and run $first.$login"
 fi
 if [ "$SUB" = 1 ]; then
-    echo "OpenCode will use your Claude subscription. To log in: start opencode in a project, run the"
-    echo "'sbx exec -it <sandbox> claude auth login' command it prints in a second terminal, and finish"
-    echo "in the browser. Later OpenCode sandboxes reuse that login."
+    echo "    Log in to Claude for OpenCode: README, \"Claude subscription in OpenCode\""
 fi

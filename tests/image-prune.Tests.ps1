@@ -37,8 +37,9 @@ Describe 'Invoke-AgentSandboxImagePrune' {
     AfterEach { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 
     It "removes each unused image that isn't the newest of a recently started agent, and keeps the ones in use" {
-        $out = (Invoke-AgentSandboxImagePrune 6>&1) -join "`n"
-        $out | Should -Match 'removing 4 unused sandbox images'
+        Open-AgentSandboxLog test
+        $null = Invoke-AgentSandboxImagePrune 6>&1
+        Get-Content -Raw (Join-Path $env:LOCALAPPDATA 'agent-sandbox/launch.log') | Should -Match 'removing 4 unused sandbox images'
         Get-Removal | Should -Be @(
             'template rm --force --no-input 55dabccee96c',
             'template rm --force --no-input 01b847e74f7a',

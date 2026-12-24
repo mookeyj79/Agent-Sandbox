@@ -159,7 +159,7 @@ Describe 'install.ps1' {
         Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
         Get-BlockCount $ProfilePath | Should -Be 1
         Get-Content $ProfilePath -Raw | Should -Not -Match 'NowhereGotoBookmarks'
-        $Output | Should -Not -Match 'Still to do'
+        $Output | Should -Not -Match 'Run: '
     }
 
     It 'a re-run changes nothing' {
@@ -307,7 +307,7 @@ Describe 'install.ps1' {
         $before = Get-Content $ProfilePath -Raw
         $env:AGENT_SANDBOX_DIR = Join-Path $Root 'b'
         Invoke-Install
-        $Failure | Should -BeLike "agent-sandbox install: $ProfilePath already loads a wrapper from another clone*AGENT_SANDBOX_DIR*"
+        $Failure | Should -BeLike "``[X``] $ProfilePath already loads a wrapper from another clone*AGENT_SANDBOX_DIR*"
         Get-Content $ProfilePath -Raw | Should -BeExactly $before
     }
 
@@ -319,7 +319,7 @@ Describe 'install.ps1' {
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
         Get-SbxCallLike 'policy*' | Should -HaveCount 0
-        $Output | Should -Match "(?s)Still to do, in a terminal:.*gh auth login.*sbx login.*sbx policy init balanced.*sbx secret set github --command 'gh auth token' -f"
+        $Output | Should -Match "(?s)Left to do:.*gh auth login.*sbx login.*sbx policy init balanced.*sbx secret set github --command 'gh auth token' -f"
         Get-BlockCount $ProfilePath | Should -Be 1
     }
 
@@ -328,8 +328,8 @@ Describe 'install.ps1' {
         New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'secret-fails') | Out-Null
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
-        $Output | Should -Match "agent-sandbox install: couldn't store the github secret"
-        $Output | Should -Match "(?s)Still to do.*sbx secret set github --command 'gh auth token' -f"
+        $Output | Should -Match "\[!\]\s+Giving sandboxes GitHub access\.\.\.failed"
+        $Output | Should -Match "(?s)Left to do.*sbx secret set github --command 'gh auth token' -f"
         Get-BlockCount $ProfilePath | Should -Be 1
     }
 
@@ -356,7 +356,7 @@ Describe 'install.ps1' {
         git -C $Origin -c user.name=t -c user.email=t@example.com commit -qam broken
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
-        $Output | Should -Match "agent-sandbox install: couldn't install the skills; the first run of an agent tries again"
+        $Output | Should -Match "\[!\]\s+Couldn't install the skills; the first run of an agent tries again"
         Get-BlockCount $ProfilePath | Should -Be 1
     }
 
@@ -378,8 +378,8 @@ Describe 'install.ps1' {
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
         Get-SbxCallLike 'settings*' | Should -HaveCount 3
-        $Output | Should -Match "agent-sandbox install: couldn't turn on the sbx setting clipboard.textCopy"
-        $Output | Should -Match '(?s)Still to do.*sbx settings set clipboard.textCopy true'
+        $Output | Should -Match "\[!\]\s+Turning on the sbx setting clipboard.textCopy\.\.\.failed"
+        $Output | Should -Match '(?s)Left to do.*sbx settings set clipboard.textCopy true'
         $Output | Should -Not -Match 'sbx settings set clipboard.imagePaste true'
     }
 
@@ -387,7 +387,7 @@ Describe 'install.ps1' {
         Set-Ready
         Invoke-Install -FromClone
         $Failure | Should -BeNullOrEmpty
-        $Output | Should -Match ([regex]::Escape("cloning Agent-Sandbox into $Clone"))
+        $Output | Should -Match ([regex]::Escape("Downloading Agent-Sandbox to $Clone...done."))
         Get-Content $ProfilePath | Should -Contain ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
     }
 
@@ -447,13 +447,13 @@ Describe 'install.ps1' {
     It 'no winget stops before anything else' {
         Remove-Item Function:\winget
         Invoke-Install
-        $Failure | Should -BeLike 'agent-sandbox install: winget not found*'
+        $Failure | Should -BeLike '`[X`] winget not found*'
     }
 
     It 'a failed winget install stops the install' {
         $global:FakeState.WingetFails = $true
         Invoke-Install
-        $Failure | Should -BeLike "*winget couldn't install GitHub.cli (exit 1)*"
+        $Failure | Should -BeLike "*winget couldn't install GitHub.cli; run: *"
     }
 
     It 'an sbx older than 0.51.0 gets a warning' {
@@ -552,7 +552,7 @@ Describe 'install.ps1' {
             Set-Ready
             Invoke-Install -Params @{ Agents = (Get-TsvId) -join ',' }
             $Failure | Should -BeNullOrEmpty
-            $noted = @($Output -split "`r?`n" | ForEach-Object { if ($_ -match "^==> ([a-z-]+) has no plain ") { $Matches[1] } })
+            $noted = @($Output -split "`r?`n" | ForEach-Object { if ($_ -match "^ ([a-z-]+) has no plain ") { $Matches[1] } })
             $noted | Should -Be @(Get-AgentRow | Where-Object { ($_ -split "`t")[2] -eq 'no' } | ForEach-Object { ($_ -split "`t")[0] })
         }
 
@@ -581,7 +581,7 @@ Describe 'install.ps1' {
 
         It '-Agents is checked against the table before any step runs' {
             Invoke-Install -Params @{ Agents = 'claude,nope' }
-            $Failure | Should -BeExactly "agent-sandbox install: unknown agent 'nope' in -Agents; the agents are: $((Get-TsvId) -join ', ')"
+            $Failure | Should -BeExactly "[X] Unknown agent 'nope' in -Agents; the agents are: $((Get-TsvId) -join ', ')"
             Invoke-Install -Params @{ Agents = ',' }
             $Failure | Should -BeLike '*-Agents needs at least one agent*'
             Invoke-Install -Params @{ Agents = '1' }
@@ -617,7 +617,7 @@ Describe 'install.ps1' {
             $at = [array]::IndexOf($text, "`$env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'")
             $text[$at + 1] | Should -Be ". '$(Join-Path $Clone 'agent-sandbox.ps1')'"
             # The login steps.
-            $Output | Should -Match 'claude auth login'
+            $Output | Should -Match 'Log in to Claude for OpenCode'
         }
 
         It 'defaults to No, and on a re-run to the current value' {
@@ -625,7 +625,7 @@ Describe 'install.ps1' {
             Set-Answer 'claude,opencode' ''
             Invoke-Install
             Get-Subscription $ProfilePath | Should -BeNullOrEmpty
-            $Output | Should -Not -Match 'claude auth login'
+            $Output | Should -Not -Match 'Log in to Claude for OpenCode'
             Set-Answer '' 'yes'
             Invoke-Install
             Get-Subscription $ProfilePath | Should -Be '1'
@@ -644,7 +644,7 @@ Describe 'install.ps1' {
             $Failure | Should -BeNullOrEmpty
             $Output | Should -Not -Match ([regex]::Escape('[y/N]'))
             Get-Subscription $ProfilePath | Should -Be '1'
-            $Output | Should -Match 'claude auth login'
+            $Output | Should -Match 'Log in to Claude for OpenCode'
             # No terminal and no flag: kept.
             Invoke-Install -Params @{ Agents = 'claude,opencode' }
             Get-Subscription $ProfilePath | Should -Be '1'
