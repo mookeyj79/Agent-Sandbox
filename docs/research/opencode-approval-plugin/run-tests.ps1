@@ -29,7 +29,6 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
-$env:NO_COLOR = '1'
 
 $Here = $PSScriptRoot
 $Log = Join-Path $Here 'results.md'
@@ -110,6 +109,8 @@ if ((Step 'create the sandbox' @('create', '--no-input', '--name', $Name, 'openc
 $Inner = Get-InnerPath $Proj
 Log "`nProject inside the sandbox: ``$Inner``"
 
+$noColor = $env:NO_COLOR   # put back at the end: it would stay set in this window
+$env:NO_COLOR = '1'
 try {
     In 'setup (model, env, models, service and plugin help)' @('setup', $Model)
     $small = Ask 'Pick a smaller openai model from the list above to try as small_model, or press Enter to skip'
@@ -180,6 +181,7 @@ try {
     if ($other) { Note 'Other notes' $other }
 }
 finally {
+    $env:NO_COLOR = $noColor
     if ($Keep) { Log "`nSandbox $Name kept." } else { & sbx rm --force $Name 2>&1 | Out-Null; Log "`nSandbox $Name removed." }
     Write-Host "`nDone. Results: $Log" -ForegroundColor Green
 }

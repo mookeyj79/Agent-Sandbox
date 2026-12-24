@@ -24,7 +24,6 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
-$env:NO_COLOR = '1'
 
 $Here = $PSScriptRoot
 $Log = Join-Path $Here 'ollama-agents.md'
@@ -208,6 +207,8 @@ if (-not $Model) {
 }
 
 if (Test-Path $WsRoot) { Remove-Item -Recurse -Force $WsRoot }
+$noColor = $env:NO_COLOR   # put back at the end: it would stay set in this window
+$env:NO_COLOR = '1'
 try {
     foreach ($id in $Agents) {
         Write-Host "`n################ $id ################" -ForegroundColor Magenta
@@ -243,6 +244,7 @@ try {
     }
 }
 finally {
+    $env:NO_COLOR = $noColor
     foreach ($c in @($Created)) { & sbx rm --force $c.name 2>&1 | Out-Null }
     Write-Host "`nDone. Results: $Log" -ForegroundColor Green
 }
