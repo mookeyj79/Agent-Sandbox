@@ -190,6 +190,26 @@ EOF
     [[ "$output" == *"new host: -p hi"* ]]
 }
 
+@test "a wrapper changed on disk by anything else is loaded before the command runs" {
+    wrapper_clone
+    git -C "$clone" pull --quiet --ff-only   # as by hand, or from another window
+    export AGENT_SANDBOX_NO_UPDATE=1
+    claude -p one > "$BATS_TEST_TMPDIR/out"   # no run: the reload has to last in this shell
+    agent-sandbox --agent claude -p two >> "$BATS_TEST_TMPDIR/out"
+    [ "$(cat "$BATS_TEST_TMPDIR/out")" = "new main: claude -p one
+new main: claude -p two" ]
+    [ "$(sbx_calls)" = "" ]
+}
+
+@test "a changed wrapper that can't be loaded is tried once, not forever" {
+    wrapper_clone
+    _agent_sandbox_main() { echo "loaded main: $*"; }
+    echo 'if' > "$clone/agent-sandbox.sh"
+    AGENT_SANDBOX_NO_UPDATE=1 run claude -p hi
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"loaded main: claude -p hi"* ]]
+}
+
 @test "the agent list (no --agent) doesn't self-update" {
     wrapper_clone
     old=$(head_of "$clone")

@@ -191,6 +191,28 @@ Describe 'Invoke-AgentSandboxSelfUpdate' {
             $out | Should -Be @('new main: claude -p one', 'new main: claude -p two')
         }
 
+        It 'loads a wrapper changed on disk by anything else before the command runs' {
+            Invoke-Git -C $clone pull --quiet --ff-only   # as by hand, or from another window
+            $env:AGENT_SANDBOX_NO_UPDATE = '1'
+            claude -p hi 6>&1 | Should -Be 'new main: claude -p hi'
+            Get-SbxCall | Should -BeNullOrEmpty
+        }
+
+        It 'agent-sandbox loads a wrapper changed on disk too' {
+            Invoke-Git -C $clone pull --quiet --ff-only
+            $env:AGENT_SANDBOX_NO_UPDATE = '1'
+            agent-sandbox --agent claude -p hi 6>&1 | Should -Be 'new main: claude -p hi'
+        }
+
+        It "tries a changed wrapper that can't be loaded once, not forever" {
+            $env:AGENT_SANDBOX_NO_UPDATE = '1'
+            function Invoke-AgentSandbox { param([string]$Agent, [object[]]$AgentArgs) "loaded main: $Agent $AgentArgs" }
+            Set-Content (Join-Path $clone 'agent-sandbox.ps1') 'if ('
+            $ErrorActionPreference = 'Continue'
+            $out = try { claude -p hi 2>$null 6>$null } catch { claude -p hi 6>$null }
+            $out | Should -Be 'loaded main: claude -p hi'
+        }
+
         It "doesn't self-update for the agent list (no --agent)" {
             $old = Get-Head $clone
             try { agent-sandbox 6>$null 2>$null } catch { $null = $_ }
