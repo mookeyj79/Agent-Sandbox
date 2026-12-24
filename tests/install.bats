@@ -95,9 +95,9 @@ ready() {
 
 # A bootstrapped Nowhere: its clone, its stub at ~/.zshrc and its local override
 nowhere() {
-    mkdir -p "$HOME/Nowhere/bootstrap" "$HOME/.config/nowhere"
-    touch "$HOME/Nowhere/bootstrap/bootstrap.sh"
-    printf 'export NOWHERE_ROLE=devbox\nsource %s/Nowhere/zsh/profile.zsh\n' "$HOME" >"$HOME/.zshrc"
+    mkdir -p "$HOME/.nowhere/bootstrap" "$HOME/.config/nowhere"
+    touch "$HOME/.nowhere/bootstrap/bootstrap.sh"
+    printf 'export NOWHERE_ROLE=devbox\nsource %s/.nowhere/zsh/profile.zsh\n' "$HOME" >"$HOME/.zshrc"
     printf '# my settings\ntypeset -A NowhereGotoBookmarks=(src /src)\nexport GITHUB_TOKEN=x\n' >"$HOME/.config/nowhere/local.zsh"
     chmod 600 "$HOME/.config/nowhere/local.zsh"
 }
@@ -226,19 +226,19 @@ nowhere() {
     [ "$output" = "association /src $clone" ]
 }
 
-@test "Nowhere: found through NOWHERE_DIR too" {
+@test "Nowhere: found wherever its clone is" {
     ready
     nowhere
-    mv "$HOME/Nowhere" "$BATS_TEST_TMPDIR/nw"
-    NOWHERE_DIR=$BATS_TEST_TMPDIR/nw install
+    mv "$HOME/.nowhere" "$BATS_TEST_TMPDIR/nw"
+    install
     [ "$status" -eq 0 ]
     [ "$(blocks "$HOME/.config/nowhere/local.zsh")" -eq 1 ]
 }
 
 @test "a Nowhere clone that was never bootstrapped doesn't count" {
     ready
-    mkdir -p "$HOME/Nowhere/bootstrap"
-    touch "$HOME/Nowhere/bootstrap/bootstrap.sh"
+    mkdir -p "$HOME/.nowhere/bootstrap"
+    touch "$HOME/.nowhere/bootstrap/bootstrap.sh"
     install
     [ "$status" -eq 0 ]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]

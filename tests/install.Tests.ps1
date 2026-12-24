@@ -75,10 +75,10 @@ BeforeAll {
 
     # A bootstrapped Nowhere: its clone, its stub at the profile and its local override
     function Set-Nowhere {
-        New-Item -ItemType Directory -Force (Join-Path $HomeDir 'Nowhere/bootstrap'), (Join-Path $HomeDir '.config/nowhere') | Out-Null
-        New-Item -ItemType File (Join-Path $HomeDir 'Nowhere/bootstrap/bootstrap.ps1') | Out-Null
+        New-Item -ItemType Directory -Force (Join-Path $HomeDir '.nowhere/bootstrap'), (Join-Path $HomeDir '.config/nowhere') | Out-Null
+        New-Item -ItemType File (Join-Path $HomeDir '.nowhere/bootstrap/bootstrap.ps1') | Out-Null
         New-Item -ItemType Directory -Force (Split-Path $ProfilePath) | Out-Null
-        Set-Content $ProfilePath "`$env:NOWHERE_ROLE = 'devbox'`n. '$HomeDir/Nowhere/powershell/profile.ps1'"
+        Set-Content $ProfilePath "`$env:NOWHERE_ROLE = 'devbox'`n. '$HomeDir/.nowhere/powershell/profile.ps1'"
         Set-Content $LocalPath "# my settings`n`$NowhereGotoBookmarks = @{ src = 'C:\src' }"
     }
 }
@@ -234,11 +234,10 @@ Describe 'install.ps1' {
         $bookmarks['as'] | Should -Be $Clone
     }
 
-    It 'Nowhere: found through NOWHERE_DIR too' {
+    It 'Nowhere: found wherever its clone is' {
         Set-Ready
         Set-Nowhere
-        Move-Item (Join-Path $HomeDir 'Nowhere') (Join-Path $Root 'nw')
-        $env:NOWHERE_DIR = Join-Path $Root 'nw'
+        Move-Item (Join-Path $HomeDir '.nowhere') (Join-Path $Root 'nw')
         Invoke-Install
         $Failure | Should -BeNullOrEmpty
         Get-BlockCount $LocalPath | Should -Be 1
@@ -246,8 +245,8 @@ Describe 'install.ps1' {
 
     It "a Nowhere clone that was never bootstrapped doesn't count" {
         Set-Ready
-        New-Item -ItemType Directory -Force (Join-Path $HomeDir 'Nowhere/bootstrap') | Out-Null
-        New-Item -ItemType File (Join-Path $HomeDir 'Nowhere/bootstrap/bootstrap.ps1') | Out-Null
+        New-Item -ItemType Directory -Force (Join-Path $HomeDir '.nowhere/bootstrap') | Out-Null
+        New-Item -ItemType File (Join-Path $HomeDir '.nowhere/bootstrap/bootstrap.ps1') | Out-Null
         Invoke-Install
         Get-BlockCount $ProfilePath | Should -Be 1
         $LocalPath | Should -Not -Exist

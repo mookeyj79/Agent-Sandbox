@@ -161,13 +161,7 @@ $pwshProfile = $env:AGENT_SANDBOX_PROFILE
 if (-not $pwshProfile) {
     $pwshProfile = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Microsoft.PowerShell_profile.ps1'
 }
-function Test-Nowhere {
-    if (-not (Test-Path -LiteralPath $nowhereLocal)) { return $false }
-    if ($env:NOWHERE_ROLE) { return $true }
-    if ($env:NOWHERE_DIR -and (Test-Path -LiteralPath (Join-Path $env:NOWHERE_DIR 'bootstrap/bootstrap.ps1'))) { return $true }
-    Test-Path -LiteralPath (Join-Path $InstallHome 'Nowhere/bootstrap/bootstrap.ps1')
-}
-$nowhere = Test-Nowhere
+$nowhere = Test-Path -LiteralPath $nowhereLocal -PathType Leaf   # Nowhere's bootstrap creates it
 if ($nowhere) {
     $target = $nowhereLocal
     $files = @($nowhereLocal, $pwshProfile)   # the profile is Nowhere's stub, which bootstrap rewrites

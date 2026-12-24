@@ -2,7 +2,7 @@
 
 On a machine set up with [Nowhere](https://github.com/mookeyj79/Nowhere), `install.sh` / `install.ps1` load the wrapper from Nowhere's local override (`~/.config/nowhere/local.zsh` or `local.ps1`), not from `~/.zshrc` or `$PROFILE`. Nowhere's bootstrap rewrites those two files as its stub, so a line appended there is lost on the next bootstrap, while the local override is never overwritten. The install also adds a `goto as` bookmark there. Nowhere is optional: without it, the install writes to the shell's own profile, and it never installs or bootstraps Nowhere. Nothing in Nowhere names Agent-Sandbox.
 
-Nowhere counts as present only when it has been bootstrapped (its local override exists), found through `NOWHERE_ROLE`, `NOWHERE_DIR` or a clone at `~/Nowhere`. Every file the install doesn't own gets one block between `# >>> agent-sandbox >>>` and `# <<< agent-sandbox <<<`, appended at the end and replaced on a re-run. The bookmark adds to `NowhereGotoBookmarks` rather than resetting it.
+Nowhere counts as present when its local override exists: its bootstrap creates that file, so a clone that was never bootstrapped doesn't count. The install doesn't look for the clone or read Nowhere's variables. It once did, and missed Nowhere after the clone moved from `~/Nowhere` to `~/.nowhere`. Every file the install doesn't own gets one block between `# >>> agent-sandbox >>>` and `# <<< agent-sandbox <<<`, appended at the end and replaced on a re-run. The bookmark adds to `NowhereGotoBookmarks` rather than resetting it.
 
 ## Considered Options
 
