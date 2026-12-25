@@ -44,6 +44,37 @@ head_of() { git -C "$1" rev-parse --short HEAD; }
     [ -f "$stamp" ]
 }
 
+@test "an interactive shell doesn't announce the time limit's background jobs" {
+    local sh out
+    for sh in bash zsh; do
+        command -v "$sh" >/dev/null || continue
+        # Typed at a terminal, as the shell reports jobs only there.
+        cat > "$BATS_TEST_TMPDIR/type.py" <<'PY'
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:-1])
+os.write(fd, sys.argv[-1].encode())
+out = b""
+while True:
+    try:
+        data = os.read(fd, 65536)
+    except OSError:
+        break
+    if not data:
+        break
+    out += data
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace"))
+PY
+        local quiet=(--norc --noprofile -i)
+        [ "$sh" = zsh ] && quiet=(-fi)
+        out="$(python3 "$BATS_TEST_TMPDIR/type.py" "$sh" "${quiet[@]}" "source '$REPO_ROOT/agent-sandbox.sh'"$'\n'"_agent_sandbox_with_limit 9 sleep 0.2; echo ran=\$?"$'\nexit\n')"
+        [[ "$out" == *"ran=0"* ]]
+        ! grep -E '^\[[0-9]+\]' <<<"${out//$'\r'/}" || { echo "$sh: $out"; false; }
+    done
+}
+
 @test "says nothing when the clone is already current" {
     run _agent_sandbox_self_update "$clone"
     [ "$status" -eq 1 ]

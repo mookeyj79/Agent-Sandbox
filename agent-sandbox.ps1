@@ -126,7 +126,8 @@ function Write-AgentSandboxOutput {
     elseif ($env:AGENT_SANDBOX_DEBUG -eq '1') { $text | ForEach-Object { Write-Host $_ } }
 }
 
-$script:AgentSandboxStateDir      = $HOME   # skill-sync markers; tests point this elsewhere
+# Skill-sync markers. Tests set the variable, as $HOME can't be moved for a PowerShell they start.
+$script:AgentSandboxStateDir      = if ($env:_AGENT_SANDBOX_STATE_DIR) { $env:_AGENT_SANDBOX_STATE_DIR } else { $HOME }
 $script:AgentSandboxSkillTimeoutSec = 120
 $script:AgentSandboxUpdateTimeoutSec = 15
 # Our own skills (github.com/mookeyj79/Skills), installed whole. Reinstalled with --force once a
@@ -906,12 +907,13 @@ function Invoke-AgentSandboxTemplateRebuild {
     # Start rebuilding the agent's template from kit $Kit, without waiting for it: the session
     # starts meanwhile. A hidden PowerShell of the same kind runs the build, so closing this
     # window doesn't stop it. -EncodedCommand, as Start-Process doesn't quote its arguments.
-    param([string]$Agent, [string]$Kit)
+    # $Seen is the template it had when this start began (empty: none).
+    param([string]$Agent, [string]$Kit, [string]$Seen)
     if (-not (Test-AgentSandboxTemplateOn) -or -not $Kit) { return }
-    if ($env:_AGENT_SANDBOX_TEMPLATE_MODE -eq 'sync') { Invoke-AgentSandboxTemplateBuild $Agent $Kit; return }
+    if ($env:_AGENT_SANDBOX_TEMPLATE_MODE -eq 'sync') { Invoke-AgentSandboxTemplateBuild $Agent $Kit $Seen; return }
     $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
     $cmd = ". $(& $q (Join-Path $script:AgentSandboxDir 'agent-sandbox.ps1')); " +
-           "Invoke-AgentSandboxTemplateBuild $(& $q $Agent) $(& $q $Kit)"
+           "Invoke-AgentSandboxTemplateBuild $(& $q $Agent) $(& $q $Kit) $(& $q $Seen)"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
     Start-Process (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded -WindowStyle Hidden
 }
@@ -922,9 +924,11 @@ function Invoke-AgentSandboxTemplateBuild {
     # install the tooling with setup.sh --template (which also clears the staging folder), stop it,
     # save it, and remove it. The prep sandbox never runs the agent or logs in, so the template
     # holds nothing private. On success the new tag becomes current and the agent's older
-    # templates are removed; on failure it leaves a warning for the next start. One build per
-    # agent at a time: a lock older than an hour is from a build that died.
-    param([string]$Agent, [string]$Kit)
+    # templates are removed; on failure it leaves a warning for the next start, and keeps the
+    # install's log as <id>.failed.log. One build per agent at a time: a lock older than an hour
+    # is from a build that died. It builds nothing when another window has saved a template for
+    # this kit since the start ($Seen the template there was then).
+    param([string]$Agent, [string]$Kit, [string]$Seen)
     $dir = Get-AgentSandboxTemplateDir
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $lock = Join-Path $dir "$Agent.lock"
@@ -938,7 +942,11 @@ function Invoke-AgentSandboxTemplateBuild {
     $why = $null
     $tag = $null
     $log = Join-Path $dir "$Agent.log"
+    $failedLog = Join-Path $dir "$Agent.failed.log"
+    $where = ''
     try {
+        $now = "$(Get-AgentSandboxTemplateCurrent $Agent)"
+        if ($now -cne $Seen -and ($now -replace '-[^-]*$') -ceq (Get-AgentSandboxTemplateBase $Agent $Kit)) { return }
         & sbx rm --force $prep *> $null   # left by a build that died
         $size = Get-AgentSandboxSizeFlag -Quiet
         $out = & sbx create --no-input @size --name $prep $Agent 2>&1
@@ -951,7 +959,13 @@ function Invoke-AgentSandboxTemplateBuild {
             if ($LASTEXITCODE -ne 0) { $why = "sbx cp of sandbox/ into $prep" }
             if (-not $why) {
                 & sbx exec $prep bash "$($script:AgentSandboxStage)/setup.sh" --template $Agent *> $log
-                if ($LASTEXITCODE -ne 0) { $why = "installing the tooling (log: $log)" }
+                if ($LASTEXITCODE -ne 0) {
+                    # install_tools ends with the names of what failed.
+                    $names = @(Get-Content $log | ForEach-Object { if ($_ -match '^exit status 1: failed to install: *(.+?)\s*$') { $Matches[1] } })
+                    $why = if ($names) { "installing $($names[-1])" } else { 'installing the tooling' }
+                    $where = "; log: $failedLog"
+                    Move-Item -Force $log $failedLog
+                }
             }
             if (-not $why) {
                 & sbx stop $prep *> $null
@@ -969,8 +983,11 @@ function Invoke-AgentSandboxTemplateBuild {
             Remove-Item (Join-Path $dir "$Agent.warning") -Force -ErrorAction SilentlyContinue
             Invoke-AgentSandboxTemplatePrune $Agent $tag
         }
+        elseif ($now -and ($now -replace '-[^-]*$') -ceq (Get-AgentSandboxTemplateBase $Agent $Kit)) {
+            Set-Content -Path (Join-Path $dir "$Agent.warning") -Value "Couldn't rebuild $Agent's template ($why failed$where), so $Agent sandboxes still start from the earlier one."
+        }
         else {
-            Set-Content -Path (Join-Path $dir "$Agent.warning") -Value "Couldn't build $Agent's template ($why failed), so $Agent sandboxes still install their tooling at each start. The next $Agent start tries again."
+            Set-Content -Path (Join-Path $dir "$Agent.warning") -Value "Couldn't build $Agent's template ($why failed$where), so $Agent sandboxes still install their tooling at each start. The next $Agent start tries again."
         }
     }
     finally {
@@ -1139,6 +1156,7 @@ function Invoke-AgentSandbox {
     # A template the agent has outgrown still starts this session, which has just updated the
     # agent, and is rebuilt too, at most once a day.
     $rebuildKit = $null
+    $hadTag = $tag
     $kit = $null
     $script:AgentSandboxAgentUpdated = $false
     if ($tag) {
@@ -1190,7 +1208,7 @@ function Invoke-AgentSandbox {
         if ($tag -and $script:AgentSandboxAgentUpdated -and
             -not "$(Get-AgentSandboxTemplateCurrent $Agent)".EndsWith("-$(Get-AgentSandboxToday)")) { $rebuildKit = $kit }
         # After setup, so the build's install doesn't slow this one's.
-        Invoke-AgentSandboxTemplateRebuild $Agent $rebuildKit
+        Invoke-AgentSandboxTemplateRebuild $Agent $rebuildKit $hadTag
 
         # `sbx exec`, not `sbx run`: run always adds --dangerously-skip-permissions, which overrides
         # the permission mode set in settings.json. exec runs exactly the command we give it.

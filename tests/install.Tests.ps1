@@ -84,6 +84,15 @@ BeforeAll {
 }
 
 Describe 'install.ps1' {
+    BeforeAll {
+        function Get-RealSkillRecord {
+            foreach ($f in '.agent-sandbox-skills-added', '.agent-sandbox-skills-updated') {
+                $p = Join-Path $HOME $f
+                if (Test-Path $p) { "$f $((Get-Item $p -Force).LastWriteTimeUtc.Ticks)" } else { "$f none" }
+            }
+        }
+        $realSkillRecord = @(Get-RealSkillRecord)
+    }
     BeforeEach {
         $savedPath = $env:PATH
         $script:Root = Join-Path ([IO.Path]::GetTempPath()) ("agent-sandbox-install-" + [guid]::NewGuid())
@@ -113,6 +122,7 @@ Describe 'install.ps1' {
 
         $env:AGENT_SANDBOX_REPO = $Origin
         $env:AGENT_SANDBOX_HOME = $HomeDir
+        $env:_AGENT_SANDBOX_STATE_DIR = $HomeDir   # where a real wrapper's skill sync keeps its record
         $script:ProfilePath = Join-Path $HomeDir 'Documents/PowerShell/Microsoft.PowerShell_profile.ps1'
         $env:AGENT_SANDBOX_PROFILE = $ProfilePath
         $script:LocalPath = Join-Path $HomeDir '.config/nowhere/local.ps1'
@@ -137,11 +147,17 @@ Describe 'install.ps1' {
         $env:PATH = $savedPath
         $fakes = @('gh', 'winget', 'Get-CimInstance', 'Read-Host') + @(Get-AgentRow | ForEach-Object { (($_ -split "`t")[1] -split '\|')[0] })
         foreach ($f in $fakes) { Remove-Item "Function:\$f" -ErrorAction SilentlyContinue }
-        foreach ($v in 'AGENT_SANDBOX_REPO', 'AGENT_SANDBOX_HOME', 'AGENT_SANDBOX_PROFILE', 'AGENT_SANDBOX_DIR', 'NOWHERE_DIR', 'AGENT_SANDBOX_TTY', 'AGENT_SANDBOX_AGENTS',
+        foreach ($v in 'AGENT_SANDBOX_REPO', 'AGENT_SANDBOX_HOME', '_AGENT_SANDBOX_STATE_DIR', 'AGENT_SANDBOX_PROFILE', 'AGENT_SANDBOX_DIR', 'NOWHERE_DIR', 'AGENT_SANDBOX_TTY', 'AGENT_SANDBOX_AGENTS',
                        'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1', 'GIT_CONFIG_KEY_2', 'GIT_CONFIG_VALUE_2') {
             Remove-Item "env:$v" -ErrorAction SilentlyContinue
         }
         Remove-Item $Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    AfterAll {
+        # A fake sbx installs nothing, so a record in your real home folder would keep the skills
+        # from ever being installed.
+        Get-RealSkillRecord | Should -Be $realSkillRecord
     }
 
     It 'fresh machine: installs the tools, signs in, sets up sbx and loads the wrapper' {

@@ -263,6 +263,16 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
     [ "$(grep -c '^apt-get update$' "$BATS_TEST_TMPDIR/sudo.log")" = 3 ]
 }
 
+@test "stops the kit's own apt-get update when it holds the lock for a minute" {
+    stub_installer
+    # Updates fail until the kit's hung one is stopped.
+    sed -i 's|^exit 0$|case "$*" in "apt-get update") [ -e "'"$BATS_TEST_TMPDIR"'/stopped" ]; exit ;; "pkill -x -f apt-get update -qq -y") : > "'"$BATS_TEST_TMPDIR"'/stopped" ;; esac; exit 0|' "$BATS_TEST_TMPDIR/bin/sudo"
+    printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/sleep"; chmod +x "$BATS_TEST_TMPDIR/bin/sleep"
+    run run_setup = = =
+    [ "$(tools_result)" = "exit status 0" ]
+    [ "$(grep -c '^apt-get update$' "$BATS_TEST_TMPDIR/sudo.log")" = 7 ]
+}
+
 @test "--template installs the tooling, then removes the staging folder and setup's work folder" {
     stub_installer
     run bash "$stage/setup.sh" --template claude

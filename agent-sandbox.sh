@@ -561,8 +561,9 @@ _agent_sandbox_sweep() {
 }
 
 # Run a command with a time limit in seconds, killing it if it overruns. Exit status is the
-# command's (or the signal's, if killed). Portable: stock macOS has no `timeout`.
-_agent_sandbox_with_limit() {
+# command's (or the signal's, if killed). Portable: stock macOS has no `timeout`. A subshell, as
+# your interactive shell would announce each background job on screen ("[4] 20839").
+_agent_sandbox_with_limit() (
     local secs="$1" pid watcher rc
     shift
     "$@" &
@@ -579,8 +580,8 @@ _agent_sandbox_with_limit() {
     rc=$?
     kill "$watcher" 2>/dev/null
     wait "$watcher" 2>/dev/null
-    return "$rc"
-}
+    exit "$rc"
+)
 
 # Self-update: fast-forward the clone to its remote's default branch, at most once a day, when
 # it's on that branch with no local changes or commits (untracked files don't count). With local
@@ -872,15 +873,15 @@ _agent_sandbox_template_warning() {
 }
 
 # Start rebuilding agent $1's template from kit $2, without waiting for it: the session starts
-# meanwhile. Its own process group would outlive the window, so it ignores the hangup and Ctrl+C
-# that the agent's terminal sends.
+# meanwhile. $3 is the template it had when this start began (empty: none). Its own process group
+# would outlive the window, so it ignores the hangup and Ctrl+C that the agent's terminal sends.
 _agent_sandbox_template_rebuild() {
     _agent_sandbox_template_on && [ -n "$2" ] || return 0
     if [ "${_AGENT_SANDBOX_TEMPLATE_MODE:-}" = sync ]; then
-        _agent_sandbox_template_build "$1" "$2"
+        _agent_sandbox_template_build "$1" "$2" "$3"
         return 0
     fi
-    ( (trap '' HUP INT; _agent_sandbox_template_build "$1" "$2") </dev/null >/dev/null 2>&1 & )
+    ( (trap '' HUP INT; _agent_sandbox_template_build "$1" "$2" "$3") </dev/null >/dev/null 2>&1 & )
 }
 
 # Build agent $1's template from its kit ($2 the digest seen at start; the prep sandbox's own
@@ -888,10 +889,12 @@ _agent_sandbox_template_rebuild() {
 # the tooling with setup.sh --template (which also clears the staging folder), stop it, save it,
 # and remove it. The prep sandbox never runs the agent or logs in, so the template holds nothing
 # private. On success the new tag becomes current and the agent's older templates are removed;
-# on failure it leaves a warning for the next start. One build per agent at a time: a lock older
-# than an hour is from a build that died.
+# on failure it leaves a warning for the next start, and keeps the install's log as <id>.failed.log.
+# One build per agent at a time: a lock older than an hour is from a build that died. It builds
+# nothing when another window has saved a template for this kit since the start ($3 the template
+# there was then).
 _agent_sandbox_template_build() {
-    local id="$1" kit="$2" dir prep tag out why=""
+    local id="$1" kit="$2" seen="$3" dir prep tag out why="" log="" now
     dir="$(_agent_sandbox_template_dir)"
     mkdir -p "$dir" || return 1
     # The lock is a file made only if it doesn't exist (noclobber), as the PowerShell wrapper's.
@@ -899,6 +902,11 @@ _agent_sandbox_template_build() {
         [ -n "$(find "$dir/$id.lock" -mmin +60 2>/dev/null)" ] || return 0
         rm -f "$dir/$id.lock"
         (set -C; : > "$dir/$id.lock") 2>/dev/null || return 0
+    fi
+    now="$(_agent_sandbox_template_current "$id")"
+    if [ "$now" != "$seen" ] && [ "${now%-*}" = "$(_agent_sandbox_template_base "$id" "$kit")" ]; then
+        rm -f "$dir/$id.lock"
+        return 0
     fi
     # Not a session sandbox's name, so the sweep never takes it for one.
     prep="agent-sandbox-template-$id"
@@ -914,7 +922,11 @@ _agent_sandbox_template_build() {
         if ! sbx cp "$(_agent_sandbox_hostpath "$_AGENT_SANDBOX_DIR/sandbox")" "$prep:$_AGENT_SANDBOX_STAGE" >/dev/null 2>&1; then
             why="sbx cp of sandbox/ into $prep"
         elif ! sbx exec "$prep" bash "$_AGENT_SANDBOX_STAGE/setup.sh" --template "$id" </dev/null >"$dir/$id.log" 2>&1; then
-            why="installing the tooling (log: $dir/$id.log)"
+            # install_tools ends with the names of what failed.
+            why="$(tr -d '\r' < "$dir/$id.log" | sed -n 's/^exit status 1: failed to install: *//p' | tail -n 1)"
+            why="installing ${why:-the tooling}"
+            log="; log: $dir/$id.failed.log"
+            mv -f "$dir/$id.log" "$dir/$id.failed.log"
         elif ! sbx stop "$prep" >/dev/null 2>&1; then
             why="sbx stop $prep"
         elif ! sbx template save --no-input "$prep" "$tag" </dev/null >/dev/null 2>&1; then
@@ -926,8 +938,10 @@ _agent_sandbox_template_build() {
         printf '%s\n' "$tag" > "$dir/$id.tmp" && mv -f "$dir/$id.tmp" "$dir/$id"
         rm -f "$dir/$id.warning"
         _agent_sandbox_template_prune "$id" "$tag"
+    elif [ -n "$now" ] && [ "${now%-*}" = "$(_agent_sandbox_template_base "$id" "$kit")" ]; then
+        echo "Couldn't rebuild $id's template ($why failed$log), so $id sandboxes still start from the earlier one." > "$dir/$id.warning"
     else
-        echo "Couldn't build $id's template ($why failed), so $id sandboxes still install their tooling at each start. The next $id start tries again." > "$dir/$id.warning"
+        echo "Couldn't build $id's template ($why failed$log), so $id sandboxes still install their tooling at each start. The next $id start tries again." > "$dir/$id.warning"
     fi
     rm -f "$dir/$id.lock"
     return 0
@@ -987,8 +1001,9 @@ _agent_sandbox_main() {
     # after which the template is rebuilt (rebuild_kit holds that start's kit).
     # A template the agent has outgrown still starts this session, which has just updated the agent,
     # and is rebuilt too, at most once a day.
-    local tag="" kit="" rebuild_kit="" agent_updated=""
+    local tag="" kit="" rebuild_kit="" agent_updated="" had_tag
     _agent_sandbox_template_on && tag="$(_agent_sandbox_template_current "$id")"
+    had_tag="$tag"
     # Built with other tooling: setup would install what's missing at every start.
     [[ "${tag%-*}" == *"$(_agent_sandbox_tools_suffix)" ]] || tag=""
     if [ -n "$tag" ]; then
@@ -1039,7 +1054,7 @@ _agent_sandbox_main() {
         rebuild_kit="$kit"
     fi
     # After setup, so the build's install doesn't slow this one's.
-    _agent_sandbox_template_rebuild "$id" "$rebuild_kit"
+    _agent_sandbox_template_rebuild "$id" "$rebuild_kit" "$had_tag"
 
     # `sbx exec`, not `sbx run`: run always adds --dangerously-skip-permissions, which overrides
     # the permission mode set in settings.json. exec runs exactly the command we give it.
