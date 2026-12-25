@@ -873,8 +873,8 @@ _agent_sandbox_template_warning() {
 }
 
 # Start rebuilding agent $1's template from kit $2, without waiting for it: the session starts
-# meanwhile. $3 is the template it had when this start began (empty: none). Its own process group would outlive the window, so it ignores the hangup and Ctrl+C
-# that the agent's terminal sends.
+# meanwhile. $3 is the template it had when this start began (empty: none). Its own process group
+# would outlive the window, so it ignores the hangup and Ctrl+C that the agent's terminal sends.
 _agent_sandbox_template_rebuild() {
     _agent_sandbox_template_on && [ -n "$2" ] || return 0
     if [ "${_AGENT_SANDBOX_TEMPLATE_MODE:-}" = sync ]; then

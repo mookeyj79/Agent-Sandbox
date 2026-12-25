@@ -247,7 +247,7 @@ Describe 'templates' {
         Get-SbxCall | Where-Object { $_ -like '*agent-sandbox-template-*' } | Should -BeNullOrEmpty
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
             $WindowStyle -eq 'Hidden' -and $ArgumentList[-2] -eq '-EncodedCommand' -and
-            [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1])) -like "*agent-sandbox.ps1'; *Invoke-AgentSandboxTemplateBuild 'claude' '7e9ba32e28eb'"
+            [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($ArgumentList[-1])) -like "*agent-sandbox.ps1'; *Invoke-AgentSandboxTemplateBuild 'claude' '7e9ba32e28eb' ''"
         }
     }
 
