@@ -171,8 +171,32 @@ Describe 'templates' {
         agent-sandbox --agent claude 6>$null
         Get-SbxCall | Where-Object { $_ -like 'template save*' } | Should -BeNullOrEmpty
         Join-Path $boxes 'agent-sandbox-template-claude' | Should -Not -Exist
-        Get-Content -Raw (Join-Path $tdir 'claude.warning') | Should -BeLike "*installing the tooling (log: $(Join-Path $tdir 'claude.log')) failed*"
-        Get-Content -Raw (Join-Path $tdir 'claude.log') | Should -BeLike '*failed to install: prek*'
+        Get-Content -Raw (Join-Path $tdir 'claude.warning') | Should -BeLike "Couldn't build claude's template (installing prek failed; log: $(Join-Path $tdir 'claude.failed.log'))*"
+        # A build that works keeps the failed one's log.
+        Remove-Item (Join-Path $env:FAKE_SBX_DIR 'template-setup-fails')
+        agent-sandbox --agent claude 6>$null
+        Join-Path $tdir 'claude' | Should -Exist
+        Get-Content -Raw (Join-Path $tdir 'claude.failed.log') | Should -BeLike '*failed to install: prek*'
+    }
+
+    It "a start that began without a template doesn't build one another window has saved since" {
+        agent-sandbox --agent claude 6>$null
+        Clear-SbxCall
+        Invoke-AgentSandboxTemplateBuild claude 7e9ba32e28eb ''
+        Get-SbxCall | Should -BeNullOrEmpty
+        Join-Path $tdir 'claude.lock' | Should -Not -Exist
+        # One that was there at the start is rebuilt.
+        Invoke-AgentSandboxTemplateBuild claude 7e9ba32e28eb "agent-sandbox-claude:$kit"
+        Get-SbxCall | Where-Object { $_ -like 'template save *' } | Should -Not -BeNullOrEmpty
+    }
+
+    It 'a failed rebuild says the earlier template is still used' {
+        agent-sandbox --agent claude 6>$null
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'template-setup-fails') | Out-Null
+        Invoke-AgentSandboxTemplateBuild claude 7e9ba32e28eb "agent-sandbox-claude:$kit"
+        (Get-Content -Raw (Join-Path $tdir 'claude.warning')).Trim() |
+            Should -Be "Couldn't rebuild claude's template (installing prek failed; log: $(Join-Path $tdir 'claude.failed.log')), so claude sandboxes still start from the earlier one."
+        (Get-Content -Raw (Join-Path $tdir 'claude')).Trim() | Should -Be "agent-sandbox-claude:$kit"
     }
 
     It "a build already running for the agent isn't started twice; a lock over an hour old is taken over" {

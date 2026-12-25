@@ -63,7 +63,7 @@ All state lives under $FAKE_SBX_DIR:
                                `sbx template rm <image id or repository:tag>` removes them
   template-create-fails      if present, `sbx create -t` fails, even for a saved template
                              `sbx create -t <tag>` also fails for a tag not in templates
-  template-setup-fails       if present, `setup.sh --template <id>` fails
+  template-setup-fails       if present, `setup.sh --template <id>` fails, ending as install_tools does
   template-save-fails        if present, `sbx template save` fails
   sandboxes/<name>/template  the template a sandbox was created from, if any
 """
@@ -431,7 +431,7 @@ def main(argv):
         # wrappers see of it, the same for every agent.
         if rest[1:3] == ["bash", "/tmp/agent-sandbox/setup.sh"] and rest[3:4] == ["--template"]:
             if os.path.exists(os.path.join(STATE, "template-setup-fails")):
-                print("[X] Failed to install: prek", file=sys.stderr)
+                print("exit status 1: failed to install: prek", file=sys.stderr)
                 return 1
             shutil.rmtree(os.path.join(SANDBOXES, name, "fs", "tmp/agent-sandbox"), ignore_errors=True)
             return 0

@@ -24,10 +24,12 @@ tools_installed() {
 install_tools() {
     local failed="" i
     # The image ships with empty package lists, so nothing installs until an update succeeds.
-    # Something else in the sandbox runs apt-get at startup, so retry while it holds apt's lock
-    # (and in case the network isn't ready yet), for up to 3 minutes.
+    # The kit runs `apt-get update -qq -y` in the background at startup, so retry while it holds
+    # apt's lock (and in case the network isn't ready yet), for up to 3 minutes. It can hang and
+    # hold the lock for all of them, so after a minute stop it (only that exact command).
     for i in $(seq 18); do
         sudo apt-get update && break
+        [ "$i" = 6 ] && sudo pkill -x -f 'apt-get update -qq -y'
         [ "$i" = 18 ] && failed=" apt-get-update"
         sleep 10
     done

@@ -166,8 +166,31 @@ built_on() {
     agent-sandbox --agent claude 2>/dev/null
     [ -z "$(calls_matching '^template save')" ]
     [ ! -d "$FAKE_SBX_DIR/sandboxes/agent-sandbox-template-claude" ]
-    grep -q "installing the tooling (log: $tdir/claude.log) failed" "$tdir/claude.warning"
-    grep -q 'Failed to install: prek' "$tdir/claude.log"
+    grep -qF "Couldn't build claude's template (installing prek failed; log: $tdir/claude.failed.log)" "$tdir/claude.warning"
+    # A build that works keeps the failed one's log.
+    rm "$FAKE_SBX_DIR/template-setup-fails"
+    agent-sandbox --agent claude 2>/dev/null
+    [ -e "$tdir/claude" ]
+    grep -q 'failed to install: prek' "$tdir/claude.failed.log"
+}
+
+@test "a start that began without a template doesn't build one another window has saved since" {
+    agent-sandbox --agent claude 2>/dev/null
+    : > "$FAKE_SBX_DIR/calls"
+    _agent_sandbox_template_build claude 7e9ba32e28eb ""
+    [ -z "$(sbx_calls)" ]
+    [ ! -e "$tdir/claude.lock" ]
+    # One that was there at the start is rebuilt.
+    _agent_sandbox_template_build claude 7e9ba32e28eb "agent-sandbox-claude:$kit"
+    [ -n "$(calls_matching '^template save ')" ]
+}
+
+@test "a failed rebuild says the earlier template is still used" {
+    agent-sandbox --agent claude 2>/dev/null
+    touch "$FAKE_SBX_DIR/template-setup-fails"
+    _agent_sandbox_template_build claude 7e9ba32e28eb "agent-sandbox-claude:$kit"
+    [ "$(cat "$tdir/claude.warning")" = "Couldn't rebuild claude's template (installing prek failed; log: $tdir/claude.failed.log), so claude sandboxes still start from the earlier one." ]
+    [ "$(cat "$tdir/claude")" = "agent-sandbox-claude:$kit" ]
 }
 
 @test "a build already running for the agent isn't started twice; a lock over an hour old is taken over" {
