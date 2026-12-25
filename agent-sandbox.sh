@@ -653,12 +653,17 @@ _AGENT_SANDBOX_SKILL_REPOS=(mattpocock/skills)
 # Skill sync: make sure our own skills, and every repo in _AGENT_SANDBOX_SKILL_REPOS, are
 # installed in sbx, and refresh installed skills at most once a day. Never stops the agent from
 # starting: a failed or stuck install prints how to retry, and the next run tries again.
+# The record can outlive the skills (sbx reinstalled, its state deleted): when sbx says it has
+# none at all, forget the record and install them again. One skill removed by hand stays removed.
 # State in $HOME: .agent-sandbox-skills-added (installed skill repos, one per line) and
 # .agent-sandbox-skills-updated (time of the last refresh).
 _agent_sandbox_sync_skills() {
     local added="$HOME/.agent-sandbox-skills-added" stamp="$HOME/.agent-sandbox-skills-updated"
     local own="$_AGENT_SANDBOX_OWN_SKILLS" src
 
+    if [ -s "$added" ] && [[ "$(sbx skills ls </dev/null 2>/dev/null)" == *"No skills found in "* ]]; then
+        rm -f "$added"
+    fi
     if ! grep -qxF "$own" "$added" 2>/dev/null; then
         # --force: copies installed from this repo, where these skills used to live, have to be
         # replaced, or `sbx skills update` keeps looking for them here.

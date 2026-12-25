@@ -158,7 +158,7 @@ host_claude() {
             # Before setup, which puts them in the agent's own skills folder.
             [ "$(sbx_calls | grep -n 'skills-store' | cut -d: -f1)" -lt "$(sbx_calls | grep -n "setup.sh --agent $id" | head -1 | cut -d: -f1)" ]
         else
-            [ -z "$(calls_matching 'skills')" ]
+            [ -z "$(calls_matching '^cp .*skills')" ]
         fi
     done < <(agent_rows)
 }

@@ -13,6 +13,9 @@ Describe 'Sync-AgentSandboxSkill' {
         $stamp = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated'
         # Most tests aren't about the daily refresh: make it look recent.
         Set-Content $stamp (Get-Date -Format o)
+        # And sbx has skills, so what's recorded as installed is believed.
+        $store = Join-Path $env:FAKE_SBX_DIR 'skills-store'
+        New-Item -ItemType Directory -Force (Join-Path $store 'land') | Out-Null
     }
     AfterEach { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 
@@ -27,14 +30,34 @@ Describe 'Sync-AgentSandboxSkill' {
     It "installs nothing that is already recorded" {
         Set-Content $added 'mookeyj79/Skills', 'mattpocock/skills'
         Sync-AgentSandboxSkill
-        Get-SbxCall | Should -BeNullOrEmpty
+        Get-SbxCall | Should -Be @('skills ls')
+    }
+
+    It 'installs recorded skills again when sbx has lost them' {
+        Set-Content $added 'mookeyj79/Skills', 'mattpocock/skills'
+        Remove-Item $store -Recurse
+        Sync-AgentSandboxSkill 6>&1 | Should -BeNullOrEmpty
+        Get-SbxCall | Should -Be @(
+            'skills ls',
+            'skills add mookeyj79/Skills --force --no-input',
+            'skills add mattpocock/skills --no-input')
+        Get-Content $added | Should -Be @('mookeyj79/Skills', 'mattpocock/skills')
+    }
+
+    It "believes the record when sbx can't list its skills" {
+        Set-Content $added 'mookeyj79/Skills', 'mattpocock/skills'
+        Remove-Item $store -Recurse
+        Set-Content (Join-Path $env:FAKE_SBX_DIR 'skills-ls-fails') ''
+        Sync-AgentSandboxSkill 6>&1 | Should -BeNullOrEmpty
+        Get-SbxCall | Should -Be @('skills ls')
+        Get-Content $added | Should -Be @('mookeyj79/Skills', 'mattpocock/skills')
     }
 
     It 'replaces skills recorded from this repo from the skills repo, and forgets them' {
         Set-Content $added 'clean-git', 'land', 'mattpocock/skills', 'other/repo'
         Set-Content (Join-Path $env:FAKE_SBX_DIR 'skill-mookeyj79__Skills') 'exists'
         Sync-AgentSandboxSkill 6>&1 | Should -BeNullOrEmpty
-        Get-SbxCall | Should -Be @('skills add mookeyj79/Skills --force --no-input')
+        Get-SbxCall | Should -Be @('skills ls', 'skills add mookeyj79/Skills --force --no-input')
         Get-Content $added | Should -Be @('mattpocock/skills', 'other/repo', 'mookeyj79/Skills')
     }
 
@@ -82,7 +105,7 @@ Describe 'Sync-AgentSandboxSkill' {
         (Get-Item $stamp -Force).LastWriteTime = (Get-Date).AddDays(-2)
         Sync-AgentSandboxSkill
         foreach ($i in 1..50) { if (@(Get-SbxCall) -contains 'skills update') { break }; Start-Sleep -Milliseconds 200 }
-        Get-SbxCall | Should -Be @('skills add mookeyj79/Skills --force --no-input', 'skills update')
+        Get-SbxCall | Should -Be @('skills ls', 'skills add mookeyj79/Skills --force --no-input', 'skills update')
         (Get-Item $stamp -Force).LastWriteTime | Should -BeGreaterThan (Get-Date).AddMinutes(-1)
     }
 
@@ -90,6 +113,6 @@ Describe 'Sync-AgentSandboxSkill' {
         Set-Content $added 'mookeyj79/Skills', 'mattpocock/skills'
         Sync-AgentSandboxSkill
         Start-Sleep -Milliseconds 500
-        Get-SbxCall | Should -BeNullOrEmpty
+        Get-SbxCall | Should -Be @('skills ls')
     }
 }

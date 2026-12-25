@@ -7,6 +7,8 @@ setup() {
     setup_fake_sbx
     # Most tests aren't about the daily refresh: make it look recent.
     date > "$HOME/.agent-sandbox-skills-updated"
+    # And sbx has skills, so what's recorded as installed is believed.
+    mkdir -p "$FAKE_SBX_DIR/skills-store/land"
 }
 
 installed() { cat "$HOME/.agent-sandbox-skills-added" 2>/dev/null; }
@@ -23,7 +25,28 @@ record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
 @test "installs nothing that's already recorded" {
     record mookeyj79/Skills mattpocock/skills
     _agent_sandbox_sync_skills
-    [ "$(sbx_calls)" = "" ]
+    [ "$(sbx_calls)" = "skills ls" ]
+}
+
+@test "recorded skills that sbx has lost are installed again" {
+    record mookeyj79/Skills mattpocock/skills
+    rm -r "$FAKE_SBX_DIR/skills-store"
+    run _agent_sandbox_sync_skills
+    [ "$status" -eq 0 ]
+    [ "$output" = "" ]
+    [ "$(sbx_calls)" = $'skills ls\nskills add mookeyj79/Skills --force --no-input\nskills add mattpocock/skills --no-input' ]
+    [ "$(installed)" = $'mookeyj79/Skills\nmattpocock/skills' ]
+}
+
+@test "when sbx can't list its skills, the record is believed" {
+    record mookeyj79/Skills mattpocock/skills
+    rm -r "$FAKE_SBX_DIR/skills-store"
+    touch "$FAKE_SBX_DIR/skills-ls-fails"
+    run _agent_sandbox_sync_skills
+    [ "$status" -eq 0 ]
+    [ "$output" = "" ]
+    [ "$(sbx_calls)" = "skills ls" ]
+    [ "$(installed)" = $'mookeyj79/Skills\nmattpocock/skills' ]
 }
 
 @test "skills recorded from this repo are replaced from the skills repo, and forgotten" {
@@ -32,7 +55,7 @@ record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
     run _agent_sandbox_sync_skills
     [ "$status" -eq 0 ]
     [ "$output" = "" ]
-    [ "$(sbx_calls)" = "skills add mookeyj79/Skills --force --no-input" ]
+    [ "$(sbx_calls)" = $'skills ls\nskills add mookeyj79/Skills --force --no-input' ]
     [ "$(installed)" = $'mattpocock/skills\nother/repo\nmookeyj79/Skills' ]
 }
 
@@ -86,7 +109,7 @@ record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
     _agent_sandbox_sync_skills
     # The refresh runs in the background.
     for _ in $(seq 25); do [[ "$(sbx_calls)" == *"skills update"* ]] && break; sleep 0.2; done
-    [ "$(sbx_calls)" = $'skills add mookeyj79/Skills --force --no-input\nskills update' ]
+    [ "$(sbx_calls)" = $'skills ls\nskills add mookeyj79/Skills --force --no-input\nskills update' ]
     [ -n "$(find "$HOME/.agent-sandbox-skills-updated" -mmin -1)" ]
 }
 
@@ -94,5 +117,5 @@ record() { printf '%s\n' "$@" > "$HOME/.agent-sandbox-skills-added"; }
     record mookeyj79/Skills mattpocock/skills
     _agent_sandbox_sync_skills
     sleep 0.5
-    [ "$(sbx_calls)" = "" ]
+    [ "$(sbx_calls)" = "skills ls" ]
 }
