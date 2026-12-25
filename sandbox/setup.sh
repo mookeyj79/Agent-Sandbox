@@ -510,7 +510,7 @@ add_ollama_opencode() {
     # the Modelfile both fixes it and tells OpenCode, so warn on every start until it's there.
     unknown="$(awk -F'\t' 'NR == FNR { known[$1]; next } $0 != "" && !($0 in known)' <(printf '%s\n' "$contexts") <(printf '%s\n' "$ollama_models") | paste -sd, - | sed 's/,/, /g')"
     [ -z "$unknown" ] ||
-        warn "Ollama didn't say what context $unknown $( [[ "$unknown" == *,* ]] && echo run || echo runs ) with, so OpenCode can't tell when to compact, and Ollama's default (often 4096 tokens) is too small for it. Give each a num_ctx of 32768 or more in its Modelfile (README: Ollama), then start a new sandbox."
+        warn "Ollama didn't say what context $unknown $( [[ "$unknown" == *,* ]] && echo run || echo runs ) with, so OpenCode can't tell when to compact, and Ollama's default (often 4096 tokens) is too small for it. Give each a num_ctx of 32768 or more in its Modelfile (docs/ollama.md), then start a new sandbox."
     { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
         jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$contexts" '
             ([$contexts | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}]

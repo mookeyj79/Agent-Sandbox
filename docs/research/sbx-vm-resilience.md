@@ -174,8 +174,8 @@ and `Get-Process docker-docklet`. On Windows the daemon may keep showing a dead 
    `OLLAMA_NUM_PARALLEL`, [Ollama FAQ](https://docs.ollama.com/faq)) + Σ sandbox `--memory`. On a 16 GB host with a
    local model, use something like `--memory 6g` and one busy sandbox at a time. That needs a `--memory` (and
    `--cpus`) option in the wrappers, because no global setting exists. It can only change at creation (#996).
-   - Keep Ollama's footprint fixed. The README's `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1` already do
-     that.
+   - Keep Ollama's footprint fixed. `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1` do that
+     (`docs/ollama.md`).
    - Add host swap or host zram, so pressure slows things down instead of triggering a kill.
    - **Unconfirmed**: whether to protect the VM with `oom_score_adj`. Writing a negative value to `docker-docklet`'s
      `/proc/<pid>/oom_score_adj` ([proc.rst](https://docs.kernel.org/filesystems/proc.html)) needs root, has to be

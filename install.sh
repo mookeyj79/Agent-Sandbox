@@ -661,5 +661,5 @@ else
     echo "    Open a new terminal, cd into a project and run $first.$login"
 fi
 if [ "$SUB" = 1 ]; then
-    echo "    Log in to Claude for OpenCode: README, \"Claude subscription in OpenCode\""
+    echo "    Log in to Claude for OpenCode: docs/opencode.md, \"Claude subscription\""
 fi

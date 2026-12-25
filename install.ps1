@@ -548,5 +548,5 @@ if (-not $first) { $first = "agent-sandbox --agent $(($chosen -split ',')[0])" }
 Write-Step 'Left to do:'
 foreach ($c in $Left) { Write-Host "    Run: $c" }
 Write-Host "    Open a new PowerShell 7 window (pwsh), cd into a project and run $first.$login"
-if ($subscription) { Write-Host '    Log in to Claude for OpenCode: README, "Claude subscription in OpenCode"' }
+if ($subscription) { Write-Host '    Log in to Claude for OpenCode: docs/opencode.md, "Claude subscription"' }
 Show-Log

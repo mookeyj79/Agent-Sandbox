@@ -1564,7 +1564,7 @@ ROWS
     run bash "$stage/launch.sh" --agent docker-agent -p x
     [ "$status" -eq 0 ]
     [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [-p] [x]" ]
-    # Asked for by its path, as the README says, it is run.
+    # Asked for by its path, as docs/ollama.md says, it is run.
     : > "$FAKE_TOOLS_DIR/calls"
     run bash "$stage/launch.sh" --agent docker-agent "$ollama_agent_file"
     [ "$(cat "$FAKE_TOOLS_DIR/calls")" = "docker-agent [run] [--yolo] [$ollama_agent_file]" ]
