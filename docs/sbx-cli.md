@@ -95,7 +95,7 @@ error: skill "ship" is not installed
 
 Captured with stdout not a terminal (sbx 0.55.0), the table has no leading blank line or indent; the wrappers split on whitespace, so both parse.
 
-For agents whose kit mounts no skills store (`docker-agent`, `kiro`; see [the basic agents' kits](#the-basic-agents-kits)), the wrappers read the store's path from the first row's STORE column (everything after the skill name, which has no spaces) and `sbx cp` that folder into the sandbox. With no skills installed they copy nothing. `ls` then exits 0 and prints no table (sbx 0.57.0, Linux, stdout not a terminal), so the wrappers find no store path:
+For agents whose kit mounts no skills store (`docker-agent`, `kiro`; see [the basic agents' kits](#the-basic-agents-kits)), the wrappers read the store's path from the first row's STORE column (everything after the skill name, which has no spaces) and `sbx cp` that folder into the sandbox. With no skills installed they copy nothing. `ls` then exits 0 and prints no table (sbx 0.57.0, Linux, stdout not a terminal), so the wrappers find no store path. Skill sync also matches `No skills found in`: it means the skills it recorded as installed are gone, so it installs them again:
 
 ```
 ❯ sbx skills ls

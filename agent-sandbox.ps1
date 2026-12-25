@@ -161,6 +161,8 @@ function Sync-AgentSandboxSkill {
     # Skill sync: make sure our own skills, and every repo in $script:AgentSandboxSkillRepos, are
     # installed in sbx, and refresh installed skills at most once a day. Never stops the agent
     # from starting: a failed or stuck install prints how to retry, and the next run tries again.
+    # The record can outlive the skills (sbx reinstalled, its state deleted): when sbx says it has
+    # none at all, forget the record and install them again. One skill removed by hand stays removed.
     # State in $script:AgentSandboxStateDir: .agent-sandbox-skills-added (installed skill repos,
     # one per line) and .agent-sandbox-skills-updated (time of the last refresh).
     $added = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added'
@@ -169,6 +171,13 @@ function Sync-AgentSandboxSkill {
     $own   = $script:AgentSandboxOwnSkills
 
     $have = @(if (Test-Path $added) { Get-Content $added })
+    if ($have) {
+        $list = @($null | & $sbx skills ls 2>$null) -join "`n"
+        if ($list -cmatch 'No skills found in ') {
+            Remove-Item $added -Force
+            $have = @()
+        }
+    }
     if ($have -notcontains $own) {
         # --force: copies installed from this repo, where these skills used to live, have to be
         # replaced, or `sbx skills update` keeps looking for them here.

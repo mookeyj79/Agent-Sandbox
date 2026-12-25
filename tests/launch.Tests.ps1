@@ -118,7 +118,7 @@ Describe 'launch' {
             $prepare | Should -BeGreaterOrEqual 0
             $copy | Should -BeLessThan $prepare
         } else {
-            $calls -like '*skills*' | Should -BeNullOrEmpty
+            $calls -like 'cp *skills*' | Should -BeNullOrEmpty
         }
     }
 

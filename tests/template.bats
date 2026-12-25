@@ -9,6 +9,7 @@ setup() {
     # Skill sync is covered in skill-sync.bats; keep it quiet here.
     printf '%s\n' "$_AGENT_SANDBOX_OWN_SKILLS" "${_AGENT_SANDBOX_SKILL_REPOS[@]}" > "$HOME/.agent-sandbox-skills-added"
     date > "$HOME/.agent-sandbox-skills-updated"
+    mkdir -p "$FAKE_SBX_DIR/skills-store/land"
     # A cleanup already running elsewhere: the image prune skips.
     mkdir -p "$XDG_DATA_HOME/agent-sandbox" && : > "$XDG_DATA_HOME/agent-sandbox/images.lock"
     project="$BATS_TEST_TMPDIR/My Project"

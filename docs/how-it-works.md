@@ -41,7 +41,7 @@ Ask naturally, such as "check how we fixed this in the blog project". Other limi
 
 ## Skills
 
-The first run of an agent installs the skills into `sbx` if the install couldn't. If that fails, you'll see a message, and it's retried on the next run. Installed skills are refreshed at most once a day, which also installs skills added to `mookeyj79/Skills`. A skill added to `mattpocock/skills` after the first install isn't picked up by the refresh, so run `sbx skills add mattpocock/skills` to get it.
+The first run of an agent installs the skills into `sbx` if the install couldn't. If that fails, you'll see a message, and it's retried on the next run. If `sbx` has lost all its skills (say, after reinstalling it), the next run installs them again. Installed skills are refreshed at most once a day, which also installs skills added to `mookeyj79/Skills`. A skill added to `mattpocock/skills` after the first install isn't picked up by the refresh, so run `sbx skills add mattpocock/skills` to get it.
 
 To remove one of the installed skills, run `sbx skills rm <name>`. One from `mattpocock/skills` stays removed, because the wrapper installs that repo only once. One from `mookeyj79/Skills` comes back with the next daily refresh, which also overwrites a skill of your own with the same name. A skill deleted or renamed in `mookeyj79/Skills` stays installed until you remove it.
 
