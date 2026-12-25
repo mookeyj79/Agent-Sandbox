@@ -20,6 +20,7 @@ Describe 'templates' {
         @($script:AgentSandboxOwnSkills) + $script:AgentSandboxSkillRepos |
             Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added')
         Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated') (Get-Date -Format o)
+        New-Item -ItemType Directory -Force (Join-Path $env:FAKE_SBX_DIR 'skills-store/land') | Out-Null
         # A cleanup already running elsewhere: the image prune skips.
         New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'agent-sandbox') | Out-Null
         Set-Content (Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-Path -ChildPath 'images.lock') $null

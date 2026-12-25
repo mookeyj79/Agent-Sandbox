@@ -171,9 +171,12 @@ function Sync-AgentSandboxSkill {
     $own   = $script:AgentSandboxOwnSkills
 
     $have = @(if (Test-Path $added) { Get-Content $added })
-    if ($have -and (@($null | & $sbx skills ls 2>$null) -join "`n") -cmatch 'No skills found in ') {
-        Remove-Item $added -Force
-        $have = @()
+    if ($have) {
+        $list = @($null | & $sbx skills ls 2>$null) -join "`n"
+        if ($list -cmatch 'No skills found in ') {
+            Remove-Item $added -Force
+            $have = @()
+        }
     }
     if ($have -notcontains $own) {
         # --force: copies installed from this repo, where these skills used to live, have to be

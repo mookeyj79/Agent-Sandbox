@@ -16,6 +16,7 @@ Describe 'messages and launch.log' {
         @($script:AgentSandboxOwnSkills) + $script:AgentSandboxSkillRepos |
             Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-added')
         Set-Content (Join-Path $script:AgentSandboxStateDir '.agent-sandbox-skills-updated') (Get-Date -Format o)
+        New-Item -ItemType Directory -Force (Join-Path $env:FAKE_SBX_DIR 'skills-store/land') | Out-Null
         $project = Join-Path $root 'proj'
         New-Item -ItemType Directory $project | Out-Null
         Set-Location $project
