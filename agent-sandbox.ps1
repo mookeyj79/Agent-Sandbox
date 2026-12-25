@@ -19,7 +19,7 @@
 # $env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to
 # 'unset' to keep the sandbox's own setting.
 #   $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'   OpenCode uses your Claude subscription
-#                                    through claude-agent (README: "Claude subscription in OpenCode")
+#                                    through claude-agent (docs/opencode.md: "Claude subscription")
 #
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   $env:AGENT_SANDBOX_SHARE_HISTORY    = '0'        # keep them out (this folder's own sessions are still restored)
@@ -28,7 +28,7 @@
 # OpenCode's actions (allow, ask or deny); 'allow' or 'unset' keeps the sandbox's allow-all.
 #
 # $env:AGENT_SANDBOX_OPENCODE_MODEL = '<provider>/<model>' is OpenCode's default model; not set,
-# setup picks one that works (README: "OpenCode's model and providers"); 'unset' keeps OpenCode's own.
+# setup picks one that works (docs/opencode.md: "Model and providers"); 'unset' keeps OpenCode's own.
 #
 # $env:AGENT_SANDBOX_OLLAMA = '<host>:<port>' gives OpenCode an ollama provider for that Ollama
 # server (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.

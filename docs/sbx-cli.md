@@ -95,7 +95,12 @@ error: skill "ship" is not installed
 
 Captured with stdout not a terminal (sbx 0.55.0), the table has no leading blank line or indent; the wrappers split on whitespace, so both parse.
 
-For agents whose kit mounts no skills store (`docker-agent`, `kiro`; see [the basic agents' kits](#the-basic-agents-kits)), the wrappers read the store's path from the first row's STORE column (everything after the skill name, which has no spaces) and `sbx cp` that folder into the sandbox. With no skills installed they copy nothing. What `ls` prints with no skills isn't captured; the fake prints only the header.
+For agents whose kit mounts no skills store (`docker-agent`, `kiro`; see [the basic agents' kits](#the-basic-agents-kits)), the wrappers read the store's path from the first row's STORE column (everything after the skill name, which has no spaces) and `sbx cp` that folder into the sandbox. With no skills installed they copy nothing. `ls` then exits 0 and prints no table (sbx 0.57.0, Linux, stdout not a terminal), so the wrappers find no store path:
+
+```
+❯ sbx skills ls
+No skills found in /home/<user>/.local/state/sandboxes/sandboxes/agent-skills
+```
 
 ## Disk usage: `sbx df`, `sbx prune`, `sbx reset`
 
@@ -418,7 +423,7 @@ SANDBOX
 
 In each kit: `codex`'s `~/.codex/config.toml` sets `approval_policy = "never"`, `sandbox_mode = "danger-full-access"` and `model_provider = "sandboxd"`. The launch flags the wrappers pass are all in `--help`: `copilot --yolo`, `cursor-agent --yolo` ("Alias for --force"), `devin --permission-mode dangerous` and `--respect-workspace-trust`, `docker-agent run --yolo` (also `--exec` and `--model [agent=]provider/model`, repeatable), `droid --auto low|medium|high`, `kiro-cli chat --trust-all-tools`. Credential variables (names only): `codex` `OPENAI_API_KEY`; `copilot` `COPILOT_GITHUB_TOKEN`; `droid` `FACTORY_API_KEY`; `docker-agent` `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GITHUB_TOKEN`; `cursor` and `kiro` none. `docker-agent run --help` says its agent picker offers "the built-in agents plus any configs in ~/.agents", and `--no-kit` skips staging "a docker-agent kit (skills, prompt files) when running in a sandbox". `kiro-cli whoami` prints `Not logged in`; `kiro-cli login` takes `--use-device-flow`, `--license free|pro` and `--social google|github`.
 
-**Through the wrapper** (`agent-sandbox --agent <id>`, d875927): `codex` and `copilot` signed in as the README says, started without an approval prompt, saw the skills and the sandbox's working rules, ran a shell command in the project, and close deleted the sandbox. `docker-agent`'s close also deleted its sandbox. Not run, for want of an account: `cursor`, `devin`, `docker-agent` (a turn), `droid`, `kiro`. Not captured: turns against an Ollama server (none was running), and what `sbx skills ls` prints with no skills installed.
+**Through the wrapper** (`agent-sandbox --agent <id>`, d875927): `codex` and `copilot` signed in as the README says, started without an approval prompt, saw the skills and the sandbox's working rules, ran a shell command in the project, and close deleted the sandbox. `docker-agent`'s close also deleted its sandbox. Not run, for want of an account: `cursor`, `devin`, `droid`, `kiro`. Turns against an Ollama server are [below](#turns-on-an-ollama-server).
 
 **Which guidance file Devin reads** (#115, sbx 0.55.0, Devin 3000.16.16, through the wrapper): `~/.config/devin/AGENTS.md`, the file `prepare_devin` writes. Devin doesn't read the kit's `~/AGENTS.md`, so it doesn't see the kit's sbx guidance twice. The kit's file holds that guidance and no rules of ours. Ours holds the rules and no sbx guidance:
 
@@ -770,7 +775,7 @@ claude-mikewashere-blog-c0a307ea-fry4   service   github      (stored)
 (global)                                service   openai      (oauth configured)
 ```
 
-The wrappers pass OpenCode's setup the global rows and the rows scoped to its sandbox, as `SBX_SECRETS=github,anthropic:oauth,openai:oauth`. That a `google`, `groq`, `openrouter` or `xai` secret is named after OpenCode's provider id isn't captured: none was stored.
+The wrappers pass OpenCode's setup the global rows and the rows scoped to its sandbox, as `SBX_SECRETS=github,anthropic:oauth,openai:oauth`. A `google`, `groq`, `openrouter` or `xai` secret has the same name as OpenCode's provider id: `sbx secret set <name> --sandbox <sandbox>` (#119, sbx 0.57.0) stored each, and `sbx secret ls` listed it as `<sandbox>  service  <name>  (stored)`.
 
 ### Providers: only a stored secret works
 
@@ -800,7 +805,15 @@ With the subscription on, `Claude Agent  Claude Agent  stored` is listed too. `o
 | openai | `gpt-5.6-luna-fast` | `pong` in 2 s (the `openai` OAuth secret) |
 | opencode | `deepseek-v4.1-flash-free` | `pong` in 1 s (free, no sign-in) |
 
-So the proxy swaps in a real key only for a provider with a secret, and the `anthropic` `(oauth configured)` secret is no key outside a `claude` sandbox (see [sbx's stored Claude sign-in](#sbxs-stored-claude-sign-in-in-an-opencode-sandbox)). The kit's `opencode.json` sets no `model`. A plugin's `generate.text` with no model failed with `Missing Authentication header`, so OpenCode's own default was on one of the broken providers. Setup therefore writes `disabled_providers` for each stand-in provider without a usable secret, and sets a default model (README: "OpenCode's model and providers"). OpenCode's docs mark `disabled_providers` deprecated in favour of `policies` (`provider.use`); that it still hides a provider in 2.4.5 isn't captured. Neither are OpenCode's docs clear on where the TUI keeps the last model picked, so the wrappers carry none to the next sandbox.
+So the proxy swaps in a real key only for a provider with a secret, and the `anthropic` `(oauth configured)` secret is no key outside a `claude` sandbox (see [sbx's stored Claude sign-in](#sbxs-stored-claude-sign-in-in-an-opencode-sandbox)). The kit's `opencode.json` sets no `model`. A plugin's `generate.text` with no model failed with `Missing Authentication header`, so OpenCode's own default was on one of the broken providers. Setup therefore writes `disabled_providers` for each stand-in provider without a usable secret, and sets a default model (docs/opencode.md: "Model and providers"). OpenCode's docs mark `disabled_providers` deprecated in favour of `policies` (`provider.use`), but it still works in 2.6.7 (#119, sbx 0.57.0, Linux): with all six disabled, `opencode models` went from eight providers to `opencode` and `github-copilot`, and `opencode run -m google/gemini-2.5-flash-lite` failed with `Model unavailable`.
+
+The TUI keeps the model last picked with `/models` in `~/.local/state/opencode/model.json` (2.6.7), first in `recent`:
+
+```json
+{"recent":[{"providerID":"opencode","modelID":"flint-v1.1-free"}],"favorite":[],"variant":{}}
+```
+
+The wrappers don't carry it to the next sandbox.
 
 The TUI takes no `-m`: `opencode -m <model>` fails with `Unrecognized flag: -m`. Only `opencode run` has it. Switching with `/models` in the TUI works.
 
@@ -833,6 +846,20 @@ sbx proxy: upstream request to localhost:11434 failed: dial tcp [::1]:11434: con
 ```
 
 So `sandbox/setup.sh` treats anything but HTTP 200 as a dead server, and quotes the body in its warning.
+
+**Under the `balanced` policy alone, the host's port is blocked** (sbx 0.57.0, Linux, a policy with no rules added): `sbx policy approval ls` listed `localhost:11434` for each sandbox as `no matching allow rule (default deny)`, and setup, detecting, said nothing. After `sbx policy allow network localhost:11434 --sandbox <name>`, setup found the server. The Windows host above had allow rules for it.
+
+### Turns on an Ollama server
+
+From #122: sbx 0.57.0 on Linux, Ollama 0.40.26 at a 32768 context (`ollama ps`), sandboxes made with `sbx create` and prepared with `sandbox/setup.sh`. The prompt asked for `ls -1` with the shell tool. 64k wasn't tried: `qwen3:8b` stops at 40960.
+
+| Agent | Command | Result |
+|---|---|---|
+| Codex 0.180.0 | `codex exec -c model_provider=agent-sandbox-ollama -m huihui_ai/qwen3-abliterated:8b-v2` | Ran `ls -1` and gave the right file name |
+| Codex 0.180.0 | the same with `-m qwen3:8b` | The turn finished, but the model called no tool and said it had no shell |
+| Docker Agent 1.174.0 | `docker-agent run --yolo /home/agent/.agents/ollama.yaml --exec` | Ran `ls -1` and gave the right file name, on the file's first model |
+| Docker Agent 1.174.0 | the same with `--model qwen3-8b`, a name from the file | The same, on `qwen3:8b` |
+| Docker Agent 1.174.0 | the same with `--model ollama/qwen3:8b` | Failed: `dial tcp [::1]:11434: connect: connection refused`. It ignores the file's `base_url` |
 
 ## Not captured yet
 
