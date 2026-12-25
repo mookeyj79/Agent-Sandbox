@@ -32,7 +32,7 @@ A launch shows little on screen: that it starts, anything slow or wrong, and tha
 | Launches | `~/.local/state/agent-sandbox/launch.log` | `%LOCALAPPDATA%\agent-sandbox\launch.log` |
 | The install | `~/.local/state/agent-sandbox/install.log` | `%LOCALAPPDATA%\agent-sandbox\install.log` |
 
-A line starts with `[*]` for progress, `[!]` for something worth knowing, `[X]` for a failure, or `[D]` for a detail that isn't on screen. When something fails, the last lines of its output and the log's path are often on screen too. Each log becomes `.1` at 5 MB, and the last five are kept. To see everything on screen, set `AGENT_SANDBOX_DEBUG=1` for a launch (`$env:AGENT_SANDBOX_DEBUG = '1'` in PowerShell), or pass `--debug` (`-Debug`) to the install. The install's log names the agents you chose, but holds no password and nothing from the sign-ins.
+A line starts with `[*]` for progress, `[!]` for something worth knowing, `[X]` for a failure, or `[D]` for a detail that isn't on screen. When something fails, the last lines of its output and the log's path are often on screen too. The install always ends with the path. Each log becomes `.1` at 5 MB, and the last five are kept. To see everything on screen, set `AGENT_SANDBOX_DEBUG=1` for a launch (`$env:AGENT_SANDBOX_DEBUG = '1'` in PowerShell), or pass `--debug` (`-Debug`) to the install. The install's log names the agents you chose, but holds no password and nothing from the sign-ins.
 
 ## Managing sandboxes
 

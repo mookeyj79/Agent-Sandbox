@@ -12,6 +12,7 @@ A launch printed up to a dozen lines just before the agent took over the screen,
 
 - **Only the marker is colored,** in one of the terminal's own sixteen colors, so a color scheme applies. With `NO_COLOR`, or when the output isn't a terminal, the marker stays and the color goes.
 - **The commit moved to the log.** Messages used to start with `agent-sandbox (<commit>):`, so a pasted one showed a stale checkout. Each launch's header in `launch.log` has it instead, and a failure prints the log's path.
+- **An install ends with `[*] Log: <path>`,** whether it worked or not, since something can be wrong without a step failing. A launch doesn't: the agent takes over the screen.
 - **Debug is a variable, not a flag, for a launch:** every argument after the agent's id is the agent's, and `claude --debug` is Claude's own. The installs have `--debug` and `-Debug`.
 - **`sandbox/setup.sh` writes plain markers to stderr, and the wrapper relays them.** Only the wrapper knows whether there is a terminal and where the log is. Its stdout stays for the requests the wrapper reads.
 - **Logs live outside the clone,** so they never stop a self-update. At 5 MB a log becomes `.1`, and five are kept.
