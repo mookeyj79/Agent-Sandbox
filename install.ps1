@@ -85,7 +85,10 @@ function Write-InstallWarning([string]$Message) { Write-LogText "[!] $Message"; 
 function Write-InstallError([string]$Message) { Write-LogText "[X] $Message"; Write-Marker 'X' Red; Write-Host " $Message" }
 function Write-Question([string]$Message, [switch]$NoNewline) { Write-LogText "[?] $Message"; Write-Marker '?' Magenta; Write-Host " $Message" -NoNewline:$NoNewline }
 # A throw, not an exit, which would close the window of someone who pasted the one line
-function Exit-Install([string]$Message) { Write-LogText "[X] $Message"; throw "[X] $Message" }
+# (PowerShell prints it, after the log's path)
+function Exit-Install([string]$Message) { Write-LogText "[X] $Message"; Show-Log; throw "[X] $Message" }
+# The last line of every install: where its log is
+function Show-Log { if ($Log) { Write-Step "Log: $Log" } }
 
 function Open-Log {
     # At 5 MB the log becomes install.log.1; .1 to .5 are kept. Without a log the install goes on.
@@ -546,3 +549,4 @@ Write-Step 'Left to do:'
 foreach ($c in $Left) { Write-Host "    Run: $c" }
 Write-Host "    Open a new PowerShell 7 window (pwsh), cd into a project and run $first.$login"
 if ($subscription) { Write-Host '    Log in to Claude for OpenCode: README, "Claude subscription in OpenCode"' }
+Show-Log

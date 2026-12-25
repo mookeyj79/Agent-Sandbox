@@ -192,7 +192,8 @@ open_sudo() {
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# The last line of every install, failed or not, is where its log is.
+trap 'rm -rf "$TMP"; [ -z "$LOG" ] || step "Log: $LOG"' EXIT
 open_log
 
 # --- Platform -------------------------------------------------------------------------

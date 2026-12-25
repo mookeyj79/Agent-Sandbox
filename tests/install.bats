@@ -585,10 +585,10 @@ settings set claude.remoteControl true --no-input" ]
     ready
     install --agents cursor,codex,kiro
     [ "$status" -eq 0 ]
-    [[ "$(tail -n 1 <<<"$output")" == *"cd into a project and run codex."* ]]
+    [[ "$(tail -n 2 <<<"$output" | head -n 1)" == *"cd into a project and run codex."* ]]
     install --agents cursor,kiro
     [ "$status" -eq 0 ]
-    [[ "$(tail -n 1 <<<"$output")" == *"cd into a project and run agent-sandbox --agent cursor."* ]]
+    [[ "$(tail -n 2 <<<"$output" | head -n 1)" == *"cd into a project and run agent-sandbox --agent cursor."* ]]
 }
 
 @test "--agents replaces the set and skips the prompt" {
@@ -672,4 +672,15 @@ subscription_in() { sed -n 's/^export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION
     install --agents claude,opencode --no-opencode-claude-subscription
     [[ "$output" != *"[Y/n]"* ]]
     [ -z "$(subscription_in "$HOME/.bashrc")" ]
+}
+
+@test "the last line says where the log is, also after a failure" {
+    ready
+    install --agents claude
+    [ "$status" -eq 0 ]
+    [ "$(tail -n 1 <<<"$output")" = "[*] Log: $HOME/.local/state/agent-sandbox/install.log" ]
+    export AGENT_SANDBOX_OS_RELEASE=$BATS_TEST_TMPDIR/no-such-file
+    install
+    [ "$status" -eq 1 ]
+    [ "$(tail -n 1 <<<"$output")" = "[*] Log: $HOME/.local/state/agent-sandbox/install.log" ]
 }

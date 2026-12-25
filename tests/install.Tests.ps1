@@ -273,6 +273,15 @@ Describe 'install.ps1' {
         Get-Content $ProfilePath -Raw | Should -BeExactly $before
     }
 
+    It 'the last line says where the log is' {
+        Set-Ready
+        $saved = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = Join-Path $Root 'local'
+        try { Invoke-Install } finally { $env:LOCALAPPDATA = $saved }
+        $Failure | Should -BeNullOrEmpty
+        ($Output.TrimEnd() -split '\r?\n')[-1] | Should -Match 'Log: .*install\.log$'
+    }
+
     It 'Nowhere: a hand-added line in its stub gets a warning, and the block goes in the override' {
         Set-Ready
         Set-Nowhere
