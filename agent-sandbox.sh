@@ -643,13 +643,16 @@ _agent_sandbox_with_limit() (
 # origin/HEAD, it does nothing. A failed or stuck fetch warns, and this run keeps its version.
 # Returns 0 only when the clone moved.
 #   $1  the clone
+#   $2  "now" checks even when it already did today
+# Sets _AGENT_SANDBOX_UPDATE_FAILED to 1 when it couldn't check or take an update, else to nothing.
 # State in $HOME: .agent-sandbox-updated (time of the last check). AGENT_SANDBOX_NO_UPDATE=1
 # turns it off.
 _agent_sandbox_self_update() {
     local dir="$1" stamp="$HOME/.agent-sandbox-updated" limit="${_AGENT_SANDBOX_UPDATE_TIMEOUT:-15}"
     local top upstream branch old new n
+    _AGENT_SANDBOX_UPDATE_FAILED=""
     [ "${AGENT_SANDBOX_NO_UPDATE-}" = 1 ] && return 1
-    [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ] && return 1
+    [ "${2-}" != now ] && [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ] && return 1
     # The clone itself, not some repo that happens to hold the folder.
     top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
     [ "$(cd "$top" && pwd -P)" = "$(cd "$dir" && pwd -P)" ] || return 1
@@ -663,6 +666,7 @@ _agent_sandbox_self_update() {
     _agent_sandbox_log_open self-update
     if ! _agent_sandbox_with_limit "$limit" env GIT_TERMINAL_PROMPT=0 \
             git -C "$dir" fetch --quiet origin </dev/null >/dev/null 2>&1; then
+        _AGENT_SANDBOX_UPDATE_FAILED=1
         _agent_sandbox_warn "Couldn't check for updates to $dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$dir' pull --ff-only"
         return 1
     fi
@@ -670,17 +674,27 @@ _agent_sandbox_self_update() {
     [ "$n" -gt 0 ] || return 1
     if [ "$(git -C "$dir" rev-list --count "$upstream..HEAD")" -gt 0 ] ||
         ! git -C "$dir" diff --quiet HEAD -- 2>/dev/null; then
+        _AGENT_SANDBOX_UPDATE_FAILED=1
         _agent_sandbox_warn "Updates available, but $dir has local changes or commits, so it was left as it is. To update when ready: git -C '$dir' pull"
         return 1
     fi
     old=$(git -C "$dir" rev-parse --short HEAD)
     if ! git -C "$dir" merge --ff-only --quiet "$upstream" </dev/null >/dev/null 2>&1; then
+        _AGENT_SANDBOX_UPDATE_FAILED=1
         _agent_sandbox_warn "Updates available, but couldn't fast-forward $dir, so it was left as it is. To update by hand: git -C '$dir' pull --ff-only"
         return 1
     fi
     new=$(git -C "$dir" rev-parse --short HEAD)
     [ "$n" -eq 1 ] && n="1 commit" || n="$n commits"
     _agent_sandbox_say "Updated Agent-Sandbox $old -> $new ($n)"
+}
+
+# What the update module that install.sh writes for Nowhere's update-system runs: self-update this
+# clone now. Its status is the module's answer: 0 updated, 100 nothing to update, 1 failed.
+_agent_sandbox_update_module() {
+    if _agent_sandbox_self_update "$_AGENT_SANDBOX_DIR" now; then return 0; fi
+    [ -z "$_AGENT_SANDBOX_UPDATE_FAILED" ] || return 1
+    return 100
 }
 
 # Self-update this clone, and when the wrapper on disk isn't the one this shell loaded, load it.
