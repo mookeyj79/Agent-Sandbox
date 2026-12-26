@@ -70,6 +70,10 @@ _Avoid_: skill install, skill update
 Fast-forwarding the clone to its remote's default branch, at most once a day, when it's on that branch with nothing of its own (no local changes or commits). When it can't, it says so and leaves the clone alone; on any other branch it does nothing. It updates this repo only: agents, skills and `sbx` are updated elsewhere.
 _Avoid_: auto-update, upgrade
 
+**Share (a sandbox)**:
+Make a running OpenCode sandbox's server reachable from other devices, at one address of the user's machine, until it's stopped or the sandbox closes. The command is `opencode-remote-control`; Claude's own `/remote-control` is something else.
+_Avoid_: remote control (for the state), expose, publish (that's the port)
+
 **Ollama server**:
 The Ollama server whose models an agent is offered beside its own providers: the one the user names, else one **detected** on the user's machine. The user can also turn it off.
 _Avoid_: Ollama instance, local model server

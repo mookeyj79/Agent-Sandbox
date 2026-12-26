@@ -26,6 +26,9 @@
 #                                    there is one more command, if it's set before this file loads:
 #   opencode-claude-login [sandbox]    logs Claude in, in the OpenCode sandbox that's running
 #
+# opencode-remote-control [sandbox] [--address <ip>]   open the running OpenCode session on another
+#                                  device; --stop ends it (docs/opencode.md: "Remote control")
+#
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   AGENT_SANDBOX_SHARE_HISTORY=0   keep them out (this folder's own sessions are still restored)
 #
@@ -495,21 +498,9 @@ _agent_sandbox_subscription_out() {
     rm -rf "$tmp"
 }
 
-# What opencode-claude-login runs: log Claude in, in the running OpenCode sandbox: $1 if given, else
-# the only one, else this folder's only one.
-_agent_sandbox_claude_login() {
-    if _agent_sandbox_reload_if_changed; then _agent_sandbox_claude_login "$@"; return; fi
-    local list boxes here box=""
-    case "${1-}" in -*) set -- "$1" extra ;; esac   # a flag isn't a sandbox name
-    if [ $# -gt 1 ]; then
-        _agent_sandbox_fail "opencode-claude-login takes at most a sandbox name. Run: opencode-claude-login [sandbox]"
-        return 2
-    fi
-    if ! command -v sbx >/dev/null 2>&1; then
-        _agent_sandbox_fail "'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/"
-        return 127
-    fi
-    _agent_sandbox_log_open "opencode-claude-login${1:+ $1}"
+# The running OpenCode sandboxes, one per line, for command $1; fails, saying why, with none.
+_agent_sandbox_opencode_boxes() {
+    local list boxes box
     if ! list="$(sbx ls 2>&1 </dev/null)"; then
         _agent_sandbox_fail "Couldn't list the sandboxes; to see why, run: sbx ls"
         _agent_sandbox_why "$list"
@@ -520,9 +511,28 @@ _agent_sandbox_claude_login() {
         [ "$(_agent_sandbox_agent_of "$box")" != opencode ] || printf '%s\n' "$box"
     done)"
     if [ -z "$boxes" ]; then
-        _agent_sandbox_fail "No OpenCode session is running. Start opencode in a project and leave it open, then run opencode-claude-login in a new terminal."
+        _agent_sandbox_fail "No OpenCode session is running. Start opencode in a project and leave it open, then run $1 in a new terminal."
         return 1
     fi
+    printf '%s\n' "$boxes"
+}
+
+# What opencode-claude-login runs: log Claude in, in the running OpenCode sandbox: $1 if given, else
+# the only one, else this folder's only one.
+_agent_sandbox_claude_login() {
+    if _agent_sandbox_reload_if_changed; then _agent_sandbox_claude_login "$@"; return; fi
+    local boxes here box=""
+    case "${1-}" in -*) set -- "$1" extra ;; esac   # a flag isn't a sandbox name
+    if [ $# -gt 1 ]; then
+        _agent_sandbox_fail "opencode-claude-login takes at most a sandbox name. Run: opencode-claude-login [sandbox]"
+        return 2
+    fi
+    if ! command -v sbx >/dev/null 2>&1; then
+        _agent_sandbox_fail "'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/"
+        return 127
+    fi
+    _agent_sandbox_log_open "opencode-claude-login${1:+ $1}"
+    boxes="$(_agent_sandbox_opencode_boxes opencode-claude-login)" || return 1
     if [ -n "${1-}" ]; then
         box="$(printf '%s\n' "$boxes" | grep -Fx -- "$1")"
     else
@@ -545,6 +555,232 @@ _agent_sandbox_claude_login() {
         return 1
     fi
     _agent_sandbox_say "Claude is logged in. Exit OpenCode normally when you're done, which saves the login for later sandboxes"
+}
+
+# ---- Sharing an OpenCode sandbox ------------------------------------------------------------
+# opencode-remote-control publishes OpenCode's server, through the relay sandbox/share.sh runs, on
+# one of this machine's addresses, so its web app opens on another device. The server's password
+# protects it, and is never printed or logged.
+_AGENT_SANDBOX_SHARE_PORT=49380   # the relay's (sandbox/share.sh)
+
+# This machine's IPv4 addresses, one per line with the interface: "192.168.1.5 eth0". First the one
+# on the default route, marked "default", if it's a private address: never a public one by itself.
+_agent_sandbox_addresses() {
+    local list main=""
+    if _agent_sandbox_is_windows; then
+        # shellcheck disable=SC2016  # PowerShell's variables
+        list="$(powershell.exe -NoProfile -Command 'Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | ForEach-Object { "$($_.IPAddress) $($_.InterfaceAlias)" }' 2>/dev/null </dev/null | tr -d '\r')"
+        # shellcheck disable=SC2016
+        main="$(powershell.exe -NoProfile -Command '$r = Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1; (Get-NetIPAddress -InterfaceIndex $r.InterfaceIndex -AddressFamily IPv4 | Select-Object -First 1).IPAddress' 2>/dev/null </dev/null | tr -d '\r')"
+    elif command -v ip >/dev/null 2>&1; then
+        list="$(ip -4 -o addr show up scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4, $2 }')"
+        main="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')"
+    else   # macOS
+        list="$(ifconfig 2>/dev/null | awk '/^[^ \t]/ { sub(/:.*/, "", $1); dev = $1 } $1 == "inet" && $2 !~ /^(127|169\.254)\./ { print $2, dev }')"
+        main="$(route -n get default 2>/dev/null | awk '$1 == "interface:" { print $2 }')"
+        main="$(printf '%s\n' "$list" | awk -v d="$main" '$2 == d { print $1; exit }')"
+    fi
+    printf '%s\n' "$main" | grep -Eq '^(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.' || main=""
+    printf '%s\n' "$list" | awk -v m="$main" 'NF && $1 == m && !n++ { print $0, "(default)" }'
+    printf '%s\n' "$list" | awk -v m="$main" 'NF && $1 != m'
+}
+
+# What answers at http://$1:$2/api/info: "free" when nothing listens there, else the HTTP status
+# (000: something that isn't HTTP). OpenCode without its password answers 401.
+_agent_sandbox_http_status() {
+    local code rc
+    code="$(curl -s -o /dev/null --noproxy '*' -m 3 -w '%{http_code}' "http://$1:$2/api/info" 2>/dev/null)"
+    rc=$?
+    if [ "$rc" -eq 7 ]; then printf free; else printf '%s' "${code:-000}"; fi
+}
+
+_agent_sandbox_can_ask() { [ -t 0 ] && [ -t 2 ]; }
+
+# Ask which of the lines $2 is meant, by number. Enter takes the first if $3 is 1. With $4, anything
+# else typed is the answer as it is. The line goes in _AGENT_SANDBOX_CHOICE; fails at end of input.
+_agent_sandbox_choose() {
+    local reply count
+    _AGENT_SANDBOX_CHOICE=""
+    count="$(printf '%s\n' "$2" | grep -c .)"
+    _agent_sandbox_message 35 '?' "$1"
+    printf '%s\n' "$2" | awk 'NF { printf "    %d) %s\n", ++n, $0 }' >&2
+    while :; do
+        printf '    Number%s%s: ' "${4:+, or another IP address}" "$([ "$3" != 1 ] || printf ' [1]')" >&2
+        IFS= read -r reply || { printf '\n' >&2; return 1; }
+        [ -n "$reply" ] || [ "$3" != 1 ] || reply=1
+        case "$reply" in
+            "") ;;
+            *[!0-9]*) [ -z "${4-}" ] || { _AGENT_SANDBOX_CHOICE="$reply"; return 0; } ;;
+            *) if [ "${#reply}" -lt 4 ] && [ "$reply" -ge 1 ] && [ "$reply" -le "$count" ]; then
+                   _AGENT_SANDBOX_CHOICE="$(printf '%s\n' "$2" | grep . | sed -n "${reply}p")"
+                   return 0
+               fi ;;
+        esac
+    done
+}
+
+_agent_sandbox_is_ipv4() {
+    printf '%s\n' "$1" | awk -F. 'NF != 4 { exit 1 } { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || length($i) > 3 || $i > 255) exit 1 }'
+}
+
+# Where sandbox $1 is shared, one "<address> <port>" per line.
+_agent_sandbox_shares() {
+    sbx port ls "$1" 2>/dev/null </dev/null | tr -d '\r' | awk -v p="$_AGENT_SANDBOX_SHARE_PORT" '$3 == p { print $1, $2 }'
+}
+
+# Stop sharing sandbox $1 at each of the lines $2.
+_agent_sandbox_unshare() {
+    local at out rc=0
+    while read -r at; do
+        [ -n "$at" ] || continue
+        if ! out="$(sbx port unpublish "$1" "${at% *}:${at#* }:$_AGENT_SANDBOX_SHARE_PORT" 2>&1 </dev/null)"; then
+            _agent_sandbox_fail "Couldn't stop sharing $1 at ${at% *}:${at#* }. To retry: sbx port unpublish $1 ${at% *}:${at#* }:$_AGENT_SANDBOX_SHARE_PORT"
+            _agent_sandbox_why "$out"
+            rc=1
+        fi
+    done <<< "$2"
+    return "$rc"
+}
+
+# What opencode-remote-control runs: share a running OpenCode sandbox, or with --stop, stop.
+_agent_sandbox_remote_control() {
+    if _agent_sandbox_reload_if_changed; then _agent_sandbox_remote_control "$@"; return; fi
+    local usage="Run: opencode-remote-control [sandbox] [--address <ip>], or opencode-remote-control [sandbox] --stop"
+    local only="" address="" stop="" boxes box="" here list shares at="" port="" out rc n new="" tty=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --stop) stop=1 ;;
+            --address)
+                if ! _agent_sandbox_is_ipv4 "${2-}"; then
+                    _agent_sandbox_fail "--address takes an IPv4 address of this machine. $usage"
+                    return 2
+                fi
+                address="$2"
+                shift ;;
+            -*) _agent_sandbox_fail "Unknown option $1. $usage"; return 2 ;;
+            *)
+                if [ -n "$only" ] || [ -z "$1" ]; then _agent_sandbox_fail "opencode-remote-control takes one sandbox. $usage"; return 2; fi
+                only="$1" ;;
+        esac
+        shift
+    done
+    if [ -n "$stop" ] && [ -n "$address" ]; then _agent_sandbox_fail "--stop takes no --address. $usage"; return 2; fi
+    for n in sbx curl; do
+        command -v "$n" >/dev/null 2>&1 && continue
+        _agent_sandbox_fail "'$n' not found; opencode-remote-control needs it"
+        return 127
+    done
+    _agent_sandbox_log_open "opencode-remote-control${only:+ $only}${address:+ --address $address}${stop:+ --stop}"
+    boxes="$(_agent_sandbox_opencode_boxes opencode-remote-control)" || return 1
+
+    if [ -n "$only" ]; then
+        box="$(printf '%s\n' "$boxes" | grep -Fx -- "$only")"
+    elif [ "$(printf '%s\n' "$boxes" | wc -l)" -eq 1 ]; then
+        box="$boxes"
+    elif _agent_sandbox_can_ask; then
+        # This folder's first, so Enter takes one of them.
+        here="opencode-$(_agent_sandbox_project_key "$(_agent_sandbox_here)")-"
+        list="$(printf '%s\n' "$boxes" | awk -v p="$here" 'index($0, p) == 1 { print $0, "(this folder)" }')"
+        n=0
+        [ -z "$list" ] || n=1
+        list="$list
+$(printf '%s\n' "$boxes" | awk -v p="$here" 'index($0, p) != 1')"
+        _agent_sandbox_choose "Which OpenCode session?" "$list" "$n" || return 1
+        box="${_AGENT_SANDBOX_CHOICE%% *}"
+    fi
+    if [ -z "$box" ]; then
+        if [ -n "$only" ]; then _agent_sandbox_fail "$only isn't a running OpenCode sandbox. Run opencode-remote-control with one of these:"
+        else _agent_sandbox_fail "Several OpenCode sessions are running. Run opencode-remote-control with one of these:"; fi
+        printf '%s\n' "$boxes" | sed 's/^/    /' >&2
+        return 1
+    fi
+
+    shares="$(_agent_sandbox_shares "$box")"
+    if [ -n "$stop" ]; then
+        if [ -z "$shares" ]; then _agent_sandbox_say "$box isn't shared"; return 0; fi
+        _agent_sandbox_unshare "$box" "$shares" || return 1
+        sbx exec "$box" bash "$_AGENT_SANDBOX_STAGE/share.sh" stop >/dev/null 2>&1 </dev/null
+        _agent_sandbox_say "Stopped sharing $box; OpenCode keeps running"
+        return 0
+    fi
+
+    # Shared already: the same address and port again, unless another address is asked for.
+    if [ -n "$shares" ]; then
+        at="$(printf '%s\n' "$shares" | awk -v a="$address" 'a == "" || $1 == a { print; exit }')"
+        if [ -n "$at" ]; then address="${at% *}" port="${at#* }"; fi
+    fi
+    if [ -z "$address" ]; then
+        list="$(_agent_sandbox_addresses)"
+        if ! _agent_sandbox_can_ask; then
+            _agent_sandbox_fail "Which of this machine's addresses should the other device use? Run opencode-remote-control with --address and one of these:"
+            printf '%s\n' "$list" | sed 's/^/    /' >&2
+            return 1
+        fi
+        n=0
+        case "$list" in *"(default)"*) n=1 ;; esac
+        while :; do
+            _agent_sandbox_choose "Which of this machine's addresses should the other device use?" "$list" "$n" other || return 1
+            address="${_AGENT_SANDBOX_CHOICE%% *}"
+            _agent_sandbox_is_ipv4 "$address" && break
+            _agent_sandbox_warn "$address isn't an IPv4 address"
+        done
+    fi
+
+    out="$(sbx exec "$box" bash "$_AGENT_SANDBOX_STAGE/share.sh" start 2>&1 </dev/null)"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        case "$rc" in
+            3) _agent_sandbox_fail "OpenCode is still starting in $box. Wait until it's open, then run opencode-remote-control again." ;;
+            127) _agent_sandbox_fail "$box was started by an older Agent-Sandbox, which can't share it. Exit OpenCode, run opencode -c to carry on in a new sandbox, then run opencode-remote-control again." ;;
+            *) _agent_sandbox_fail "Couldn't make OpenCode's server in $box reachable. To retry, run opencode-remote-control again." ;;
+        esac
+        _agent_sandbox_why "$out"
+        return 1
+    fi
+
+    if [ -z "$port" ]; then
+        # sbx says "Published" even for a port another program has, so look first.
+        for n in 4096 4097 4098 4099 4100 4101 4102 4103 4104 4105; do
+            [ "$(_agent_sandbox_http_status "$address" "$n")" = free ] || continue
+            port="$n"
+            break
+        done
+        if [ -z "$port" ]; then
+            _agent_sandbox_fail "Ports 4096 to 4105 are all in use on $address. Stop sharing another sandbox, or close what uses them, then run opencode-remote-control again."
+            return 1
+        fi
+        if ! out="$(sbx port publish "$box" "$address:$port:$_AGENT_SANDBOX_SHARE_PORT" 2>&1 </dev/null)"; then
+            _agent_sandbox_fail "Couldn't share $box at $address:$port"
+            _agent_sandbox_why "$out"
+            return 1
+        fi
+        _agent_sandbox_output "$out"
+        new=1
+        # Asked for another address: the earlier ones stop once this one is there.
+        [ -z "$shares" ] || _agent_sandbox_unshare "$box" "$shares"
+    fi
+    for n in 1 2 3 4 5; do
+        out="$(_agent_sandbox_http_status "$address" "$port")"
+        [ "$out" != 401 ] || break
+        sleep 1
+    done
+    if [ "$out" != 401 ]; then
+        _agent_sandbox_fail "OpenCode doesn't answer at http://$address:$port (got: $out), so $box isn't shared. To retry, run opencode-remote-control again."
+        _agent_sandbox_unshare "$box" "$address $port"
+        return 1
+    fi
+
+    _agent_sandbox_say "Sharing $box at http://$address:$port. It's plain HTTP, so use it only on a network you trust"
+    if _agent_sandbox_can_ask; then tty=-it; fi
+    # Straight to the screen: the link signs a device in, so it stays out of the log.
+    if ! sbx exec ${tty:+"$tty"} "$box" opencode pair --url "http://$address:$port"; then
+        _agent_sandbox_fail "OpenCode couldn't make a link for the other device. To retry, run opencode-remote-control again."
+        [ -z "$new" ] || _agent_sandbox_unshare "$box" "$address $port"
+        return 1
+    fi
+    _agent_sandbox_say "If the other device can't connect, allow TCP port $port in this machine's firewall: https://github.com/mookeyj79/Agent-Sandbox/blob/main/docs/opencode.md#firewall"
+    _agent_sandbox_say "From a terminal: OPENCODE_PASSWORD=<password> opencode --server http://$address:$port (the password: sbx exec $box opencode service get password)"
+    _agent_sandbox_say "To stop: opencode-remote-control $box --stop. Closing OpenCode stops it too"
 }
 
 # Save a sandbox's history into the store for its project: the agent's save step writes it to the
@@ -1272,6 +1508,10 @@ _agent_sandbox_define_commands() {
         fi
         eval "$id-local() { _agent_sandbox_local $id \"\$@\"; }"
     done
+    unset -f opencode-remote-control 2>/dev/null
+    if _agent_sandbox_chosen opencode; then
+        eval 'opencode-remote-control() { _agent_sandbox_remote_control "$@"; }'
+    fi
     # With OpenCode on the Claude subscription only.
     unset -f opencode-claude-login 2>/dev/null
     if _agent_sandbox_subscription_on opencode; then
