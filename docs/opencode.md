@@ -33,6 +33,10 @@ The default model is `AGENT_SANDBOX_OPENCODE_MODEL` if you set it (`unset` keeps
 $env:AGENT_SANDBOX_OPENCODE_MODEL = 'openai/gpt-5.6-luna'   # bash: export AGENT_SANDBOX_OPENCODE_MODEL=openai/gpt-5.6-luna
 ```
 
+## Skills
+
+Type `@` and a skill's name in the chat, such as `@land`, to load it. OpenCode doesn't list skills under `/`; `Ctrl-P` lists them too.
+
 ## Claude subscription
 
 OpenCode can run on your Claude subscription instead of an API key, through its `claude-agent` models. The install turns this on when you answer yes; to turn it on by hand, set this in your profile, above the line that loads `agent-sandbox`, and open a new terminal:

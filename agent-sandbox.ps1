@@ -35,7 +35,8 @@
 # $env:AGENT_SANDBOX_OLLAMA = '<host>:<port>' gives OpenCode an ollama provider for that Ollama
 # server (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
 # Not set, setup detects a server at this machine's localhost:11434, silently when there's none;
-# 'unset' turns Ollama off.
+# 'unset' turns Ollama off. $env:AGENT_SANDBOX_OLLAMA_CONTEXT = '<tokens>' tells OpenCode the
+# server's OLLAMA_CONTEXT_LENGTH, which Ollama doesn't report.
 #
 # Each new sandbox gets $env:AGENT_SANDBOX_CPUS CPUs (default 4, at most the host's) and
 # $env:AGENT_SANDBOX_MEMORY memory (default 4g); 'unset' leaves that one to sbx.
@@ -149,8 +150,8 @@ $script:AgentSandboxAgents = [ordered]@{
     claude = @{ Host = 'claude'; Defines = $true; Skills = 'kit'
                 Settings = @('AGENT_SANDBOX_CLAUDE_MODEL', 'AGENT_SANDBOX_CLAUDE_EFFORT', 'AGENT_SANDBOX_CLAUDE_PERMISSION_MODE') }
     opencode = @{ Host = 'opencode'; Defines = $true; Skills = 'kit'
-                  Settings = @('AGENT_SANDBOX_OPENCODE_PERMISSION_MODE', 'AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION',
-                               'AGENT_SANDBOX_OPENCODE_MODEL') }
+                  Settings = @('AGENT_SANDBOX_OPENCODE_PERMISSION_MODE', 'AGENT_SANDBOX_OLLAMA', 'AGENT_SANDBOX_OLLAMA_CONTEXT',
+                               'AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION', 'AGENT_SANDBOX_OPENCODE_MODEL') }
     codex    = @{ Host = 'codex';    Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     copilot  = @{ Host = 'copilot';  Defines = $true; Skills = 'kit'; Settings = @('AGENT_SANDBOX_OLLAMA') }
     cursor   = @{ Host = 'cursor-agent|agent'; Defines = $false; Skills = 'kit'; Settings = @() }

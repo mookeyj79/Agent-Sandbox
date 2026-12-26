@@ -1272,14 +1272,18 @@ kit_opencode_json() {
     fake_ollama 200 "$tags"
     ollama_show qwen3:8b 131072
     ollama_show gpt-oss:20b 131072
-    ollama_ps qwen3:8b 8192
+    ollama_ps qwen3:8b 32768
     run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
     [ "$status" -eq 0 ]
-    [ "$(opencode_limit qwen3:8b)" = "8192 2048" ]
+    [ "$(opencode_limit qwen3:8b)" = "32768 8192" ]
+    # Below its maximum, so that's the server's default, which gpt-oss:20b gets too.
+    [ "$(opencode_limit gpt-oss:20b)" = "32768 8192" ]
+    [[ "$output" != *"[!]"* ]]
+    # Loaded at its own maximum, it says nothing about the default.
+    ollama_show qwen3:8b 32768
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
+    [ "$(opencode_limit qwen3:8b)" = "32768 8192" ]
     [ "$(opencode_limit gpt-oss:20b)" = none ]
-    # gpt-oss:20b's context is unknown, so it gets the unknown-context warning (qwen3:8b, at
-    # 8192, gets the small-context one).
-    [ "$(grep -c "didn't say" <<< "$output")" = 1 ]
     [[ "$output" == *"didn't say what context gpt-oss:20b runs with"* ]]
     # A server that tells nothing (no /api/show or /api/ps): no limits, and one warning naming both.
     rm -rf "$FAKE_TOOLS_DIR/ollama-show" "$FAKE_TOOLS_DIR/ollama-ps"
@@ -1288,6 +1292,60 @@ kit_opencode_json() {
     [ "$(opencode_limit qwen3:8b)" = none ]
     [ "$(grep -cF '[!]' <<< "$output")" = 1 ]
     [[ "$output" == *"didn't say what context qwen3:8b, gpt-oss:20b run with"* ]]
+}
+
+@test "Ollama: AGENT_SANDBOX_OLLAMA_CONTEXT is the context of models without num_ctx, capped at their maximum, with no warning" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 24576
+    ollama_show gpt-oss:20b 131072
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434 AGENT_SANDBOX_OLLAMA_CONTEXT=32768
+    [ "$status" -eq 0 ]
+    [ "$(opencode_limit qwen3:8b)" = "24576 6144" ]
+    [ "$(opencode_limit gpt-oss:20b)" = "32768 8192" ]
+    [[ "$output" != *"[!]"* ]]
+    # num_ctx wins over it.
+    ollama_show gpt-oss:20b 131072 65536
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434 AGENT_SANDBOX_OLLAMA_CONTEXT=32768
+    [ "$(opencode_limit gpt-oss:20b)" = "65536 16384" ]
+    [[ "$output" != *"[!]"* ]]
+}
+
+@test "Ollama: a loaded model that shows another context than AGENT_SANDBOX_OLLAMA_CONTEXT wins, with one warning" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072
+    ollama_show gpt-oss:20b 131072
+    # A loaded model OpenCode isn't offered counts too.
+    ollama_show stheno:8b 131072
+    ollama_ps stheno:8b 16384
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434 AGENT_SANDBOX_OLLAMA_CONTEXT=32768
+    [ "$status" -eq 0 ]
+    [ "$(opencode_limit qwen3:8b)" = "16384 4096" ]
+    [ "$(opencode_limit stheno:8b)" = none ]
+    [ "$(grep -cF '[!]' <<< "$output")" = 1 ]
+    [[ "$output" == *"[!] Ollama runs models with a context of 16384 tokens, not AGENT_SANDBOX_OLLAMA_CONTEXT's 32768"* ]]
+    # Not one loaded at its own maximum.
+    ollama_show stheno:8b 16384
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434 AGENT_SANDBOX_OLLAMA_CONTEXT=32768
+    [ "$(opencode_limit qwen3:8b)" = "32768 8192" ]
+    [[ "$output" != *"[!]"* ]]
+}
+
+@test "Ollama: an AGENT_SANDBOX_OLLAMA_CONTEXT that isn't a number is ignored with a warning" {
+    fake_ollama 200 "$tags"
+    ollama_show qwen3:8b 131072 65536
+    ollama_show gpt-oss:20b 131072 65536
+    run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434 AGENT_SANDBOX_OLLAMA_CONTEXT=32k
+    [ "$status" -eq 0 ]
+    [ "$(opencode_limit qwen3:8b)" = "65536 16384" ]
+    [[ "$output" == *"[!] AGENT_SANDBOX_OLLAMA_CONTEXT=32k isn't a number"* ]]
+}
+
+@test "Ollama: OpenCode's own Ollama discovery is turned off, once, beside the config's other plugins" {
+    fake_ollama 200 "$tags"
+    mkdir -p "$oc" && echo '{"plugins":["mine"]}' > "$oc/opencode.json"
+    bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434 2>/dev/null
+    bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434 2>/dev/null
+    [ "$(jq -c .plugins "$oc/opencode.json")" = '["mine","-opencode.provider.ollama"]' ]
 }
 
 @test "Ollama: a model whose context is under 16k gets one warning naming it, with the server setting that fixes it" {
@@ -1427,14 +1485,14 @@ caps_tags='{"models":[{"name":"qwen3:8b","capabilities":["completion","tools","t
     cmp "$oc/opencode.json" "$BATS_TEST_TMPDIR/before.json"
 }
 
-@test "Ollama: a model whose context Ollama doesn't report gets one warning naming it, pointing at num_ctx" {
+@test "Ollama: a model whose context Ollama doesn't report gets one warning naming it, pointing at AGENT_SANDBOX_OLLAMA_CONTEXT" {
     fake_ollama 200 "$tags"
     ollama_show qwen3:8b 131072 65536
     ollama_show gpt-oss:20b 131072
     run bash "$stage/setup.sh" --agent opencode AGENT_SANDBOX_OLLAMA=localhost:11434
     [ "$status" -eq 0 ]
     [ "$(grep -cF '[!]' <<< "$output")" = 1 ]
-    [[ "$output" == *"[!] Ollama didn't say what context gpt-oss:20b runs with"*"4096"*"num_ctx"* ]]
+    [[ "$output" == *"[!] Ollama didn't say what context gpt-oss:20b runs with"*"AGENT_SANDBOX_OLLAMA_CONTEXT"*"OLLAMA_CONTEXT_LENGTH"* ]]
     [[ "$(grep -F '[!]' <<< "$output")" != *qwen3:8b* ]]
     # Codex doesn't compact by OpenCode's rules: no such warning there.
     kit_codex_toml
