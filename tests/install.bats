@@ -226,6 +226,49 @@ nowhere() {
     [ "$output" = "association /src $clone" ]
 }
 
+@test "Nowhere: update-system gets a module that updates the clone and says how it went" {
+    ready
+    nowhere
+    local module=$HOME/.config/nowhere/update.d/Agent-Sandbox.sh
+    unset AGENT_SANDBOX_NO_UPDATE
+    commit() { git -C "$origin" -c user.name=t -c user.email=t@example.com commit -qam "$1"; }
+    cp "$REPO_ROOT/agent-sandbox.sh" "$origin/agent-sandbox.sh"; commit wrapper
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[*] Nowhere's update-system now updates Agent-Sandbox too"* ]]
+    [ -x "$module" ]
+    run "$module"; [ "$status" -eq 100 ]
+    # Again on the same day, which a launch wouldn't check.
+    echo '# new' >>"$origin/agent-sandbox.sh"; commit new
+    run "$module"; [ "$status" -eq 0 ]
+    [ "$(git -C "$clone" rev-parse HEAD)" = "$(git -C "$origin" rev-parse HEAD)" ]
+    # Behind, with changes of your own: failed, and why.
+    echo '# newer' >>"$origin/agent-sandbox.sh"; commit newer
+    echo '# mine' >>"$clone/agent-sandbox.sh"
+    run "$module"; [ "$status" -eq 1 ]
+    [[ "$output" == *"has local changes or commits"* ]]
+    AGENT_SANDBOX_NO_UPDATE=1 run "$module"; [ "$status" -eq 100 ]
+    git -C "$clone" checkout -q -- .
+    git -C "$clone" remote set-url origin "$BATS_TEST_TMPDIR/gone"
+    run "$module"; [ "$status" -eq 1 ]
+    rm -rf "$clone"
+    run "$module"; [ "$status" -eq 101 ]
+}
+
+@test "Nowhere: a re-run keeps the update module, and one that isn't the install's is left alone" {
+    ready
+    nowhere
+    local module=$HOME/.config/nowhere/update.d/Agent-Sandbox.sh
+    install
+    install
+    [[ "$output" == *"$module: already up to date"* ]]
+    echo '# my own' >"$module"
+    install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[!] $module isn't the install's"* ]]
+    [ "$(cat "$module")" = '# my own' ]
+}
+
 @test "Nowhere: found wherever its clone is" {
     ready
     nowhere
@@ -242,7 +285,7 @@ nowhere() {
     install
     [ "$status" -eq 0 ]
     [ "$(blocks "$HOME/.bashrc")" -eq 1 ]
-    [ ! -e "$HOME/.config/nowhere/local.zsh" ]
+    [ ! -e "$HOME/.config/nowhere" ]
 }
 
 @test "a wrapper already loaded by hand from the same clone is left alone" {

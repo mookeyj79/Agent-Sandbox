@@ -28,6 +28,8 @@
 #       (~\.config\nowhere\local.ps1, with a 'goto as' bookmark) when Nowhere is
 #       bootstrapped, else in PowerShell 7's profile, even when run from 5.1
 #       (docs/adr/0003-install-is-nowhere-aware-not-nowhere-dependent.md)
+#       With Nowhere, also an update module, ~\.config\nowhere\update.d\Agent-Sandbox.ps1,
+#       so its Update-System updates the clone
 #
 #  Safe to re-run: a step that is already done is skipped, and the block is
 #  rewritten in place, with the agents it holds asked about again. Steps 4 and 5 never stop the install: what they couldn't
@@ -536,6 +538,32 @@ if ($new -ceq $file.Text) {
     if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
     [IO.File]::WriteAllText($target, $new, $file.Encoding)
     Write-Step "${target}: wrapper block written"
+}
+
+# Nowhere's Update-System runs each .ps1 in update.d and shows its file name. The work is the
+# wrapper's; a file there that isn't ours stays as it is.
+if ($nowhere) {
+    $file = Join-Path $InstallHome '.config/nowhere/update.d/Agent-Sandbox.ps1'
+    $module = @(
+        "# Written by Agent-Sandbox's install.ps1; re-running it rewrites this file."
+        "# Nowhere's Update-System runs it to update the clone: 0 updated, 100 already the latest,"
+        '# 101 not installed.'
+        "`$wrapper = $(ConvertTo-Literal $Wrapper)"
+        'if (-not (Test-Path -LiteralPath $wrapper)) { exit 101 }'
+        '. $wrapper'
+        'exit (Invoke-AgentSandboxUpdateModule)'
+    ) -join "`r`n"
+    $module += "`r`n"
+    $old = if (Test-Path -LiteralPath $file) { [IO.File]::ReadAllText($file) } else { $null }
+    if ($null -ne $old -and $old -notmatch "(?m)^# Written by Agent-Sandbox's install") {
+        Write-InstallWarning "$file isn't the install's, so it was left alone. To have Update-System update Agent-Sandbox, move it away and run the install again"
+    } elseif ($old -ceq $module) {
+        Write-Step "${file}: already up to date"
+    } else {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+        [IO.File]::WriteAllText($file, $module, (New-Object Text.UTF8Encoding($true)))   # a BOM, for a path with accents
+        Write-Step "Nowhere's Update-System now updates Agent-Sandbox too"
+    }
 }
 
 # --- Done -----------------------------------------------------------------------------

@@ -59,7 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/mookeyj79/Agent-Sandbox/main/instal
 
 The list replaces your current choice. With no terminal to ask in and no list, the install keeps your current choice (Claude on a first install).
 
-It's safe to run again: anything already done is left alone, and the agent list starts from your current choice. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, and `goto as` takes you to the clone. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end, under `Left to do:`, with the command to run.
+It's safe to run again: anything already done is left alone, and the agent list starts from your current choice. If you use [Nowhere](https://github.com/mookeyj79/Nowhere), the wrapper is loaded from Nowhere's local override, `goto as` takes you to the clone, and `update-system` updates Agent-Sandbox too. Anything the install couldn't do, such as a sign-in with no terminal to ask in, is listed at the end, under `Left to do:`, with the command to run.
 
 The install prints one line for each thing it does and [logs](docs/troubleshooting.md#logs) the rest. To see everything on screen, pass `--debug` (`-Debug` in PowerShell).
 

@@ -250,6 +250,58 @@ Describe 'install.ps1' {
         $bookmarks['as'] | Should -Be $Clone
     }
 
+    It 'Nowhere: Update-System gets a module that updates the clone and says how it went' {
+        Set-Ready
+        Set-Nowhere
+        $module = Join-Path $HomeDir '.config/nowhere/update.d/Agent-Sandbox.ps1'
+        $pwsh = if ($PSVersionTable.PSVersion.Major -ge 7) { (Get-Process -Id $PID).Path } else { (Get-Command pwsh).Source }
+        $wrapper = Join-Path $Origin 'agent-sandbox.ps1'
+        function Save-Origin([string]$Message) { git -C $Origin -c user.name=t -c user.email=t@example.com commit -qam $Message }
+        function Invoke-Module { $script:ModuleSaid = (& $pwsh -NoProfile -NonInteractive -File $module 2>&1) -join "`n"; $LASTEXITCODE }
+        $savedEnv = @{}
+        foreach ($v in 'LOCALAPPDATA', 'AGENT_SANDBOX_NO_UPDATE') { $savedEnv[$v] = [Environment]::GetEnvironmentVariable($v) }
+        try {
+            $env:LOCALAPPDATA = Join-Path $Root 'localappdata'
+            $env:AGENT_SANDBOX_NO_UPDATE = $null
+            Copy-Item -Force (Join-Path $RepoRoot 'agent-sandbox.ps1') $wrapper
+            Save-Origin 'wrapper'
+            Invoke-Install
+            $Failure | Should -BeNullOrEmpty
+            $Output | Should -Match "Nowhere's Update-System now updates Agent-Sandbox too"
+            Invoke-Module | Should -Be 100 -Because $ModuleSaid
+            # Again on the same day, which a launch wouldn't check.
+            Add-Content $wrapper '# new'; Save-Origin 'new'
+            Invoke-Module | Should -Be 0 -Because $ModuleSaid
+            git -C $Clone rev-parse HEAD | Should -Be (git -C $Origin rev-parse HEAD)
+            # Behind, with changes of your own: failed, and why.
+            Add-Content $wrapper '# newer'; Save-Origin 'newer'
+            Add-Content (Join-Path $Clone 'agent-sandbox.ps1') '# mine'
+            Invoke-Module | Should -Be 1 -Because $ModuleSaid
+            $ModuleSaid | Should -Match 'has local changes or commits'
+            $env:AGENT_SANDBOX_NO_UPDATE = '1'
+            Invoke-Module | Should -Be 100 -Because $ModuleSaid
+            $env:AGENT_SANDBOX_NO_UPDATE = $null
+            Remove-Item -Recurse -Force $Clone
+            Invoke-Module | Should -Be 101 -Because $ModuleSaid
+        } finally {
+            foreach ($v in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($v, $savedEnv[$v]) }
+        }
+    }
+
+    It "Nowhere: a re-run keeps the update module, and one that isn't the install's is left alone" {
+        Set-Ready
+        Set-Nowhere
+        $module = Join-Path $HomeDir '.config/nowhere/update.d/Agent-Sandbox.ps1'
+        Invoke-Install
+        Invoke-Install
+        $Output | Should -Match ([regex]::Escape("${module}: already up to date"))
+        Set-Content $module '# my own'
+        Invoke-Install
+        $Failure | Should -BeNullOrEmpty
+        $Output | Should -Match "isn't the install's"
+        Get-Content $module | Should -Be '# my own'
+    }
+
     It 'Nowhere: found wherever its clone is' {
         Set-Ready
         Set-Nowhere

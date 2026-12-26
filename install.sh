@@ -30,6 +30,8 @@
 #       (~/.config/nowhere/local.zsh, with a 'goto as' bookmark) when Nowhere is
 #       bootstrapped, else in ~/.zshrc or ~/.bashrc, for your login shell
 #       (docs/adr/0003-install-is-nowhere-aware-not-nowhere-dependent.md)
+#       With Nowhere, also an update module, ~/.config/nowhere/update.d/Agent-Sandbox.sh,
+#       so its update-system updates the clone
 #
 #  Safe to re-run: a step that is already done is skipped, and the block is
 #  rewritten in place, with the agents it holds asked about again. Steps 4 and 5 never stop the install: what they couldn't
@@ -640,6 +642,32 @@ write_block() {
     fi
 }
 write_block "$TARGET"
+
+# Nowhere's update-system runs each executable in update.d and shows its file name. The work is the
+# wrapper's; a file there that isn't ours stays as it is.
+write_update_module() {
+    local file=$HOME/.config/nowhere/update.d/Agent-Sandbox.sh new=$TMP/module
+    cat >"$new" <<EOF
+#!/usr/bin/env bash
+# Written by Agent-Sandbox's install.sh; re-running it rewrites this file.
+# Nowhere's update-system runs it to update the clone: 0 updated, 100 already the latest,
+# 101 not installed.
+[ -f '$DIR/agent-sandbox.sh' ] || exit 101
+source '$DIR/agent-sandbox.sh'
+_agent_sandbox_update_module
+EOF
+    if [ -e "$file" ] && ! grep -q "^# Written by Agent-Sandbox's install" "$file"; then
+        warn "$file isn't the install's, so it was left alone. To have update-system update Agent-Sandbox, move it away and run the install again"
+    elif [ -x "$file" ] && cmp -s "$new" "$file"; then
+        step "$file: already up to date"
+    else
+        mkdir -p "$(dirname "$file")"
+        cat "$new" >"$file"
+        chmod 755 "$file"
+        step "Nowhere's update-system now updates Agent-Sandbox too"
+    fi
+}
+[ -z "$NOWHERE" ] || write_update_module
 
 # --- Done -----------------------------------------------------------------------------
 step "Agent-Sandbox is installed in $DIR"

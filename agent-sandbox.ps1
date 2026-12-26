@@ -355,11 +355,13 @@ function Invoke-AgentSandboxSelfUpdate {
     # clone with an origin/HEAD, it does nothing. A failed or stuck fetch warns, and this run keeps
     # its version. Returns $true only when the clone moved.
     # State in $script:AgentSandboxStateDir: .agent-sandbox-updated (time of the last check).
-    # $env:AGENT_SANDBOX_NO_UPDATE = '1' turns it off.
-    param([string]$Dir)
+    # $env:AGENT_SANDBOX_NO_UPDATE = '1' turns it off. -Now checks even when it already did today.
+    # Sets $script:AgentSandboxUpdateFailed to whether it couldn't check or take an update.
+    param([string]$Dir, [switch]$Now)
+    $script:AgentSandboxUpdateFailed = $false
     if ($env:AGENT_SANDBOX_NO_UPDATE -eq '1') { return $false }
     $stamp = Join-Path $script:AgentSandboxStateDir '.agent-sandbox-updated'
-    if ((Test-Path $stamp) -and (Get-Item $stamp -Force).LastWriteTime -gt (Get-Date).AddHours(-24)) { return $false }
+    if (-not $Now -and (Test-Path $stamp) -and (Get-Item $stamp -Force).LastWriteTime -gt (Get-Date).AddHours(-24)) { return $false }
     $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $git -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
     # The clone itself, not some repo that happens to hold the folder.
@@ -399,6 +401,7 @@ function Invoke-AgentSandboxSelfUpdate {
         Remove-Item $in, $log, $err -ErrorAction SilentlyContinue
     }
     if (-not $fetched) {
+        $script:AgentSandboxUpdateFailed = $true
         Write-AgentSandboxMessage '!' "Couldn't check for updates to $Dir (git fetch failed or took over ${limit}s), so this run keeps the version you have; it checks again tomorrow. To update now: git -C '$Dir' pull --ff-only"
         return $false
     }
@@ -407,12 +410,14 @@ function Invoke-AgentSandboxSelfUpdate {
     $ahead = [int](& $git -C $Dir rev-list --count "$upstream..HEAD" 2>$null)
     & $git -C $Dir diff --quiet HEAD -- 2>$null
     if ($ahead -gt 0 -or $LASTEXITCODE -ne 0) {
+        $script:AgentSandboxUpdateFailed = $true
         Write-AgentSandboxMessage '!' "Updates available, but $Dir has local changes or commits, so it was left as it is. To update when ready: git -C '$Dir' pull"
         return $false
     }
     $old = & $git -C $Dir rev-parse --short HEAD
     & $git -C $Dir merge --ff-only --quiet $upstream *> $null
     if ($LASTEXITCODE -ne 0) {
+        $script:AgentSandboxUpdateFailed = $true
         Write-AgentSandboxMessage '!' "Updates available, but couldn't fast-forward $Dir, so it was left as it is. To update by hand: git -C '$Dir' pull --ff-only"
         return $false
     }
@@ -420,6 +425,14 @@ function Invoke-AgentSandboxSelfUpdate {
     $commits = if ($n -eq 1) { '1 commit' } else { "$n commits" }
     Write-AgentSandboxMessage '*' "Updated Agent-Sandbox $old -> $new ($commits)"
     return $true
+}
+
+function Invoke-AgentSandboxUpdateModule {
+    # What the update module that install.ps1 writes for Nowhere's update-system runs: self-update
+    # this clone now. Returns the module's exit code: 0 updated, 100 nothing to update, 1 failed.
+    if (Invoke-AgentSandboxSelfUpdate $script:AgentSandboxDir -Now) { return 0 }
+    if ($script:AgentSandboxUpdateFailed) { return 1 }
+    100
 }
 
 function Get-AgentSandboxWrapperFile { Join-Path $script:AgentSandboxDir 'agent-sandbox.ps1' }
