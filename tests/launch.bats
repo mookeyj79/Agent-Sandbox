@@ -351,16 +351,17 @@ host_claude() {
     [ -z "$(sbx_calls)" ]
 }
 
-@test "claude-local isn't defined when there's no host claude" {
-    # Only what sourcing the wrapper needs, so a real claude on this machine isn't found.
+@test "claude-local fails when there's no host claude, and installs nothing" {
+    # Only what the wrapper needs, so a real claude on this machine isn't found.
     mkdir -p "$BATS_TEST_TMPDIR/nobin"
-    ln -s "$(command -v dirname)" "$BATS_TEST_TMPDIR/nobin/dirname"
-    claude-local() { :; }   # left over from an earlier source
-    local saved="$PATH"
-    PATH="$BATS_TEST_TMPDIR/nobin"
-    source "$REPO_ROOT/agent-sandbox.sh"
-    PATH="$saved"
-    ! type claude-local >/dev/null 2>&1
+    local tool code=0
+    for tool in dirname cksum sed date git; do
+        ln -s "$(command -v "$tool")" "$BATS_TEST_TMPDIR/nobin/$tool"
+    done
+    PATH="$BATS_TEST_TMPDIR/nobin" claude-local -p hi 2> "$BATS_TEST_TMPDIR/err" || code=$?
+    [ "$code" -eq 127 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/err")" = "[X] claude isn't installed on this machine: no claude on your PATH. To run it in a sandbox instead: claude" ]
+    [ -z "$(sbx_calls)" ]
 }
 
 @test "says which commit of the wrapper is running" {

@@ -145,7 +145,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 ## <img src=".github/assets/icon-what-you-get.png" width="40" alt=""> What you get
 
 - **Same commands:** `claude`, `claude --resume`, `claude -c`, `claude "fix the bug"`, `opencode`, `opencode run "fix the bug"`, ...
-- **Host agents still there:** `claude-local` and `opencode-local` run the agent installed on your machine, with the same arguments, when there is one.
+- **Host agents still there:** `claude-local` and `opencode-local` run the agent installed on your machine, with the same arguments.
 - **A fresh sandbox every run,** deleted when the agent exits. Packages, binaries and stray processes never touch your machine.
 - **History is kept:** sessions are saved on your machine and restored into the next sandbox, so `claude --resume` and `opencode -c` work.
 - **Old chats are searchable:** any agent can read earlier sessions from your other projects and from host Claude, read-only.
@@ -169,8 +169,8 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 | `agent-sandbox --agent <id> ...` | The same as `<id> ...`, for scripts, and for any agent, chosen or not: every argument after the agent id goes to the agent unchanged. Without `--agent` it lists the agents, with the chosen ones marked. |
 | `agent-sandbox --allow-all-network [sandbox]` | Approve every blocked network request waiting now, in all sandboxes or only the named one (`sbx ls` shows names). Run it in a second terminal, then have the agent retry. Each approval stays for that site and sandbox; new sites still ask, unless you [allow them all](#network-access). |
 | `opencode-claude-login [sandbox]` | Log Claude in for the OpenCode session that's running. Only there with the [Claude subscription](docs/opencode.md#claude-subscription) setting on. |
-| `<id>-local ...` | Run the agent installed on the host, with the same arguments. Only there if that agent is on your `PATH` when the terminal opens. |
-| `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, even when `claude-local` isn't there. |
+| `<id>-local ...` | Run the agent installed on the host, with the same arguments. An error if it isn't installed there. Defined for each chosen agent. |
+| `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, without the wrapper. |
 | `$env:AGENT_SANDBOX_NO_SANDBOX='1'` / `export AGENT_SANDBOX_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |
 
 ## <img src=".github/assets/icon-settings.png" width="40" alt=""> Settings

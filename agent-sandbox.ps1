@@ -42,8 +42,8 @@
 # $env:AGENT_SANDBOX_MEMORY memory (default 4g); 'unset' leaves that one to sbx.
 #
 # Escape hatches:
-#   <id>-local ...                  run the agent on the host (defined only if it is installed there)
-#   claude.exe ...                  the same, even when claude-local isn't defined
+#   <id>-local ...                  run the agent on the host (an error if it isn't installed there)
+#   claude.exe ...                  the same, without the wrapper
 #   $env:AGENT_SANDBOX_NO_SANDBOX = '1'   make `<id>` use the host for this shell session
 #
 # Self-update: once a day, the first command fast-forwards this clone when it's on its remote's
@@ -1356,12 +1356,20 @@ function Invoke-AgentSandboxHost {
 }
 
 function Invoke-AgentSandboxLocal {
-    # What `<id>-local` runs: the agent's host binary, after any update.
+    # What `<id>-local` runs: the agent's host binary, after any update. With none installed it only
+    # says so: it never installs one.
     param([string]$Agent, [object[]]$AgentArgs)
     if (Test-AgentSandboxChanged) {
         . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
         Publish-AgentSandboxReload
         Invoke-AgentSandboxLocal $Agent $AgentArgs
+        return
+    }
+    if (-not (Get-AgentSandboxHostCommand $Agent)) {
+        $row = $script:AgentSandboxAgents[$Agent]
+        $run = if ($row.Defines) { $Agent } else { "agent-sandbox --agent $Agent" }
+        $global:LASTEXITCODE = 127
+        Write-Error "[X] $Agent isn't installed on this machine: no $($row.Host -replace '\|', ' or ') on your PATH. To run it in a sandbox instead: $run"
         return
     }
     Invoke-AgentSandboxHost $Agent $AgentArgs
@@ -1385,8 +1393,7 @@ function Invoke-AgentSandboxCommand {
 }
 
 # `<id>` for each chosen agent whose row defines it: the same as agent-sandbox --agent <id>.
-# `<id>-local` for each chosen agent: its host binary with the same arguments, defined only if one
-# is installed, checked when this file is loaded, so open a new terminal after installing it.
+# `<id>-local` for each chosen agent: its host binary with the same arguments.
 # An agent that isn't chosen keeps its plain command as the host binary. Defined here, not in a
 # function, so they land in the scope that loads this file.
 foreach ($agentSandboxId in $script:AgentSandboxAgents.Keys) {
@@ -1399,9 +1406,7 @@ foreach ($agentSandboxId in $script:AgentSandboxAgents.Keys) {
     if ($agentSandboxRow.Defines) {
         Set-Item "function:$agentSandboxId" ([scriptblock]::Create("Invoke-AgentSandboxCommand '$agentSandboxId' `$args"))
     }
-    if (Get-AgentSandboxHostCommand $agentSandboxId) {
-        Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create("Invoke-AgentSandboxLocal '$agentSandboxId' `$args"))
-    }
+    Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create("Invoke-AgentSandboxLocal '$agentSandboxId' `$args"))
 }
 Remove-Variable agentSandboxId, agentSandboxRow -ErrorAction SilentlyContinue
 # With OpenCode on the Claude subscription only.

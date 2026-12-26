@@ -121,10 +121,20 @@ policy approval respond network:bb2 --option allow --no-input" ]
     export DOCKER_CONFIG="$BATS_TEST_TMPDIR/docker"
     AGENT_SANDBOX_AGENTS=docker-agent
     source "$REPO_ROOT/agent-sandbox.sh"
-    [ "$(type -t docker-agent-local)" != function ]
+    local_missing docker-agent "docker-agent or docker agent" docker-agent
     docker_plugin agent
-    source "$REPO_ROOT/agent-sandbox.sh"
-    [ "$(type -t docker-agent-local)" = function ]
+    run docker-agent-local -p hi
+    [ "$output" = "host docker agent -p hi" ]
+}
+
+# <id>-local fails, naming the binaries it looked for and how to run the agent in a sandbox:
+# local_missing <id> <binaries> <command>
+local_missing() {
+    # Not `run`: it warns about a 127 unless given a flag, which needs bats 1.5 or newer.
+    local code=0
+    "$1-local" -p hi > "$BATS_TEST_TMPDIR/out" 2> "$BATS_TEST_TMPDIR/err" || code=$?
+    [ "$code" -eq 127 ] && [ ! -s "$BATS_TEST_TMPDIR/out" ] && [ -z "$(sbx_calls)" ] &&
+        [ "$(cat "$BATS_TEST_TMPDIR/err")" = "[X] $1 isn't installed on this machine: no $2 on your PATH. To run it in a sandbox instead: $3" ]
 }
 
 # A Docker CLI plugin, docker-<name>, in the plugin folder of a Docker config folder of its own.
@@ -204,14 +214,17 @@ host_binaries() {
         run "$id-local" -p hi
         [ "$output" = "host $alt -p hi" ]
     done < "$REPO_ROOT/tests/agents.tsv"
-    # None installed: no <id>-local.
+    # None installed: it says so.
     rm -rf "$BATS_TEST_TMPDIR/hostbin"
     AGENT_SANDBOX_AGENTS=cursor
     source "$REPO_ROOT/agent-sandbox.sh"
-    [ "$(type -t cursor-local)" != function ]
+    local_missing cursor "cursor-agent or agent" "agent-sandbox --agent cursor"
+    host_binary agent   # installed since: found without a new terminal
+    run cursor-local -p hi
+    [ "$output" = "host agent -p hi" ]
 }
 
-@test "VS Code's copilot stub isn't a host copilot, so there's no copilot-local" {
+@test "VS Code's copilot stub isn't a host copilot, so copilot-local says there's none" {
     local shim="$BATS_TEST_TMPDIR/code/copilot-shim"
     mkdir -p "$shim" "$BATS_TEST_TMPDIR/hostbin"
     printf '#!/bin/sh\necho "GitHub Copilot CLI was not found."\nexit 127\n' > "$shim/copilot"
@@ -220,7 +233,7 @@ host_binaries() {
     PATH="$BATS_TEST_TMPDIR/hostbin:$PATH"
     AGENT_SANDBOX_AGENTS=copilot
     source "$REPO_ROOT/agent-sandbox.sh"
-    [ "$(type -t copilot-local)" != function ]
+    local_missing copilot copilot copilot
 }
 
 @test "AGENT_SANDBOX_NO_SANDBOX runs the first host binary found" {
