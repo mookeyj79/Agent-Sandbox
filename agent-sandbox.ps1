@@ -19,7 +19,9 @@
 # $env:AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to
 # 'unset' to keep the sandbox's own setting.
 #   $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'   OpenCode uses your Claude subscription
-#                                    through claude-agent (docs/opencode.md: "Claude subscription")
+#                                    through claude-agent (docs/opencode.md: "Claude subscription"),
+#                                    and there is one more command, if it's set before this file loads:
+#   opencode-claude-login [sandbox]    logs Claude in, in the OpenCode sandbox that's running
 #
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   $env:AGENT_SANDBOX_SHARE_HISTORY    = '0'        # keep them out (this folder's own sessions are still restored)
@@ -691,7 +693,7 @@ function Write-AgentSandboxSetupSaid {
     param([string]$Sandbox, [object[]]$Lines)
     foreach ($line in $Lines) {
         if ($line -ceq 'claude-login-needed') {
-            Write-AgentSandboxMessage '!' "Claude isn't logged in in $Sandbox, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $Sandbox claude auth login"
+            Write-AgentSandboxMessage '!' "Claude isn't logged in in $Sandbox, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a new terminal and finish in the browser: opencode-claude-login (or: sbx exec -it $Sandbox claude auth login)"
         } elseif ($line -ceq 'agent-updated') {
             $script:AgentSandboxAgentUpdated = $true
         } else {
@@ -767,6 +769,68 @@ function Save-AgentSandboxSubscription {
         Write-AgentSandboxMessage '!' "Couldn't keep the Claude login from $Sandbox, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)."
     }
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Invoke-AgentSandboxClaudeLogin {
+    # What opencode-claude-login runs: log Claude in, in the running OpenCode sandbox: the one
+    # named if given, else the only one, else this folder's only one. $LASTEXITCODE is 1 when
+    # there was none to pick or the login failed.
+    param([object[]]$LoginArgs)
+    if (Test-AgentSandboxChanged) {
+        . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
+        Publish-AgentSandboxReload
+        Invoke-AgentSandboxClaudeLogin $LoginArgs
+        return
+    }
+    $only = if ($LoginArgs) { "$($LoginArgs[0])" } else { '' }
+    if (@($LoginArgs).Count -gt 1 -or $only.StartsWith('-')) {
+        Write-AgentSandboxUsageError 'opencode-claude-login takes at most a sandbox name. Run: opencode-claude-login [sandbox]'
+        return
+    }
+    if (-not (Get-Command sbx -CommandType Application -ErrorAction SilentlyContinue)) {
+        $global:LASTEXITCODE = 127
+        Write-Error "[X] 'sbx' not found. Install with: winget install -h Docker.sbx"
+        return
+    }
+    Open-AgentSandboxLog ("opencode-claude-login $only".TrimEnd())
+    $ErrorActionPreference = 'Continue'   # Windows PowerShell turns redirected stderr into errors
+    $out = & sbx ls --json 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-AgentSandboxMessage 'X' "Couldn't list the sandboxes; to see why, run: sbx ls"
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $list = $out | ConvertFrom-Json -ErrorAction SilentlyContinue
+    $boxes = @(foreach ($s in @($list)) {
+        if ($s.status -eq 'running' -and (Get-AgentSandboxAgent $s.name) -eq 'opencode') { $s.name }
+    })
+    if (-not $boxes) {
+        Write-AgentSandboxMessage 'X' 'No OpenCode session is running. Start opencode in a project and leave it open, then run opencode-claude-login in a new terminal.'
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $picked = $boxes
+    if ($only) { $picked = @($boxes | Where-Object { $_ -ceq $only }) }
+    elseif ($boxes.Count -gt 1) {
+        $here = "opencode-$(Get-AgentSandboxProjectKey (Get-AgentSandboxHere))-"
+        $picked = @($boxes | Where-Object { $_.StartsWith($here, [StringComparison]::Ordinal) })
+    }
+    if ($picked.Count -ne 1) {
+        $why = if ($only) { "$only isn't a running OpenCode sandbox" } else { 'Several OpenCode sessions are running' }
+        Write-AgentSandboxMessage 'X' "$why. Run opencode-claude-login with one of these:"
+        foreach ($b in $boxes) { Write-Host "    $b" }
+        $global:LASTEXITCODE = 1
+        return
+    }
+    $box = $picked[0]
+    Write-AgentSandboxMessage '*' "Logging in to Claude in $box; finish in your browser"
+    & sbx exec -it $box claude auth login
+    if ($LASTEXITCODE -ne 0) {
+        Write-AgentSandboxMessage 'X' "The Claude login in $box didn't finish. If OpenCode is still starting, wait until it's open, then run opencode-claude-login again."
+        $global:LASTEXITCODE = 1
+        return
+    }
+    Write-AgentSandboxMessage '*' "Claude is logged in. Exit OpenCode normally when you're done, which saves the login for later sandboxes"
 }
 
 function Save-AgentSandboxHistory {
@@ -1326,3 +1390,8 @@ foreach ($agentSandboxId in $script:AgentSandboxAgents.Keys) {
     }
 }
 Remove-Variable agentSandboxId, agentSandboxRow -ErrorAction SilentlyContinue
+# With OpenCode on the Claude subscription only.
+Remove-Item function:opencode-claude-login -ErrorAction SilentlyContinue
+if (Test-AgentSandboxSubscriptionOn 'opencode') {
+    Set-Item function:opencode-claude-login ([scriptblock]::Create('Invoke-AgentSandboxClaudeLogin $args'))
+}

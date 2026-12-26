@@ -168,6 +168,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 | `claude "do X"` | Start with a prompt. Every argument goes to the agent unchanged. |
 | `agent-sandbox --agent <id> ...` | The same as `<id> ...`, for scripts, and for any agent, chosen or not: every argument after the agent id goes to the agent unchanged. Without `--agent` it lists the agents, with the chosen ones marked. |
 | `agent-sandbox --allow-all-network [sandbox]` | Approve every blocked network request waiting now, in all sandboxes or only the named one (`sbx ls` shows names). Run it in a second terminal, then have the agent retry. Each approval stays for that site and sandbox; new sites still ask, unless you [allow them all](#network-access). |
+| `opencode-claude-login [sandbox]` | Log Claude in for the OpenCode session that's running. Only there with the [Claude subscription](docs/opencode.md#claude-subscription) setting on. |
 | `<id>-local ...` | Run the agent installed on the host, with the same arguments. Only there if that agent is on your `PATH` when the terminal opens. |
 | `claude.exe ...` (PowerShell) / `command claude ...` (bash) | The same, even when `claude-local` isn't there. |
 | `$env:AGENT_SANDBOX_NO_SANDBOX='1'` / `export AGENT_SANDBOX_NO_SANDBOX=1` | Make every `<id>` command use the host for the rest of this shell session. |

@@ -472,9 +472,81 @@ token_in() { sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p' "$1"; }
     [ "$status" -eq 0 ]
     box=$(calls_matching '^create ' | cut -d' ' -f4)
     [ "$(grep -c 'claude auth login' <<<"$output")" -eq 1 ]
-    [[ "$output" == *"[!] "*"sbx exec -it $box claude auth login"* ]]
+    [[ "$output" == *"[!] "*"opencode-claude-login"*"sbx exec -it $box claude auth login"* ]]
     [[ "$output" != *"claude-login-needed"* ]]
     [ -n "$(calls_matching 'launch\.sh --agent opencode')" ]
+}
+
+@test "opencode-claude-login is there only when the Claude subscription is on" {
+    ! declare -F opencode-claude-login
+    AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    source "$REPO_ROOT/agent-sandbox.sh"
+    declare -F opencode-claude-login
+    AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=0
+    source "$REPO_ROOT/agent-sandbox.sh"
+    ! declare -F opencode-claude-login
+}
+
+@test "opencode-claude-login logs in to the running OpenCode sandbox" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    source "$REPO_ROOT/agent-sandbox.sh"
+    # None running: a stopped one, and other agents' sandboxes, don't count.
+    make_sandbox opencode-old-00000000-aaaa stopped
+    make_sandbox "claude-$key-bbbb" running
+    run opencode-claude-login
+    [ "$status" -eq 1 ]
+    [[ "$output" == "[X] No OpenCode session is running. Start opencode "*"new terminal"* ]]
+    [ -z "$(calls_matching '^exec ')" ]
+    # The only one, whatever its folder.
+    make_sandbox opencode-other-11111111-cccc running
+    run opencode-claude-login
+    [ "$status" -eq 0 ]
+    [ "$(calls_matching '^exec ')" = "exec -it opencode-other-11111111-cccc claude auth login" ]
+    # Of several, this folder's.
+    : > "$FAKE_SBX_DIR/calls"
+    make_sandbox "opencode-$key-dddd" running
+    run opencode-claude-login
+    [ "$status" -eq 0 ]
+    [ "$(calls_matching '^exec ')" = "exec -it opencode-$key-dddd claude auth login" ]
+    if command -v zsh >/dev/null; then
+        : > "$FAKE_SBX_DIR/calls"
+        run zsh -fc 'source "$1"; opencode-claude-login' zsh "$REPO_ROOT/agent-sandbox.sh"
+        [ "$status" -eq 0 ]
+        [ "$(calls_matching '^exec ')" = "exec -it opencode-$key-dddd claude auth login" ]
+    fi
+}
+
+@test "opencode-claude-login lists the sandboxes when it can't pick one, and takes a name" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    source "$REPO_ROOT/agent-sandbox.sh"
+    make_sandbox "opencode-$key-aaaa" running
+    make_sandbox "opencode-$key-bbbb" running
+    run opencode-claude-login
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[X] Several OpenCode sessions"*"opencode-$key-aaaa"*"opencode-$key-bbbb"* ]]
+    run opencode-claude-login nope
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[X] nope isn't a running OpenCode sandbox"*"opencode-$key-aaaa"* ]]
+    run opencode-claude-login --help
+    [ "$status" -eq 2 ]
+    [ -z "$(calls_matching '^exec ')" ]
+    run opencode-claude-login "opencode-$key-bbbb"
+    [ "$status" -eq 0 ]
+    [ "$(calls_matching '^exec ')" = "exec -it opencode-$key-bbbb claude auth login" ]
+}
+
+@test "opencode-claude-login fails when the login or sbx ls does" {
+    export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
+    source "$REPO_ROOT/agent-sandbox.sh"
+    make_sandbox "opencode-$key-aaaa" running
+    touch "$FAKE_SBX_DIR/claude-login-fails"
+    run opencode-claude-login
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[X] The Claude login in opencode-$key-aaaa didn't finish"*"again"* ]]
+    touch "$FAKE_SBX_DIR/ls-fails"
+    run opencode-claude-login
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[X] Couldn't list the sandboxes"* ]]
 }
 
 @test "Claude subscription off: nothing of it is copied in or out" {

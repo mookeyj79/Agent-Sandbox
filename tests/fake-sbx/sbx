@@ -32,6 +32,8 @@ All state lives under $FAKE_SBX_DIR:
   save-subscription/...      what `setup.sh --agent opencode --save` writes to the staging
                                claude-subscription-out/ (default: nothing; other agents: no folder)
   prepare-says               what preparing with sandbox/setup.sh prints on stdout (default: nothing)
+  claude-login-fails         if present, `claude auth login` in a sandbox fails
+  ls-fails                   if present, `sbx ls` fails
   ls-plain                   if present, `sbx ls` prints statuses without the leading dot
   images                     the Images table rows for `sbx df --verbose`, one per line:
                                <repository> <tag> <image id> <containers> [<created>, default 2w]
@@ -124,6 +126,9 @@ def cmd_cp(src, dst):
 
 
 def cmd_ls(args):
+    if os.path.exists(os.path.join(STATE, "ls-fails")):   # not captured
+        print("error: daemon unavailable", file=sys.stderr)
+        return 1
     rows = []
     if os.path.isdir(SANDBOXES):
         for name in sorted(os.listdir(SANDBOXES)):
@@ -427,6 +432,8 @@ def main(argv):
         rest = [a for a in args if a not in ("-i", "-it")]
         name = rest[0]
         write(os.path.join(SANDBOXES, name, "status"), "running")   # real sbx starts a stopped sandbox first
+        if rest[1:] == ["claude", "auth", "login"]:
+            return 1 if os.path.exists(os.path.join(STATE, "claude-login-fails")) else 0
         # sandbox/setup.sh itself is tested in tests/setup.bats; the fake only does what the
         # wrappers see of it, the same for every agent.
         if rest[1:3] == ["bash", "/tmp/agent-sandbox/setup.sh"] and rest[3:4] == ["--template"]:
