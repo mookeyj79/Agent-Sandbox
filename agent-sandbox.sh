@@ -45,8 +45,8 @@
 # AGENT_SANDBOX_MEMORY memory (default 4g); "" or "unset" leaves that one to sbx.
 #
 # Escape hatches:
-#   <id>-local ...            run the agent on the host (defined only if it is installed there)
-#   command claude ...        the same, even when claude-local isn't defined
+#   <id>-local ...            run the agent on the host (an error if it isn't installed there)
+#   command claude ...        the same, without the wrapper
 #   AGENT_SANDBOX_NO_SANDBOX=1   make `<id>` use the host
 #
 # Self-update: once a day, the first command fast-forwards this clone when it's on its remote's
@@ -1224,13 +1224,32 @@ _agent_sandbox_no_sandbox() {
     [ "${AGENT_SANDBOX_NO_SANDBOX-}" = 1 ]
 }
 
+# What `<id>-local` runs: agent $1's host binary with the rest of the arguments, after any update.
+# With none installed it only says so: it never installs one.
+_agent_sandbox_local() {
+    if _agent_sandbox_reload_if_changed; then _agent_sandbox_local "$@"; return; fi
+    local id="$1" row bins run
+    shift
+    if ! _agent_sandbox_host_command "$id" >/dev/null; then
+        row="$(_agent_sandbox_agent "$id")"
+        bins="$(printf '%s' "${row%%$'\t'*}" | sed 's/|/ or /g')"
+        row=${row#*$'\t'}
+        run="$id"
+        [ "${row%%$'\t'*}" = yes ] || run="agent-sandbox --agent $id"
+        _agent_sandbox_fail "$id isn't installed on this machine: no $bins on your PATH. To run it in a sandbox instead: $run"
+        return 127
+    fi
+    # Split by $(...), as the host command may carry arguments.
+    # shellcheck disable=SC2046
+    command $(_agent_sandbox_host_command "$id") "$@"
+}
+
 # `<id>` for each chosen agent whose row defines it: the same as agent-sandbox --agent <id>.
-# `<id>-local` for each chosen agent: its host binary with the same arguments, defined only if one
-# is installed, checked when this file is sourced, so open a new terminal after installing it.
+# `<id>-local` for each chosen agent: its host binary with the same arguments.
 # An agent that isn't chosen keeps its plain command as the host binary. eval, as the names come
 # from the table.
 _agent_sandbox_define_commands() {
-    local id row defines host
+    local id row defines
     for id in $(_agent_sandbox_agent_ids); do
         row="$(_agent_sandbox_agent "$id")"
         defines=${row#*$'\t'} defines=${defines%%$'\t'*}
@@ -1251,11 +1270,7 @@ _agent_sandbox_define_commands() {
                 agent-sandbox --agent $id \"\$@\"
             }"
         fi
-        host="$(_agent_sandbox_host_command "$id")" &&
-            eval "$id-local() {
-                if _agent_sandbox_reload_if_changed; then $id-local \"\$@\"; return; fi
-                command $host \"\$@\"
-            }"
+        eval "$id-local() { _agent_sandbox_local $id \"\$@\"; }"
     done
     # With OpenCode on the Claude subscription only.
     unset -f opencode-claude-login 2>/dev/null

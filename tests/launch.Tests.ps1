@@ -286,19 +286,21 @@ Describe 'launch' {
         Get-SbxCall | Should -BeNullOrEmpty
     }
 
-    It "doesn't define claude-local when there's no host claude" {
+    It "claude-local fails when there's no host claude" {
         # A fresh shell, with every folder holding a claude taken off PATH.
         $sep = [IO.Path]::PathSeparator
         $env:PATH = ($env:PATH -split $sep | Where-Object {
             $_ -and -not (Get-ChildItem -Path $_ -Filter 'claude*' -File -ErrorAction SilentlyContinue)
         }) -join $sep
         $shell = (Get-Process -Id $PID).Path
-        $defined = & $shell -NoProfile -Command {
+        $code = & $shell -NoProfile -Command {
             param($Wrapper)
             . $Wrapper
-            [bool](Get-Command claude-local -ErrorAction SilentlyContinue)
+            $ErrorActionPreference = 'Continue'
+            claude-local -p hi 2>$null
+            $global:LASTEXITCODE
         } -args (Join-Path $RepoRoot 'agent-sandbox.ps1')
-        $defined | Should -BeFalse
+        $code | Should -Be 127
     }
 
     It 'says which commit of the wrapper is running' {

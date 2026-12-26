@@ -148,6 +148,14 @@ Describe '<id> and <id>-local' {
                 chmod +x (Join-Path $Dir $Name)
             }
         }
+        # <Id>-local fails, naming the binaries it looked for and how to run the agent in a sandbox.
+        function Assert-LocalMissing([string]$Id, [string]$Binaries, [string]$Command) {
+            $global:LASTEXITCODE = 0
+            $out = @(Invoke-NonStop { & "$Id-local" -p hi 2>&1 })
+            $global:LASTEXITCODE | Should -Be 127
+            "$out" | Should -Be "[X] $Id isn't installed on this machine: no $Binaries on your PATH. To run it in a sandbox instead: $Command"
+            Get-SbxCall | Should -BeNullOrEmpty
+        }
         # A Docker CLI plugin, docker-<Name>, in the plugin folder of a Docker config folder of its own.
         function Set-DockerPlugin([string]$Name) {
             $env:DOCKER_CONFIG = Join-Path $root 'docker'
@@ -219,21 +227,21 @@ Describe '<id> and <id>-local' {
         & "$Id-local" -p hi | Should -Be "host $HostAlt -p hi"
     }
 
-    It "defines no copilot-local for VS Code's copilot stub" {
+    It "copilot-local doesn't count VS Code's copilot stub as a host copilot" {
         $env:PATH = $savedPath
         $shim = Join-Path (Join-Path $root 'code') 'copilot-shim'
         Set-HostBin $shim 'copilot'
         $env:PATH = $shim + [IO.Path]::PathSeparator + $env:PATH
         $env:AGENT_SANDBOX_AGENTS = 'copilot'
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
-        Get-Command copilot-local -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Assert-LocalMissing copilot copilot copilot
     }
 
-    It 'defines no <id>-local when none of the host binaries is installed' {
+    It '<id>-local fails when none of the host binaries is installed, and installs nothing' {
         $env:PATH = $savedPath
         $env:AGENT_SANDBOX_AGENTS = 'cursor'
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
-        Get-Command cursor-local -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Assert-LocalMissing cursor 'cursor-agent or agent' 'agent-sandbox --agent cursor'
     }
 
     It 'AGENT_SANDBOX_NO_SANDBOX runs the first host binary found' {
@@ -257,9 +265,8 @@ Describe '<id> and <id>-local' {
         $env:DOCKER_CONFIG = Join-Path $root 'docker'
         $env:AGENT_SANDBOX_AGENTS = 'docker-agent'
         . (Join-Path $RepoRoot 'agent-sandbox.ps1')
-        Get-Command docker-agent-local -CommandType Function -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Assert-LocalMissing docker-agent 'docker-agent or docker agent' docker-agent
         Set-DockerPlugin 'agent'
-        . (Join-Path $RepoRoot 'agent-sandbox.ps1')
-        Get-Command docker-agent-local -CommandType Function -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty
+        docker-agent-local -p hi | Should -Be 'host docker agent -p hi'
     }
 }
