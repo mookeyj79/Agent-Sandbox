@@ -835,6 +835,16 @@ A local `.ts` plugin in `~/.config/opencode/plugins/` loads under the kit, once 
 
 The provider setup writes is listed (`ollama/<model>` in `opencode models`). A model the server runs at 4096 tokens fails: OpenCode's compaction ran a `subagent` call to summarize and failed with `compaction.failed: Compaction summary did not match the required template`, and the turn never answered. Setup now warns about any model under 16384. A Windows `netsh interface portproxy` forward listening on IPv4 `127.0.0.1:11435` only is reached as `host.docker.internal:11435` (HTTP 200): the proxy falls back from `[::1]`.
 
+OpenCode 2.6.7 also asks the server for its models itself (`/api/tags`) and lists every chat model, whatever the config names. Checked with a config naming only `qwen3:8b`, against a server with six models, two of them without tool support:
+
+| Config | `opencode models` lists |
+|---|---|
+| `provider.ollama` naming `qwen3:8b` | all six |
+| the same, with the tool-less model set to `"disabled": true` | all six |
+| the same, with `"plugins": ["-opencode.provider.ollama"]` | `ollama/qwen3:8b` only, and a turn on it ran a shell command |
+
+A turn on a listed model without tool support fails with `<model> does not support tools` (HTTP 400).
+
 ## A host service through `host.docker.internal` (Ollama)
 
 Captured with sbx 0.55 on Windows, Ollama 0.40.19 on the host at `localhost:11434` ([#91](https://github.com/mookeyj79/Agent-Sandbox/issues/91)). From every kit, with no policy change, `curl http://host.docker.internal:11434/api/tags` answers HTTP 200 in under 0.1 s with Ollama's `{"models":[{"name":"qwen3:8b",...}]}`.

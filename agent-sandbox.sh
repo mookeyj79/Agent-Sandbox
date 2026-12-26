@@ -38,7 +38,8 @@
 # AGENT_SANDBOX_OLLAMA=<host>:<port> gives OpenCode an ollama provider for that Ollama server
 # (localhost reaches this machine). sandbox/setup.sh warns and skips it when the server is down.
 # Not set, setup detects a server at this machine's localhost:11434, silently when there's none;
-# "" or "unset" turns Ollama off.
+# "" or "unset" turns Ollama off. AGENT_SANDBOX_OLLAMA_CONTEXT=<tokens> tells OpenCode the server's
+# OLLAMA_CONTEXT_LENGTH, which Ollama doesn't report.
 #
 # Each new sandbox gets AGENT_SANDBOX_CPUS CPUs (default 4, at most the host's) and
 # AGENT_SANDBOX_MEMORY memory (default 4g); "" or "unset" leaves that one to sbx.
@@ -151,7 +152,7 @@ _agent_sandbox_agent() {
         claude) printf '%s\t%s\t%s\t%s' claude yes kit \
                     "AGENT_SANDBOX_CLAUDE_MODEL AGENT_SANDBOX_CLAUDE_EFFORT AGENT_SANDBOX_CLAUDE_PERMISSION_MODE" ;;
         opencode) printf '%s\t%s\t%s\t%s' opencode yes kit \
-                    "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION AGENT_SANDBOX_OPENCODE_MODEL" ;;
+                    "AGENT_SANDBOX_OPENCODE_PERMISSION_MODE AGENT_SANDBOX_OLLAMA AGENT_SANDBOX_OLLAMA_CONTEXT AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION AGENT_SANDBOX_OPENCODE_MODEL" ;;
         codex) printf '%s\t%s\t%s\t%s' codex yes kit AGENT_SANDBOX_OLLAMA ;;
         copilot) printf '%s\t%s\t%s\t%s' copilot yes kit AGENT_SANDBOX_OLLAMA ;;
         cursor) printf '%s\t%s\t%s\t%s' "cursor-agent|agent" no kit "" ;;

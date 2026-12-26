@@ -189,6 +189,7 @@ Set these in your profile (bash: `export NAME=value`), then open a new terminal.
 | `AGENT_SANDBOX_OPENCODE_PERMISSION_MODE` | `auto` | OpenCode's [approval mode](docs/opencode.md#approval-mode): `auto` or `allow`. |
 | `AGENT_SANDBOX_OPENCODE_MODEL` | picked | OpenCode's [default model](docs/opencode.md#model-and-providers), as `provider/model`. |
 | `AGENT_SANDBOX_OLLAMA` | detect `localhost:11434` | OpenCode, Codex, Copilot and Docker Agent: an [Ollama](docs/ollama.md) server's `host:port` whose models the agent can use. `unset` turns Ollama off. |
+| `AGENT_SANDBOX_OLLAMA_CONTEXT` | unset | OpenCode only: the [context](docs/ollama.md#context) your Ollama server gives its models, in tokens, like `32768`. |
 | `AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION` | unset | OpenCode only: `1` runs OpenCode on your [Claude subscription](docs/opencode.md#claude-subscription). |
 | `AGENT_SANDBOX_NO_SANDBOX` | unset | `1` makes every `<id>` command run the host agent instead. |
 | `AGENT_SANDBOX_NO_UPDATE` | unset | `1` stops the wrapper [updating itself](#-updating). |

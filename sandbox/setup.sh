@@ -470,32 +470,62 @@ probe_ollama() {
 }
 
 # The context each of the server's models runs with, as "<model><TAB><tokens>" lines, for the
-# models where the server tells it: the num_ctx the model's Modelfile sets (/api/show parameters),
-# else the context it is loaded with now (/api/ps). Capped at the model's maximum (/api/show
-# model_info), which is never used alone: Ollama runs a model with far less unless told to, and
-# its server-wide OLLAMA_CONTEXT_LENGTH isn't in the API. A model with neither is left out.
+# models where it's known: the num_ctx the model's Modelfile sets (/api/show parameters), else the
+# context it is loaded with now (/api/ps), else the server's default. Capped at the model's maximum
+# (/api/show model_info), which is never used alone: Ollama runs a model with far less unless told
+# to. The server's default (OLLAMA_CONTEXT_LENGTH) isn't in the API, so it's what a loaded chat model
+# without num_ctx shows, if below that model's own maximum, else AGENT_SANDBOX_OLLAMA_CONTEXT.
+# Warns when those two differ. Never loads a model to find out: that took 22 s, and pushes out the
+# one in use. A model with none of these is left out.
 ollama_contexts() {
-    local ps="$work/ollama-ps.json" show="$work/ollama-show.json" m ctx max
+    local ps="$work/ollama-ps.json" show="$work/ollama-show.json" rows="" loaded m own max now ctx default="" said
+    said="$(resolve_setting AGENT_SANDBOX_OLLAMA_CONTEXT "")"
+    case "$said" in
+        "") ;;
+        0*|*[!0-9]*) warn "AGENT_SANDBOX_OLLAMA_CONTEXT=$said isn't a number of tokens, such as 32768, so it's ignored"; said="" ;;
+    esac
     curl -fsS --max-time 5 -o "$ps" "$ollama_url/api/ps" 2>/dev/null || : > "$ps"
+    loaded="$(jq -r '.models[]?.name' "$ps" 2>/dev/null)"
+    # Loaded models an agent isn't offered still show the server's default.
     while IFS= read -r m; do
         [ -n "$m" ] || continue
-        ctx="" max=""
+        own="" max=""
+        now="$(jq -r --arg m "$m" '[.models[]? | select(.name == $m) | .context_length][0] // ""' "$ps" 2>/dev/null)"
         if curl -fsS --max-time 5 -o "$show" -d "$(jq -cn --arg m "$m" '{model: $m}')" "$ollama_url/api/show" 2>/dev/null; then
-            ctx="$(jq -r '.parameters // ""' "$show" 2>/dev/null | awk '$1 == "num_ctx" { print $2; exit }')"
+            own="$(jq -r '.parameters // ""' "$show" 2>/dev/null | awk '$1 == "num_ctx" { print $2; exit }')"
             max="$(jq -r '[.model_info // {} | to_entries[] | select(.key | endswith(".context_length")) | .value][0] // ""' "$show" 2>/dev/null)"
         fi
-        [ -n "$ctx" ] || ctx="$(jq -r --arg m "$m" '[.models[]? | select(.name == $m) | .context_length][0] // ""' "$ps" 2>/dev/null)"
-        case "$ctx" in ""|*[!0-9]*) continue ;; esac
-        case "$max" in ""|*[!0-9]*) ;; *) [ "$max" -lt "$ctx" ] && ctx=$max ;; esac
-        printf '%s\t%s\n' "$m" "$ctx"
-    done <<< "$ollama_models"
+        case "$own" in *[!0-9]*) own="" ;; esac
+        case "$max" in *[!0-9]*) max="" ;; esac
+        case "$now" in *[!0-9]*) now="" ;; esac
+        if [ -z "$own" ] && [ -n "$now" ] && [ -n "$max" ] && [ "$now" -lt "$max" ] &&
+           jq -e '.capabilities == null or (.capabilities | index("completion"))' "$show" >/dev/null 2>&1; then
+            { [ -n "$default" ] && [ "$default" -le "$now" ]; } || default="$now"
+        fi
+        # "-" for unknown: read would run empty tab-separated fields together.
+        rows+="$m"$'\t'"${own:-${now:--}}"$'\t'"${max:--}"$'\n'
+    done < <(printf '%s\n%s\n' "$ollama_models" "$loaded" | awk '!seen[$0]++')
     rm -f "$ps" "$show"
+    if [ -n "$said" ] && [ -n "$default" ] && [ "$said" != "$default" ]; then
+        warn "Ollama runs models with a context of $default tokens, not AGENT_SANDBOX_OLLAMA_CONTEXT's $said, so OpenCode goes by $default. Make it match OLLAMA_CONTEXT_LENGTH on the Ollama host, then start a new sandbox."
+    fi
+    default="${default:-$said}"
+    while IFS=$'\t' read -r m ctx max; do
+        [ -n "$m" ] || continue
+        grep -qxF -- "$m" <<< "$ollama_models" || continue
+        [ "$ctx" != - ] || ctx="$default"
+        [ -n "$ctx" ] || continue
+        [ "$max" = - ] || [ "$max" -ge "$ctx" ] || ctx="$max"
+        printf '%s\t%s\n' "$m" "$ctx"
+    done <<< "$rows"
 }
 
 # OpenCode's ollama provider, OpenAI-compatible at <server>/v1, beside the kit's providers in
 # its global config. Each model whose context is known gets it as its limit, so OpenCode compacts
 # before Ollama silently cuts the start of the conversation off; output gets a quarter of it, at
-# most 32k. Only warns if it can't be written: OpenCode works without it.
+# most 32k. OpenCode's own Ollama plugin is turned off: it asks the server for its models and lists
+# every chat model, also those that can't use tools, whatever the config says (checked on 2.6.7).
+# Only warns if it can't be written: OpenCode works without it.
 add_ollama_opencode() {
     local f="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" contexts small unknown
     probe_ollama OpenCode || return 0
@@ -506,15 +536,15 @@ add_ollama_opencode() {
     [ -z "$small" ] ||
         warn "Ollama runs $small with too small a context for OpenCode, which fails when it compacts a long session. On the Ollama host, set OLLAMA_CONTEXT_LENGTH (e.g. 32768) and restart Ollama, then start a new sandbox."
     # A model with no known context runs with whatever the server defaults to (often 4096, too
-    # small for OpenCode's first prompt), and OpenCode can't tell when to compact. Only num_ctx in
-    # the Modelfile both fixes it and tells OpenCode, so warn on every start until it's there.
+    # small for OpenCode's first prompt), and OpenCode can't tell when to compact.
     unknown="$(awk -F'\t' 'NR == FNR { known[$1]; next } $0 != "" && !($0 in known)' <(printf '%s\n' "$contexts") <(printf '%s\n' "$ollama_models") | paste -sd, - | sed 's/,/, /g')"
     [ -z "$unknown" ] ||
-        warn "Ollama didn't say what context $unknown $( [[ "$unknown" == *,* ]] && echo run || echo runs ) with, so OpenCode can't tell when to compact, and Ollama's default (often 4096 tokens) is too small for it. Give each a num_ctx of 32768 or more in its Modelfile (docs/ollama.md), then start a new sandbox."
+        warn "Ollama didn't say what context $unknown $( [[ "$unknown" == *,* ]] && echo run || echo runs ) with, so OpenCode can't tell when to compact. Set AGENT_SANDBOX_OLLAMA_CONTEXT in your profile to the Ollama host's OLLAMA_CONTEXT_LENGTH (32768 or more; docs/ollama.md), then start a new sandbox."
     { mkdir -p "$(dirname "$f")" && { [ -s "$f" ] || echo '{}' > "$f"; } &&
         jq --arg url "$ollama_url/v1" --arg models "$ollama_models" --arg contexts "$contexts" '
             ([$contexts | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: (.[1] | tonumber)}]
                 | from_entries) as $ctx
+          | .plugins = ((.plugins // []) - ["-opencode.provider.ollama"] + ["-opencode.provider.ollama"])
           | .provider.ollama = {
                 npm: "@ai-sdk/openai-compatible",
                 name: "Ollama",

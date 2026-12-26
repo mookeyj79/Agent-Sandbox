@@ -30,25 +30,33 @@ $env:AGENT_SANDBOX_OLLAMA = 'unset'             # bash: export AGENT_SANDBOX_OLL
 | Copilot | An `ollama` provider and the models in `~/.copilot/providers.json` | `copilot --model ollama/<model>` |
 | Docker Agent | An agent file, `~/.agents/ollama.yaml`, listing the models; plain `docker-agent` still runs its default agent | `docker-agent /home/agent/.agents/ollama.yaml` (or `agent-sandbox --agent docker-agent /home/agent/.agents/ollama.yaml`) runs that agent file, on the first model the server lists. For another, add `--model <name>` with its name in that file, such as `qwen3-8b` for `qwen3:8b`. Give the full path: a `~` would be read on your machine, not in the sandbox |
 
-Models that Ollama says can't use tools are left out, since a coding agent can't work with them, and the log names them. Otherwise your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If a server you named doesn't answer or has no models, the agent starts anyway, without Ollama, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
+Models that Ollama says can't use tools are left out, since a coding agent can't work with them, and the log names them. In OpenCode that means turning off its own Ollama discovery, which lists them anyway. Otherwise your default model and sign-in don't change. `localhost` and `127.0.0.1` reach your machine (they become `host.docker.internal` inside the sandbox). If a server you named doesn't answer or has no models, the agent starts anyway, without Ollama, after one warning. Agent Sandbox doesn't install, start or update Ollama, pull models, or change network policy.
 
 ## Context
 
 Ollama's default context (4096 tokens) is too small for a coding agent. Start with 32768, and use 65536 if the model supports it and it fits in your memory. On Linux, set it [with systemd](#settings-on-linux-systemd). At 4096, OpenCode fails as soon as it compacts a session (`Compaction summary did not match the required template`), so a new OpenCode sandbox warns about each model it finds running with under 16k: set `OLLAMA_CONTEXT_LENGTH` (32768 or more) on the Ollama host, restart Ollama, and start a new sandbox.
 
-OpenCode is told each model's context, so it compacts the conversation before Ollama silently drops the start of it. It uses the `num_ctx` the model's Modelfile sets, else the context the model is loaded with when the sandbox starts, and otherwise sets no limit. `OLLAMA_CONTEXT_LENGTH` isn't visible to it, so each new OpenCode sandbox warns about every model whose context it can't learn: with no limit, OpenCode can't tell when to compact, and a model on Ollama's default fails with `the prompt is longer than the context length` on the first prompt. The reliable way, and the one that silences the warning, is a model with its context built in:
+OpenCode needs to know that number too, so it compacts the conversation before Ollama silently drops the start of it. Ollama doesn't report `OLLAMA_CONTEXT_LENGTH`, so put the same number in your profile, once for all your models:
+
+```powershell
+$env:AGENT_SANDBOX_OLLAMA_CONTEXT = '32768'   # bash: export AGENT_SANDBOX_OLLAMA_CONTEXT=32768
+```
+
+It only tells OpenCode; it doesn't change Ollama. A model that stops at less gets its own maximum. If a loaded model shows that Ollama uses another number, OpenCode goes by that one and the start warns you. Without the setting, OpenCode goes by a loaded model when there is one, and otherwise the start warns that the context is unknown.
+
+To give one model a different context, build it in. It wins over both settings:
 
 ```
 # Modelfile
 FROM qwen3:8b
-PARAMETER num_ctx 32768
+PARAMETER num_ctx 40960
 ```
 
-Create it with `ollama create qwen3-32k -f Modelfile`, then use `qwen3-32k`.
+Create it with `ollama create qwen3-40k -f Modelfile`, then use `qwen3-40k`.
 
 ## Settings on Linux (systemd)
 
-This sets the context for every model at once, but OpenCode still can't see it, so the warning stays for models without `num_ctx`. Run `sudo systemctl edit ollama` and add:
+This sets the context for every model at once. Set [`AGENT_SANDBOX_OLLAMA_CONTEXT`](#context) to the same number. Run `sudo systemctl edit ollama` and add:
 
 ```ini
 [Service]
