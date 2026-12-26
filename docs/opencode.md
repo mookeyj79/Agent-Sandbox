@@ -39,11 +39,11 @@ Type `@` and a skill's name in the chat, such as `@land`, to load it. OpenCode d
 
 ## Remote control
 
-Use the session that's running from a phone or another computer, in its browser:
+Use the session that's running from a phone or another computer, in its browser or OpenCode's phone app:
 
 1. Run `opencode` in a project and leave it open.
 2. In a new terminal, run `opencode-remote-control` and pick the address the other device should use. Enter takes your local network's.
-3. Open the link it prints on the other device, or scan the code. It works once, within 5 minutes; run the command again for another.
+3. Open the link it prints in the other device's browser, or scan the QR code with [OpenCode's phone app](https://opencode.ai/mobile). The code is only for the app: a phone's camera shows it as JSON. Link and code work once, within 5 minutes; run the command again for another.
 
 ```text
 opencode-remote-control [sandbox] [--address <ip>]

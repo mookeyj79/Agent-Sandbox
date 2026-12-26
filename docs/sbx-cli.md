@@ -899,7 +899,7 @@ Unpublish requested for 192.168.1.5:4096 -> 49374
 
 OpenCode 2.6.7's server listens on `127.0.0.1:49374` in the sandbox. **`opencode service set hostname 0.0.0.0` breaks it there:** the server starts, but `service status` says `stopped`, `service restart` fails with `Managed service port 49374 on 0.0.0.0 is already in use`, and `opencode pair` fails. OpenCode checks its server at `http://0.0.0.0:49374`, and in a sandbox that goes to sbx's proxy, because `NO_PROXY` has only `localhost,127.0.0.1,::1,gateway.docker.internal`. With `0.0.0.0` added to `NO_PROXY`, or no proxy, all three work.
 
-So `sandbox/share.sh` leaves the server on localhost and runs a relay on `0.0.0.0:49380`, which is what the wrappers publish. Checked in a sandbox: `opencode pair --url http://<address>:<port>` works with the server on localhost, and its link, opened in Chromium through the relay, signs in to the web app. `GET /api/info` answers 401 without the password.
+So `sandbox/share.sh` leaves the server on localhost and runs a relay on `0.0.0.0:49380`, which is what the wrappers publish. Checked in a sandbox: `opencode pair --url http://<address>:<port>` works with the server on localhost, and its link, opened in Chromium through the relay, signs in to the web app. The QR code `pair` prints isn't that link: it holds `{"code":"...","urls":["http://<address>:<port>"]}`, for OpenCode's phone app. `GET /api/info` answers 401 without the password.
 
 ## Not captured yet
 

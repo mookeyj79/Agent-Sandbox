@@ -771,6 +771,7 @@ $(printf '%s\n' "$boxes" | awk -v p="$here" 'index($0, p) != 1')"
     fi
 
     _agent_sandbox_say "Sharing $box at http://$address:$port. It's plain HTTP, so use it only on a network you trust"
+    _agent_sandbox_say "Open the link in the other device's browser. The QR code is for the OpenCode app (https://opencode.ai/mobile); a camera can't open it"
     if _agent_sandbox_can_ask; then tty=-it; fi
     # Straight to the screen: the link signs a device in, so it stays out of the log.
     if ! sbx exec ${tty:+"$tty"} "$box" opencode pair --url "http://$address:$port"; then

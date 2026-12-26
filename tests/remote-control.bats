@@ -40,7 +40,7 @@ ports() { cat "$FAKE_SBX_DIR/sandboxes/$1/ports"; }
     run opencode-remote-control <<< ""   # Enter: the default address
     [ "$status" -eq 0 ]
     [[ "$output" == *"[?] Which of this machine's addresses"*"1) 192.168.1.5 eth0 (default)"*"2) 100.64.0.9 tailscale0"* ]]
-    [[ "$output" == *"[*] Sharing $box at http://192.168.1.5:4096."*"plain HTTP"*"http://192.168.1.5:4096/auth/connect/SECRET"* ]]
+    [[ "$output" == *"[*] Sharing $box at http://192.168.1.5:4096."*"plain HTTP"*"QR code is for the OpenCode app"*"http://192.168.1.5:4096/auth/connect/SECRET"* ]]
     [[ "$output" == *"allow TCP port 4096"*"OPENCODE_PASSWORD=<password> opencode --server http://192.168.1.5:4096"*"opencode-remote-control $box --stop"* ]]
     [ "$(ports "$box")" = "192.168.1.5 4096 49380 tcp4" ]
     [ "$(calls_matching '^exec ')" = "exec $box bash /tmp/agent-sandbox/share.sh start

@@ -1089,6 +1089,7 @@ function Invoke-AgentSandboxRemoteControl {
     }
 
     Write-AgentSandboxMessage '*' "Sharing $box at http://${address}:$port. It's plain HTTP, so use it only on a network you trust"
+    Write-AgentSandboxMessage '*' "Open the link in the other device's browser. The QR code is for the OpenCode app (https://opencode.ai/mobile); a camera can't open it"
     # Straight to the screen: the link signs a device in, so it stays out of the log.
     $tty = @(if (Test-AgentSandboxCanAsk) { '-it' })
     & sbx exec @tty $box opencode pair --url "http://${address}:$port"

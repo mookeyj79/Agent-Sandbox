@@ -54,7 +54,7 @@ Describe 'opencode-remote-control' {
         $out = Invoke-Share
         $LASTEXITCODE | Should -Be 0
         $out | Should -Match "(?s)Which of this machine's addresses.*1\) 192\.168\.1\.5 Wi-Fi \(default\).*2\) 100\.64\.0\.9 Tailscale"
-        $out | Should -Match "(?s)Sharing $box at http://192\.168\.1\.5:4096\..*plain HTTP.*http://192\.168\.1\.5:4096/auth/connect/SECRET"
+        $out | Should -Match "(?s)Sharing $box at http://192\.168\.1\.5:4096\..*plain HTTP.*QR code is for the OpenCode app.*http://192\.168\.1\.5:4096/auth/connect/SECRET"
         $out | Should -Match "(?s)allow TCP port 4096.*OPENCODE_PASSWORD=<password> opencode --server http://192\.168\.1\.5:4096.*opencode-remote-control $box --stop"
         Get-Port $box | Should -Be '192.168.1.5 4096 49380 tcp4'
         @(@(Get-SbxCall) -like 'exec *') | Should -Be @("exec $box bash /tmp/agent-sandbox/share.sh start",
