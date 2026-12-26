@@ -23,6 +23,9 @@
 #                                    and there is one more command, if it's set before this file loads:
 #   opencode-claude-login [sandbox]    logs Claude in, in the OpenCode sandbox that's running
 #
+# opencode-remote-control [sandbox] [--address <ip>]   open the running OpenCode session on another
+#                                  device; --stop ends it (docs/opencode.md: "Remote control")
+#
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   $env:AGENT_SANDBOX_SHARE_HISTORY    = '0'        # keep them out (this folder's own sessions are still restored)
 #
@@ -65,7 +68,7 @@ $script:AgentSandboxStore = Join-Path $env:LOCALAPPDATA 'agent-sandbox' | Join-P
 $script:AgentSandboxLog    = $env:_AGENT_SANDBOX_LOG   # install.ps1 passes its own on
 $script:AgentSandboxLogMax = 5MB
 $script:AgentSandboxLine   = $false                    # a line on screen waits for its result
-$script:AgentSandboxColors = @{ '*' = 'Green'; '!' = 'Yellow'; 'X' = 'Red'; 'D' = 'Cyan' }
+$script:AgentSandboxColors = @{ '*' = 'Green'; '!' = 'Yellow'; 'X' = 'Red'; '?' = 'Magenta'; 'D' = 'Cyan' }
 
 function Write-AgentSandboxLog {
     param([string]$Text)
@@ -785,6 +788,25 @@ function Save-AgentSandboxSubscription {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+function Get-AgentSandboxOpenCodeBox {
+    # The running OpenCode sandboxes, for command $Command; none, after saying why, if there are none.
+    param([string]$Command)
+    $ErrorActionPreference = 'Continue'   # Windows PowerShell turns redirected stderr into errors
+    $out = & sbx ls --json 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-AgentSandboxMessage 'X' "Couldn't list the sandboxes; to see why, run: sbx ls"
+        return
+    }
+    $list = $out | ConvertFrom-Json -ErrorAction SilentlyContinue
+    $boxes = @(foreach ($s in @($list)) {
+        if ($s.status -eq 'running' -and (Get-AgentSandboxAgent $s.name) -eq 'opencode') { $s.name }
+    })
+    if (-not $boxes) {
+        Write-AgentSandboxMessage 'X' "No OpenCode session is running. Start opencode in a project and leave it open, then run $Command in a new terminal."
+    }
+    $boxes
+}
+
 function Invoke-AgentSandboxClaudeLogin {
     # What opencode-claude-login runs: log Claude in, in the running OpenCode sandbox: the one
     # named if given, else the only one, else this folder's only one. $LASTEXITCODE is 1 when
@@ -808,21 +830,8 @@ function Invoke-AgentSandboxClaudeLogin {
     }
     Open-AgentSandboxLog ("opencode-claude-login $only".TrimEnd())
     $ErrorActionPreference = 'Continue'   # Windows PowerShell turns redirected stderr into errors
-    $out = & sbx ls --json 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Write-AgentSandboxMessage 'X' "Couldn't list the sandboxes; to see why, run: sbx ls"
-        $global:LASTEXITCODE = 1
-        return
-    }
-    $list = $out | ConvertFrom-Json -ErrorAction SilentlyContinue
-    $boxes = @(foreach ($s in @($list)) {
-        if ($s.status -eq 'running' -and (Get-AgentSandboxAgent $s.name) -eq 'opencode') { $s.name }
-    })
-    if (-not $boxes) {
-        Write-AgentSandboxMessage 'X' 'No OpenCode session is running. Start opencode in a project and leave it open, then run opencode-claude-login in a new terminal.'
-        $global:LASTEXITCODE = 1
-        return
-    }
+    $boxes = @(Get-AgentSandboxOpenCodeBox 'opencode-claude-login')
+    if (-not $boxes) { $global:LASTEXITCODE = 1; return }
     $picked = $boxes
     if ($only) { $picked = @($boxes | Where-Object { $_ -ceq $only }) }
     elseif ($boxes.Count -gt 1) {
@@ -845,6 +854,254 @@ function Invoke-AgentSandboxClaudeLogin {
         return
     }
     Write-AgentSandboxMessage '*' "Claude is logged in. Exit OpenCode normally when you're done, which saves the login for later sandboxes"
+}
+
+# ---- Sharing an OpenCode sandbox ------------------------------------------------------------
+# opencode-remote-control publishes OpenCode's server, through the relay sandbox/share.sh runs, on
+# one of this machine's addresses, so its web app opens on another device. The server's password
+# protects it, and is never printed or logged.
+$script:AgentSandboxSharePort = 49380   # the relay's (sandbox/share.sh)
+
+function Get-AgentSandboxAddress {
+    # This machine's IPv4 addresses, each with its interface: '192.168.1.5 Wi-Fi'. First the one on
+    # the default route, marked '(default)', if it's a private address: never a public one by itself.
+    $list = @(); $main = $null
+    if (Get-Command Get-NetIPAddress -ErrorAction SilentlyContinue) {
+        $list = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+            ForEach-Object { "$($_.IPAddress) $($_.InterfaceAlias)" })
+        $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
+            Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+        if ($route) {
+            $main = (Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Select-Object -First 1).IPAddress
+        }
+    }
+    if ($main -notmatch '^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.') { $main = $null }
+    if ($main) { $list | Where-Object { ($_ -split ' ')[0] -eq $main } | Select-Object -First 1 | ForEach-Object { "$_ (default)" } }
+    $list | Where-Object { ($_ -split ' ')[0] -ne $main }
+}
+
+function Get-AgentSandboxHttpStatus {
+    # What answers at http://${Address}:$Port/api/info: 'free' when nothing listens there, else the
+    # HTTP status ('000': something that isn't HTTP). OpenCode without its password answers 401. By
+    # socket, so no proxy setting is used and a 401 isn't an exception.
+    param([string]$Address, [int]$Port)
+    $client = New-Object Net.Sockets.TcpClient
+    try {
+        try {
+            if (-not $client.ConnectAsync($Address, $Port).Wait(3000)) { return '000' }
+        } catch {
+            $inner = $_.Exception.GetBaseException()
+            if ($inner -is [Net.Sockets.SocketException] -and $inner.SocketErrorCode -eq 'ConnectionRefused') { return 'free' }
+            return '000'
+        }
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = 3000
+        $ask = [Text.Encoding]::ASCII.GetBytes("GET /api/info HTTP/1.1`r`nHost: ${Address}:$Port`r`nConnection: close`r`n`r`n")
+        $stream.Write($ask, 0, $ask.Length)
+        $line = (New-Object IO.StreamReader $stream).ReadLine()
+        if ($line -match '^HTTP/\S+ (\d{3})') { return $Matches[1] }
+        return '000'
+    } catch { return '000' } finally { $client.Close() }
+}
+
+function Test-AgentSandboxCanAsk { [Environment]::UserInteractive -and -not [Console]::IsInputRedirected }
+
+function Read-AgentSandboxChoice {
+    # Ask which of $Options is meant, by number. Enter takes the first with -Default. With -Other,
+    # anything else typed is the answer as it is.
+    param([string]$Question, [string[]]$Options, [switch]$Default, [switch]$Other)
+    Write-AgentSandboxMessage '?' $Question
+    for ($i = 0; $i -lt $Options.Count; $i++) { Write-Host "    $($i + 1)) $($Options[$i])" }
+    $ask = '    Number' + $(if ($Other) { ', or another IP address' }) + $(if ($Default) { ' [1]' })
+    while ($true) {
+        $reply = "$(Read-Host $ask)".Trim()
+        if (-not $reply -and $Default) { $reply = '1' }
+        if ($reply -match '^\d{1,3}$') {
+            if ([int]$reply -ge 1 -and [int]$reply -le $Options.Count) { return $Options[[int]$reply - 1] }
+        } elseif ($reply -and $reply -notmatch '^\d+$' -and $Other) { return $reply }
+    }
+}
+
+function Test-AgentSandboxIPv4 {
+    param([string]$Address)
+    $parts = $Address -split '\.'
+    $parts.Count -eq 4 -and -not ($parts | Where-Object { $_ -notmatch '^\d{1,3}$' -or [int]$_ -gt 255 })
+}
+
+function Get-AgentSandboxShare {
+    # Where a sandbox is shared, as '<address>:<port>' strings.
+    param([string]$Sandbox)
+    foreach ($line in @(& sbx port ls $Sandbox 2>$null)) {
+        $f = @("$line".Trim() -split '\s+')
+        if ($f.Count -ge 3 -and $f[2] -eq "$($script:AgentSandboxSharePort)") { "$($f[0]):$($f[1])" }
+    }
+}
+
+function Invoke-AgentSandboxUnshare {
+    # Stop sharing a sandbox at each of $Shares; $false if one couldn't be stopped.
+    param([string]$Sandbox, [string[]]$Shares)
+    $ok = $true
+    foreach ($at in $Shares) {
+        $spec = "${at}:$($script:AgentSandboxSharePort)"
+        $out = @(& sbx port unpublish $Sandbox $spec 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            Write-AgentSandboxMessage 'X' "Couldn't stop sharing $Sandbox at $at. To retry: sbx port unpublish $Sandbox $spec"
+            Write-AgentSandboxOutput $out -Failed
+            $ok = $false
+        }
+    }
+    $ok
+}
+
+function Invoke-AgentSandboxRemoteControl {
+    # What opencode-remote-control runs: share a running OpenCode sandbox, or with --stop, stop.
+    param([object[]]$ShareArgs)
+    if (Test-AgentSandboxChanged) {
+        . (Get-AgentSandboxWrapperFile)   # here, not in a helper: see Publish-AgentSandboxReload
+        Publish-AgentSandboxReload
+        Invoke-AgentSandboxRemoteControl $ShareArgs
+        return
+    }
+    $usage = 'Run: opencode-remote-control [sandbox] [--address <ip>], or opencode-remote-control [sandbox] --stop'
+    $only = ''; $address = ''; $stop = $false
+    $rest = @($ShareArgs | ForEach-Object { "$_" })
+    for ($i = 0; $i -lt $rest.Count; $i++) {
+        $arg = $rest[$i]
+        if ($arg -eq '--stop') { $stop = $true }
+        elseif ($arg -eq '--address') {
+            $i++
+            $address = if ($i -lt $rest.Count) { $rest[$i] } else { '' }
+            if (-not (Test-AgentSandboxIPv4 $address)) {
+                Write-AgentSandboxUsageError "--address takes an IPv4 address of this machine. $usage"
+                return
+            }
+        }
+        elseif ($arg.StartsWith('-')) { Write-AgentSandboxUsageError "Unknown option $arg. $usage"; return }
+        elseif ($only -or -not $arg) { Write-AgentSandboxUsageError "opencode-remote-control takes one sandbox. $usage"; return }
+        else { $only = $arg }
+    }
+    if ($stop -and $address) { Write-AgentSandboxUsageError "--stop takes no --address. $usage"; return }
+    if (-not (Get-Command sbx -CommandType Application -ErrorAction SilentlyContinue)) {
+        $global:LASTEXITCODE = 127
+        Write-Error "[X] 'sbx' not found; opencode-remote-control needs it"
+        return
+    }
+    Open-AgentSandboxLog (@('opencode-remote-control', $only, $(if ($address) { "--address $address" }), $(if ($stop) { '--stop' }) | Where-Object { $_ }) -join ' ')
+    $ErrorActionPreference = 'Continue'   # Windows PowerShell turns redirected stderr into errors
+    $boxes = @(Get-AgentSandboxOpenCodeBox 'opencode-remote-control')
+    if (-not $boxes) { $global:LASTEXITCODE = 1; return }
+
+    $box = ''
+    if ($only) { $box = $boxes | Where-Object { $_ -ceq $only } | Select-Object -First 1 }
+    elseif ($boxes.Count -eq 1) { $box = $boxes[0] }
+    elseif (Test-AgentSandboxCanAsk) {
+        # This folder's first, so Enter takes one of them.
+        $here = "opencode-$(Get-AgentSandboxProjectKey (Get-AgentSandboxHere))-"
+        $mine = @($boxes | Where-Object { $_.StartsWith($here, [StringComparison]::Ordinal) } | ForEach-Object { "$_ (this folder)" })
+        $others = @($boxes | Where-Object { -not $_.StartsWith($here, [StringComparison]::Ordinal) })
+        $box = (Read-AgentSandboxChoice 'Which OpenCode session?' ($mine + $others) -Default:($mine.Count -gt 0)) -replace ' .*'
+    }
+    if (-not $box) {
+        $why = if ($only) { "$only isn't a running OpenCode sandbox" } else { 'Several OpenCode sessions are running' }
+        Write-AgentSandboxMessage 'X' "$why. Run opencode-remote-control with one of these:"
+        foreach ($b in $boxes) { Write-Host "    $b" }
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    $shares = @(Get-AgentSandboxShare $box)
+    if ($stop) {
+        $global:LASTEXITCODE = 0
+        if (-not $shares) { Write-AgentSandboxMessage '*' "$box isn't shared"; return }
+        if (-not (Invoke-AgentSandboxUnshare $box $shares)) { $global:LASTEXITCODE = 1; return }
+        & sbx exec $box bash "$($script:AgentSandboxStage)/share.sh" stop 2>&1 | Out-Null
+        Write-AgentSandboxMessage '*' "Stopped sharing $box; OpenCode keeps running"
+        $global:LASTEXITCODE = 0
+        return
+    }
+
+    # Shared already: the same address and port again, unless another address is asked for.
+    $port = 0
+    $at = $shares | Where-Object { -not $address -or ($_ -split ':')[0] -eq $address } | Select-Object -First 1
+    if ($at) { $address, $port = $at -split ':' }
+    if (-not $address) {
+        $question = "Which of this machine's addresses should the other device use?"
+        $list = @(Get-AgentSandboxAddress)
+        if (-not (Test-AgentSandboxCanAsk)) {
+            Write-AgentSandboxMessage 'X' "$question Run opencode-remote-control with --address and one of these:"
+            foreach ($a in $list) { Write-Host "    $a" }
+            $global:LASTEXITCODE = 1
+            return
+        }
+        while ($true) {
+            $address = (Read-AgentSandboxChoice $question $list -Default:("$list" -like '*(default)*') -Other) -replace ' .*'
+            if (Test-AgentSandboxIPv4 $address) { break }
+            Write-AgentSandboxMessage '!' "$address isn't an IPv4 address"
+        }
+    }
+
+    $out = @(& sbx exec $box bash "$($script:AgentSandboxStage)/share.sh" start 2>&1)
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) {
+        Write-AgentSandboxMessage 'X' $(switch ($rc) {
+            3 { "OpenCode is still starting in $box. Wait until it's open, then run opencode-remote-control again." }
+            127 { "$box was started by an older Agent-Sandbox, which can't share it. Exit OpenCode, run opencode -c to carry on in a new sandbox, then run opencode-remote-control again." }
+            default { "Couldn't make OpenCode's server in $box reachable. To retry, run opencode-remote-control again." }
+        })
+        Write-AgentSandboxOutput $out -Failed
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    $new = $false
+    if (-not $port) {
+        # sbx says "Published" even for a port another program has, so look first.
+        $port = 4096..4105 | Where-Object { (Get-AgentSandboxHttpStatus $address $_) -eq 'free' } | Select-Object -First 1
+        if (-not $port) {
+            Write-AgentSandboxMessage 'X' "Ports 4096 to 4105 are all in use on $address. Stop sharing another sandbox, or close what uses them, then run opencode-remote-control again."
+            $global:LASTEXITCODE = 1
+            return
+        }
+        $out = @(& sbx port publish $box "${address}:${port}:$($script:AgentSandboxSharePort)" 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            Write-AgentSandboxMessage 'X' "Couldn't share $box at ${address}:$port"
+            Write-AgentSandboxOutput $out -Failed
+            $global:LASTEXITCODE = 1
+            return
+        }
+        Write-AgentSandboxOutput $out
+        $new = $true
+        # Asked for another address: the earlier ones stop once this one is there.
+        if ($shares) { $null = Invoke-AgentSandboxUnshare $box $shares }
+    }
+    foreach ($n in 1..5) {
+        $got = Get-AgentSandboxHttpStatus $address $port
+        if ($got -eq '401') { break }
+        Start-Sleep -Seconds 1
+    }
+    if ($got -ne '401') {
+        Write-AgentSandboxMessage 'X' "OpenCode doesn't answer at http://${address}:$port (got: $got), so $box isn't shared. To retry, run opencode-remote-control again."
+        $null = Invoke-AgentSandboxUnshare $box @("${address}:$port")
+        $global:LASTEXITCODE = 1
+        return
+    }
+
+    Write-AgentSandboxMessage '*' "Sharing $box at http://${address}:$port. It's plain HTTP, so use it only on a network you trust"
+    Write-AgentSandboxMessage '*' "Open the link in the other device's browser. The QR code is for the OpenCode app (https://opencode.ai/mobile); a camera can't open it"
+    # Straight to the screen: the link signs a device in, so it stays out of the log.
+    $tty = @(if (Test-AgentSandboxCanAsk) { '-it' })
+    & sbx exec @tty $box opencode pair --url "http://${address}:$port"
+    if ($LASTEXITCODE -ne 0) {
+        Write-AgentSandboxMessage 'X' "OpenCode couldn't make a link for the other device. To retry, run opencode-remote-control again."
+        if ($new) { $null = Invoke-AgentSandboxUnshare $box @("${address}:$port") }
+        $global:LASTEXITCODE = 1
+        return
+    }
+    Write-AgentSandboxMessage '*' "If the other device can't connect, allow TCP port $port in this machine's firewall: https://github.com/mookeyj79/Agent-Sandbox/blob/main/docs/opencode.md#firewall"
+    Write-AgentSandboxMessage '*' "From a terminal: OPENCODE_PASSWORD=<password> opencode --server http://${address}:$port (the password: sbx exec $box opencode service get password)"
+    Write-AgentSandboxMessage '*' "To stop: opencode-remote-control $box --stop. Closing OpenCode stops it too"
 }
 
 function Save-AgentSandboxHistory {
@@ -1409,6 +1666,10 @@ foreach ($agentSandboxId in $script:AgentSandboxAgents.Keys) {
     Set-Item "function:$agentSandboxId-local" ([scriptblock]::Create("Invoke-AgentSandboxLocal '$agentSandboxId' `$args"))
 }
 Remove-Variable agentSandboxId, agentSandboxRow -ErrorAction SilentlyContinue
+Remove-Item function:opencode-remote-control -ErrorAction SilentlyContinue
+if (Test-AgentSandboxChosen 'opencode') {
+    Set-Item function:opencode-remote-control ([scriptblock]::Create('Invoke-AgentSandboxRemoteControl $args'))
+}
 # With OpenCode on the Claude subscription only.
 Remove-Item function:opencode-claude-login -ErrorAction SilentlyContinue
 if (Test-AgentSandboxSubscriptionOn 'opencode') {

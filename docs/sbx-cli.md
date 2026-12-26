@@ -871,6 +871,36 @@ From #122: sbx 0.57.0 on Linux, Ollama 0.40.26 at a 32768 context (`ollama ps`),
 | Docker Agent 1.174.0 | the same with `--model qwen3-8b`, a name from the file | The same, on `qwen3:8b` |
 | Docker Agent 1.174.0 | the same with `--model ollama/qwen3:8b` | Failed: `dial tcp [::1]:11434: connect: connection refused`. It ignores the file's `base_url` |
 
+## Published ports: `sbx port`
+
+Captured with sbx 0.57.0 on Linux, from an `opencode` sandbox. `SPEC` is `[[HOST_IP:]HOST_PORT:]SANDBOX_PORT[/PROTOCOL]`; without `HOST_IP` it's localhost only, and without `PROTOCOL` it's `tcp4`.
+
+```text
+$ sbx port ls oc-probe
+No published ports
+$ sbx port publish oc-probe 192.168.1.5:4096:49374
+Published 192.168.1.5:4096 -> 49374/tcp4
+$ sbx port ls oc-probe
+HOST IP       HOST PORT   SANDBOX PORT   PROTOCOL
+192.168.1.5   4096        49374          tcp4
+$ sbx port publish oc-probe 203.0.113.1:4098:49374
+error: request[0]: resolve bind interface for host IP "203.0.113.1": bind device unresolved: no local network interface owns host IP 203.0.113.1
+(exit 1)
+$ sbx port unpublish oc-probe 192.168.1.5:4096:49374
+Unpublish requested for 192.168.1.5:4096 -> 49374
+```
+
+- `sbx port ls --json` gives `host_ip`, `host_port`, `sandbox_port` and `protocol`; `sbx ls` shows `192.168.1.5:4096->49374/tcp4` under PORTS.
+- Publishing the same spec again, and unpublishing one that isn't there, both exit 0 with the same line as the first time.
+- **"Published" may not mean the port was free.** Publishing on a port a Python web server had been started on also exited 0. The probe didn't check that the server was up, so the wrappers look before they publish and check that OpenCode answers after.
+- The published port reached a server listening on `0.0.0.0` in the sandbox. sbx's own guidance says one on `127.0.0.1` isn't reachable.
+
+### Sharing OpenCode's server
+
+OpenCode 2.6.7's server listens on `127.0.0.1:49374` in the sandbox. **`opencode service set hostname 0.0.0.0` breaks it there:** the server starts, but `service status` says `stopped`, `service restart` fails with `Managed service port 49374 on 0.0.0.0 is already in use`, and `opencode pair` fails. OpenCode checks its server at `http://0.0.0.0:49374`, and in a sandbox that goes to sbx's proxy, because `NO_PROXY` has only `localhost,127.0.0.1,::1,gateway.docker.internal`. With `0.0.0.0` added to `NO_PROXY`, or no proxy, all three work.
+
+So `sandbox/share.sh` leaves the server on localhost and runs a relay on `0.0.0.0:49380`, which is what the wrappers publish. Checked in a sandbox: `opencode pair --url http://<address>:<port>` works with the server on localhost, and its link, opened in Chromium through the relay, signs in to the web app. The QR code `pair` prints isn't that link: it holds `{"code":"...","urls":["http://<address>:<port>"]}`, for OpenCode's phone app. `GET /api/info` answers 401 without the password.
+
 ## Not captured yet
 
 The wrappers also call these. Their behaviour is known only from the wrappers working in practice, not from captured `--help` or error output:

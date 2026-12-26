@@ -37,6 +37,40 @@ $env:AGENT_SANDBOX_OPENCODE_MODEL = 'openai/gpt-5.6-luna'   # bash: export AGENT
 
 Type `@` and a skill's name in the chat, such as `@land`, to load it. OpenCode doesn't list skills under `/`; `Ctrl-P` lists them too.
 
+## Remote control
+
+Use the session that's running from a phone or another computer, in its browser or OpenCode's phone app:
+
+1. Run `opencode` in a project and leave it open.
+2. In a new terminal, run `opencode-remote-control` and pick the address the other device should use. Enter takes your local network's.
+3. Open the link it prints in the other device's browser, or scan the QR code with [OpenCode's phone app](https://opencode.ai/mobile). The code is only for the app: a phone's camera shows it as JSON. Link and code work once, within 5 minutes; run the command again for another.
+
+```text
+opencode-remote-control [sandbox] [--address <ip>]
+opencode-remote-control [sandbox] --stop
+```
+
+With several sessions open, it asks which one. `--address` skips the question about the address, for instance to use your Tailscale one.
+
+- **Who can connect:** only a device that opened a link, or that has the server's password. Either can do anything you can in that session, including changing the project's files. It's plain HTTP, so use it only on a network you trust, and don't forward the port on your router.
+- **It ends** when OpenCode closes, or with `--stop`, which leaves OpenCode running. Sharing the same sandbox again lets devices that were signed in back in without a new link.
+- **From a terminal** with OpenCode 2.x: `OPENCODE_PASSWORD=<password> opencode --server http://<address>:<port>`. `sbx exec <sandbox> opencode service get password` prints the password.
+
+### Firewall
+
+If the other device can't connect, this machine's firewall is probably blocking the port. The command uses 4096, or the next free one up to 4105. To allow them from your local network, once:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 4096:4105 proto tcp   # Linux with ufw; use your own network
+```
+
+```powershell
+# Windows, as administrator
+New-NetFirewallRule -DisplayName 'OpenCode remote control' -Direction Inbound -Protocol TCP -LocalPort 4096-4105 -RemoteAddress LocalSubnet -Action Allow
+```
+
+A guest Wi-Fi often keeps devices apart, whatever the firewall allows. sbx's network policy covers what a sandbox connects to, not this.
+
 ## Claude subscription
 
 OpenCode can run on your Claude subscription instead of an API key, through its `claude-agent` models. The install turns this on when you answer yes; to turn it on by hand, set this in your profile, above the line that loads `agent-sandbox`, and open a new terminal:
