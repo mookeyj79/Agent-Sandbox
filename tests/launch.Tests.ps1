@@ -405,9 +405,69 @@ Describe 'launch' {
             $out = (agent-sandbox --agent opencode 6>&1) -join "`n"
             $box = (((Get-SbxCall) -like 'create --no-input --name *')[0] -split ' ')[3]
             ([regex]::Matches($out, 'claude auth login')).Count | Should -Be 1
-            $out | Should -BeLike "*``[!``]**sbx exec -it $box claude auth login*"
+            $out | Should -BeLike "*``[!``]**opencode-claude-login*sbx exec -it $box claude auth login*"
             $out | Should -Not -BeLike '*claude-login-needed*'
             (Get-SbxCall) -like '*launch.sh --agent opencode*' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'has opencode-claude-login only when on' {
+            Test-Path function:opencode-claude-login | Should -BeFalse
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+            Test-Path function:opencode-claude-login | Should -BeTrue
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '0'
+            . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+            Test-Path function:opencode-claude-login | Should -BeFalse
+        }
+
+        It 'opencode-claude-login logs in to the running OpenCode sandbox' {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+            # None running: a stopped one, and other agents' sandboxes, don't count.
+            New-FakeSandbox 'opencode-old-00000000-aaaa' 'stopped'
+            New-FakeSandbox "claude-$key-bbbb" 'running'
+            (opencode-claude-login 6>&1) -join "`n" | Should -Match '^\[X\]\s+No OpenCode session is running\. Start opencode .*new terminal'
+            $LASTEXITCODE | Should -Be 1
+            @(@(Get-SbxCall) -like 'exec *') | Should -BeNullOrEmpty
+            # The only one, whatever its folder.
+            New-FakeSandbox 'opencode-other-11111111-cccc' 'running'
+            opencode-claude-login 6>$null
+            $LASTEXITCODE | Should -Be 0
+            @(@(Get-SbxCall) -like 'exec *') | Should -Be @('exec -it opencode-other-11111111-cccc claude auth login')
+            # Of several, this folder's.
+            Clear-Content (Join-Path $env:FAKE_SBX_DIR 'calls')
+            New-FakeSandbox "opencode-$key-dddd" 'running'
+            opencode-claude-login 6>$null
+            @(@(Get-SbxCall) -like 'exec *') | Should -Be @("exec -it opencode-$key-dddd claude auth login")
+        }
+
+        It "opencode-claude-login lists the sandboxes when it can't pick one, and takes a name" {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+            New-FakeSandbox "opencode-$key-aaaa" 'running'
+            New-FakeSandbox "opencode-$key-bbbb" 'running'
+            (opencode-claude-login 6>&1) -join "`n" | Should -Match "(?s)\[X\]\s+Several OpenCode sessions.*opencode-$key-aaaa.*opencode-$key-bbbb"
+            $LASTEXITCODE | Should -Be 1
+            (opencode-claude-login nope 6>&1) -join "`n" | Should -Match "(?s)\[X\]\s+nope isn't a running OpenCode sandbox.*opencode-$key-aaaa"
+            $LASTEXITCODE | Should -Be 1
+            & { $ErrorActionPreference = 'Continue'; opencode-claude-login --help 2>$null 6>$null }
+            $LASTEXITCODE | Should -Be 2
+            @(@(Get-SbxCall) -like 'exec *') | Should -BeNullOrEmpty
+            opencode-claude-login "opencode-$key-bbbb" 6>$null
+            $LASTEXITCODE | Should -Be 0
+            @(@(Get-SbxCall) -like 'exec *') | Should -Be @("exec -it opencode-$key-bbbb claude auth login")
+        }
+
+        It 'opencode-claude-login fails when the login or sbx ls does' {
+            $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'
+            . (Join-Path $RepoRoot 'agent-sandbox.ps1')
+            New-FakeSandbox "opencode-$key-aaaa" 'running'
+            New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'claude-login-fails') | Out-Null
+            (opencode-claude-login 6>&1) -join "`n" | Should -Match "\[X\]\s+The Claude login in opencode-$key-aaaa didn't finish.*again"
+            $LASTEXITCODE | Should -Be 1
+            New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'ls-fails') | Out-Null
+            (opencode-claude-login 6>&1) -join "`n" | Should -Match "\[X\]\s+Couldn't list the sandboxes"
+            $LASTEXITCODE | Should -Be 1
         }
 
         It 'copies nothing of it in or out when off' {

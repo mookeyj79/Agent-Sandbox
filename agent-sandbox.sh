@@ -22,7 +22,9 @@
 # AGENT_SANDBOX_CLAUDE_PERMISSION_MODE override the ones in sandbox/setup.sh; set one to "" or
 # "unset" to keep the sandbox's own setting.
 #   AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1   OpenCode uses your Claude subscription through
-#                                    claude-agent (docs/opencode.md: "Claude subscription")
+#                                    claude-agent (docs/opencode.md: "Claude subscription"), and
+#                                    there is one more command, if it's set before this file loads:
+#   opencode-claude-login [sandbox]    logs Claude in, in the OpenCode sandbox that's running
 #
 # Earlier sessions from every project are mounted read-only so the agent can look things up in them.
 #   AGENT_SANDBOX_SHARE_HISTORY=0   keep them out (this folder's own sessions are still restored)
@@ -429,7 +431,7 @@ _agent_sandbox_setup_said() {
     while IFS= read -r line; do
         case "$line" in
             claude-login-needed)
-                _agent_sandbox_warn "Claude isn't logged in in $1, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a second terminal and finish in the browser: sbx exec -it $1 claude auth login" ;;
+                _agent_sandbox_warn "Claude isn't logged in in $1, so OpenCode's claude-agent models won't work until it is; OpenCode starts anyway. To log in, run this in a new terminal and finish in the browser: opencode-claude-login (or: sbx exec -it $1 claude auth login)" ;;
             agent-updated) agent_updated=1 ;;
             *) printf '%s\n' "$line" ;;
         esac
@@ -490,6 +492,58 @@ _agent_sandbox_subscription_out() {
         _agent_sandbox_warn "Couldn't keep the Claude login from $1, so the next OpenCode sandbox may ask for a new one (sbx exec -it <sandbox> claude auth login)."
     fi
     rm -rf "$tmp"
+}
+
+# What opencode-claude-login runs: log Claude in, in the running OpenCode sandbox: $1 if given, else
+# the only one, else this folder's only one.
+_agent_sandbox_claude_login() {
+    if _agent_sandbox_reload_if_changed; then _agent_sandbox_claude_login "$@"; return; fi
+    local list boxes here box=""
+    case "${1-}" in -*) set -- "$1" extra ;; esac   # a flag isn't a sandbox name
+    if [ $# -gt 1 ]; then
+        _agent_sandbox_fail "opencode-claude-login takes at most a sandbox name. Run: opencode-claude-login [sandbox]"
+        return 2
+    fi
+    if ! command -v sbx >/dev/null 2>&1; then
+        _agent_sandbox_fail "'sbx' not found. See https://docs.docker.com/ai/sandboxes/install/"
+        return 127
+    fi
+    _agent_sandbox_log_open "opencode-claude-login${1:+ $1}"
+    if ! list="$(sbx ls 2>&1 </dev/null)"; then
+        _agent_sandbox_fail "Couldn't list the sandboxes; to see why, run: sbx ls"
+        _agent_sandbox_why "$list"
+        return 1
+    fi
+    # The table as the sweep reads it.
+    boxes="$(printf '%s\n' "$list" | tr -d '\r' | awk '$3 == "running" || $4 == "running" { print $1 }' | while read -r box; do
+        [ "$(_agent_sandbox_agent_of "$box")" != opencode ] || printf '%s\n' "$box"
+    done)"
+    if [ -z "$boxes" ]; then
+        _agent_sandbox_fail "No OpenCode session is running. Start opencode in a project and leave it open, then run opencode-claude-login in a new terminal."
+        return 1
+    fi
+    if [ -n "${1-}" ]; then
+        box="$(printf '%s\n' "$boxes" | grep -Fx -- "$1")"
+    else
+        box="$boxes"
+        if [ "$(printf '%s\n' "$box" | wc -l)" -gt 1 ]; then
+            here="opencode-$(_agent_sandbox_project_key "$(_agent_sandbox_here)")-"
+            box="$(printf '%s\n' "$boxes" | awk -v p="$here" 'index($0, p) == 1')"
+            [ "$(printf '%s\n' "$box" | wc -l)" -eq 1 ] || box=""
+        fi
+    fi
+    if [ -z "$box" ]; then
+        if [ -n "${1-}" ]; then _agent_sandbox_fail "$1 isn't a running OpenCode sandbox. Run opencode-claude-login with one of these:"
+        else _agent_sandbox_fail "Several OpenCode sessions are running. Run opencode-claude-login with one of these:"; fi
+        printf '%s\n' "$boxes" | sed 's/^/    /' >&2
+        return 1
+    fi
+    _agent_sandbox_say "Logging in to Claude in $box; finish in your browser"
+    if ! sbx exec -it "$box" claude auth login; then
+        _agent_sandbox_fail "The Claude login in $box didn't finish. If OpenCode is still starting, wait until it's open, then run opencode-claude-login again."
+        return 1
+    fi
+    _agent_sandbox_say "Claude is logged in. Exit OpenCode normally when you're done, which saves the login for later sandboxes"
 }
 
 # Save a sandbox's history into the store for its project: the agent's save step writes it to the
@@ -1188,5 +1242,10 @@ _agent_sandbox_define_commands() {
                 command $host \"\$@\"
             }"
     done
+    # With OpenCode on the Claude subscription only.
+    unset -f opencode-claude-login 2>/dev/null
+    if _agent_sandbox_subscription_on opencode; then
+        eval 'opencode-claude-login() { _agent_sandbox_claude_login "$@"; }'
+    fi
 }
 _agent_sandbox_define_commands

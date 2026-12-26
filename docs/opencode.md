@@ -35,7 +35,7 @@ $env:AGENT_SANDBOX_OPENCODE_MODEL = 'openai/gpt-5.6-luna'   # bash: export AGENT
 
 ## Claude subscription
 
-OpenCode can run on your Claude subscription instead of an API key, through its `claude-agent` models. The install turns this on when you answer yes; to turn it on by hand, set this in your profile and open a new terminal:
+OpenCode can run on your Claude subscription instead of an API key, through its `claude-agent` models. The install turns this on when you answer yes; to turn it on by hand, set this in your profile, above the line that loads `agent-sandbox`, and open a new terminal:
 
 ```powershell
 $env:AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION = '1'    # bash: export AGENT_SANDBOX_OPENCODE_CLAUDE_SUBSCRIPTION=1
@@ -45,9 +45,12 @@ Each OpenCode sandbox then gets Claude Code (installed once, about a minute, the
 
 To log in, the first time:
 
-1. Run `opencode` in a project. It prints a warning with a command like `sbx exec -it opencode-myproject-1a2b3c4d-x9k2 claude auth login`.
-2. Run that command in a second terminal, while OpenCode is open, and finish in your browser.
+1. Run `opencode` in a project and leave it open.
+2. In a new terminal, run `opencode-claude-login` and finish in your browser.
+3. Exit OpenCode normally when you're done, which saves the login.
 
-When OpenCode exits, the login is saved on your machine (beside the history store, in `agent-sandbox/claude-subscription`, under `%LOCALAPPDATA%` or `~/.local/share`), and later OpenCode sandboxes reuse it. Your host's own Claude login is never copied into a sandbox.
+`opencode-claude-login` is there only while the setting is on. It logs in to the OpenCode sandbox that's running. With several, it takes the one for the folder you're in, or lists them so you can name one: `opencode-claude-login <sandbox>`. Without the command, run the `sbx exec` line that OpenCode's start prints.
+
+The login is saved on your machine (beside the history store, in `agent-sandbox/claude-subscription`, under `%LOCALAPPDATA%` or `~/.local/share`), and later OpenCode sandboxes reuse it. Your host's own Claude login is never copied into a sandbox.
 
 **Known limit:** two OpenCode sandboxes open at once start from the same saved login, and when one refreshes it the other can be logged out. The next start then asks you to log in again.
