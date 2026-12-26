@@ -25,10 +25,11 @@ case "${1:-}" in
         log="$(mktemp)"
         setsid python3 "$(dirname "$0")/relay.py" "$port" "$now" </dev/null >"$log" 2>&1 &
         pid=$!
-        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        for _ in $(seq 50); do
+            kill -0 "$pid" 2>/dev/null || break
             sleep 0.1
-            running || continue
-            if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+            # Its own word for it: a connection could be answered by another program on the port.
+            if grep -qx listening "$log"; then
                 printf '%s %s\n' "$pid" "$now" > "$state"
                 rm -f "$log"
                 exit 0

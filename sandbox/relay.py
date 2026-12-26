@@ -34,6 +34,7 @@ async def main(listen, target):
         up_writer.close()
 
     server = await asyncio.start_server(connected, "0.0.0.0", listen)
+    print("listening", flush=True)   # share.sh waits for this
     async with server:
         await server.serve_forever()
 
