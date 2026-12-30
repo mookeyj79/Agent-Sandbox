@@ -10,6 +10,7 @@ The same steps the install runs, for systems it doesn't cover.
 
 ```powershell
 # 1. Tools. Then close ALL terminal windows and open a new one, so they're on your PATH.
+winget install -h Microsoft.PowerShell       # PowerShell 7, which the wrapper needs
 winget install -h Docker.sbx
 winget install -h Git.Git
 winget install -h GitHub.cli
@@ -22,7 +23,7 @@ sbx login                                    # Docker
 sbx policy init balanced                     # network policy
 sbx secret set github --command 'gh auth token'  # lets sandboxes git push and use gh
 
-# 4. Get the scripts and load the wrapper in every new terminal
+# 4. In PowerShell 7 (pwsh): get the scripts and load the wrapper in every new terminal
 git clone https://github.com/mookeyj79/Agent-Sandbox.git Agent-Sandbox
 if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force | Out-Null }
 Add-Content $PROFILE "`n. $PWD\Agent-Sandbox\agent-sandbox.ps1"
@@ -235,7 +236,7 @@ git clone https://github.com/mookeyj79/Agent-Sandbox.git Agent-Sandbox
 
 Choose your agents with `AGENT_SANDBOX_AGENTS`: the ids of the agents whose commands you want, separated by commas (`claude`, `opencode`, `codex`, `copilot`, `cursor`, `devin`, `docker-agent`, `droid`, `kiro`). Unset means `claude`. See [Agents](../README.md#-agents).
 
-**PowerShell:** add these lines to your profile (`notepad $PROFILE`), using the folder you cloned into:
+**PowerShell 7 (`pwsh`):** add these lines to its profile (`notepad $PROFILE`), using the folder you cloned into:
 
 ```powershell
 $env:AGENT_SANDBOX_AGENTS = 'claude,opencode'
