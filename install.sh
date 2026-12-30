@@ -186,7 +186,11 @@ SUDO_OPEN=""
 open_sudo() {
     [ -z "$SUDO_OPEN" ] && [ "$(id -u)" -ne 0 ] || return 0
     SUDO_OPEN=1
-    sudo -n true 2>/dev/null || sudo -v -p "$(marker 35 '?') Password for sudo: " || die "Sudo is needed to go on"
+    if ! sudo -n true 2>/dev/null; then
+        # Our own question and an empty one from sudo: sudo-rs puts any -p text inside its own
+        { printf '%s Password for sudo: ' "$(marker 35 '?')" >/dev/tty; } 2>/dev/null || true
+        sudo -v -p '' || die "Sudo is needed to go on"
+    fi
     (while sleep 60; do kill -0 "$$" 2>/dev/null && sudo -n true 2>/dev/null || exit 0; done) >/dev/null 2>&1 &
 }
 
