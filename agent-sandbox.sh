@@ -1146,6 +1146,15 @@ _agent_sandbox_sbx_said() {
     printf '%s\n' "$lines" | grep '^error:' | tail -n 1 | grep . || printf '%s\n' "$lines" | tail -n 1
 }
 
+# Whether `sbx create`'s output $2 says the Docker sign-in is missing or has expired, which no other
+# way of creating the sandbox gets past; says how to sign $1 (the agent) back in. It isn't done
+# here: signing out stops sbx's daemon, and other windows' sandboxes with it.
+_agent_sandbox_signed_out() {
+    [[ "$2" == *"not signed in to Docker"* ]] || return 1
+    _agent_sandbox_fail "Your Docker sign-in is missing or has expired. Run sbx logout, then sbx login, and start $1 again. sbx login alone can say you're signed in when you aren't. Signing out stops any sandboxes that are open."
+    _agent_sandbox_output "$2"
+}
+
 _agent_sandbox_kit_of() {
     printf '%s\n' "$1" | tr -d '\r' | sed -n 's/^[[:space:]]*Kit:[[:space:]].*@sha256:\([0-9a-f]\{12\}\).*/\1/p' | head -n 1
 }
@@ -1321,6 +1330,7 @@ _agent_sandbox_main() {
                 tag=""
             fi
         else
+            ! _agent_sandbox_signed_out "$id" "$out" || return 1
             # A workspace sbx refuses fails the kit's create too, which says why.
             [[ "$out" == *"overlaps Sandboxes configuration"* ]] ||
             _agent_sandbox_warn "Couldn't create $name from template $tag, so it starts from $id's kit instead and installs its tooling; the template is rebuilt afterwards. sbx said: $(_agent_sandbox_sbx_said "$out")"
@@ -1329,6 +1339,7 @@ _agent_sandbox_main() {
         fi
     fi
     if [ -z "$tag" ] && ! out="$(sbx create --no-input "${size[@]}" --name "$name" "$id" "$(_agent_sandbox_hostpath "$PWD")" "${mounts[@]}" 2>&1)"; then
+        ! _agent_sandbox_signed_out "$id" "$out" || return 1
         # sbx refuses a workspace that holds its own state: the home folder or anything above it.
         if [[ "$out" == *"overlaps Sandboxes configuration"* ]]; then
             _agent_sandbox_fail "$here can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $id from a project folder, or $id-local to run it on the host."

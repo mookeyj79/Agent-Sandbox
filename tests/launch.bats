@@ -263,6 +263,18 @@ host_claude() {
     [ -z "$(calls_matching '^exec ')" ]
 }
 
+@test "stops at once and says how to sign in when the Docker sign-in has expired" {
+    touch "$FAKE_SBX_DIR/signed-out"
+    run claude
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"[X] "*"sbx logout"*"sbx login"* ]]
+    [[ "$output" != *"Couldn't mount earlier sessions"* ]]
+    [[ "$output" != *"sbx version"* ]]
+    [ "$(calls_matching '^create ' | wc -l)" -eq 1 ]
+    [ -z "$(calls_matching '^log(in|out)')" ]
+    [ -z "$(calls_matching '^exec ')" ]
+}
+
 @test "keeps each agent's sandbox, stopped, when its history can't be saved" {
     local id rest name
     touch "$FAKE_SBX_DIR/save-fails"

@@ -207,6 +207,17 @@ Describe 'launch' {
         Get-SbxCall | Where-Object { $_ -like 'exec *' } | Should -BeNullOrEmpty
     }
 
+    It 'stops at once and says how to sign in when the Docker sign-in has expired' {
+        New-Item -ItemType File (Join-Path $env:FAKE_SBX_DIR 'signed-out') | Out-Null
+        $out = (claude 6>&1) -join "`n"
+        $out | Should -Match '\[X\]\s+.*sbx logout.*sbx login'
+        $out | Should -Not -Match "couldn't mount earlier sessions"
+        $out | Should -Not -Match 'sbx version'
+        @(Get-SbxCall | Where-Object { $_ -like 'create *' }) | Should -HaveCount 1
+        Get-SbxCall | Where-Object { $_ -match '^log(in|out)' } | Should -BeNullOrEmpty
+        Get-SbxCall | Where-Object { $_ -like 'exec *' } | Should -BeNullOrEmpty
+    }
+
     It 'sends a leftover sandbox to the longest id its name starts with' {
         # A test-only row, docker, ahead of docker-agent: no real id starts another one yet.
         $script:AgentSandboxAgents.Insert(1, 'docker', @{ Host = 'docker'; Defines = $true; Skills = 'kit'; Settings = @() })

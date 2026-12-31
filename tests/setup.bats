@@ -157,7 +157,7 @@ stub_installer() {
     # A PATH holding only what the script needs, so a real chromium, shellcheck, python3, pwsh, prek or pre-commit here is hidden.
     local sys="$BATS_TEST_TMPDIR/sys" cmd
     mkdir -p "$sys"
-    for cmd in bash sh awk cat chmod cp dirname env grep jq mkdir mv rm sed seq sleep sort tail tee timeout uname; do
+    for cmd in bash sh awk cat chmod cp dirname env grep jq mkdir mktemp mv rm sed seq sleep sort tail tee timeout uname; do
         ln -s "$(command -v "$cmd")" "$sys/$cmd"
     done
     PATH="$BATS_TEST_TMPDIR/bin:$sys"
@@ -563,6 +563,16 @@ exit 3
     run run_setup = = =
     [ "$status" -eq 0 ]
     [[ "$output" == *"git has no identity"* ]]
+    [[ "$output" != *"rejected"* ]]
+    [ -z "$(git config --global user.email)" ]
+}
+
+@test "GitHub rejects the token: setup still succeeds, and says pushes fail and what to run on the host" {
+    # As real gh does: the reply on stdout, the error on stderr.
+    printf '#!/bin/sh\necho "{\\"message\\": \\"Bad credentials\\"}"\necho "gh: Bad credentials (HTTP 401)" >&2\nexit 1\n' > "$BATS_TEST_TMPDIR/bin/gh"
+    run run_setup = = =
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[!] GitHub rejected this sandbox's token"*"git push"*"gh auth status"*"sbx secret set github --command 'gh auth token' -f"* ]]
     [ -z "$(git config --global user.email)" ]
 }
 

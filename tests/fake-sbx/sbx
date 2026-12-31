@@ -21,6 +21,8 @@ All state lives under $FAKE_SBX_DIR:
   skills-ls-fails            if present, `sbx skills ls` fails
   skills-cp-fails            if present, `sbx cp` to a sandbox's /tmp/agent-sandbox/skills fails
   create-fails-with-mounts   if present, `sbx create` with extra mounts fails
+  signed-out                 if present, `sbx create` fails as real sbx does when the Docker sign-in has
+                               expired, whatever `sbx login` and `sbx diagnose` say
   workspace-sensitive        if present, `sbx create` refuses the workspace, as real sbx does when it
                                holds sbx's own state (the home folder or above)
                              `sbx create` also fails, as the real one does with no one to answer, when
@@ -423,6 +425,10 @@ def main(argv):
         name = args[args.index("--name") + 1]
         agent = args[args.index("--name") + 2]
         extra = args[args.index("--name") + 4:]   # after: --name <name> <agent> <workspace>
+        if os.path.exists(os.path.join(STATE, "signed-out")):   # the real message
+            say(f'info: "{agent}" now ships as a kit; resolving docker.io/sbx/{agent}:latest')
+            print("error: not signed in to Docker\n  try: sbx login\n   or: sbx daemon restart", file=sys.stderr)
+            return 1
         # The SANDBOX section of the real output (docs/sbx-cli.md), shortened. sbx prints it before
         # it checks the image or the workspace, so a failed create prints it too.
         kit = read(os.path.join(STATE, f"kit-{agent}"), DEFAULT_KIT)

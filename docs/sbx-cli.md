@@ -227,6 +227,19 @@ sbx has no `whoami` or status command, and `sbx login --no-input` fails the same
 
 The sign-in itself worked: the install then finished and sandboxes started. Nothing here uses sbx's schedule service, so the warning can be ignored.
 
+**An expired sign-in still counts as signed in.** Captured with sbx 0.57.0 on Linux Mint, December 2026. `sbx login` said `You are signed in [username: <user>]`, with `warning: could not refresh sandbox policies in the running daemon; they will update within the next polling interval.`, and `sbx diagnose` said `Authentication — authenticated`, with `⊘ Daemon diagnostics — daemon requires auth for diagnostics`. But the daemon answered 401 (`token has expired: not signed in to Docker` in `daemon.log`), and every `sbx create` failed:
+
+```
+info: "claude" now ships as a kit; resolving docker.io/sbx/claude:latest
+error: not signed in to Docker
+  try: sbx login
+   or: sbx daemon restart
+```
+
+`sbx daemon restart` didn't help. `sbx logout`, then `sbx login`, did ([sbx #958](https://github.com/docker/sbx-releases/issues/958) is a similar report). The wrappers match on `not signed in to Docker`.
+
+**With no `github` secret, `GH_TOKEN` is still set.** On the same machine, `sbx secret ls` listed only `anthropic`, and in a sandbox `GH_TOKEN` held a 40-character placeholder: `gh api user` failed with `gh: Bad credentials (HTTP 401)`.
+
 `sbx diagnose` is what reports both the sign-in and the global network policy, in its CONNECTION section. It takes a few seconds:
 
 ```

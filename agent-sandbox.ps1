@@ -132,6 +132,17 @@ function Write-AgentSandboxOutput {
     elseif ($env:AGENT_SANDBOX_DEBUG -eq '1') { $text | ForEach-Object { Write-Host $_ } }
 }
 
+function Test-AgentSandboxSignedOut {
+    # Whether `sbx create`'s output says the Docker sign-in is missing or has expired, which no other
+    # way of creating the sandbox gets past; says how to sign in again. It isn't done here: signing
+    # out stops sbx's daemon, and other windows' sandboxes with it.
+    param([string]$Agent, [object[]]$Lines)
+    if (($Lines | Out-String) -notmatch 'not signed in to Docker') { return $false }
+    Write-AgentSandboxMessage 'X' "Your Docker sign-in is missing or has expired. Run sbx logout, then sbx login, and start $Agent again. sbx login alone can say you're signed in when you aren't. Signing out stops any sandboxes that are open."
+    Write-AgentSandboxOutput $Lines
+    return $true
+}
+
 # Skill-sync markers. Tests set the variable, as $HOME can't be moved for a PowerShell they start.
 $script:AgentSandboxStateDir      = if ($env:_AGENT_SANDBOX_STATE_DIR) { $env:_AGENT_SANDBOX_STATE_DIR } else { $HOME }
 $script:AgentSandboxSkillTimeoutSec = 120
@@ -1505,6 +1516,7 @@ function Invoke-AgentSandbox {
             }
         }
         else {
+            if (Test-AgentSandboxSignedOut $Agent $out) { return }
             # A workspace sbx refuses fails the kit's create too, which says why.
             $refused = ($out | Out-String) -match 'overlaps Sandboxes configuration'
             # sbx writes its error to stderr and the rest to stdout, so the error line isn't always last.
@@ -1516,6 +1528,7 @@ function Invoke-AgentSandbox {
         }
     }
     if (-not $tag) { $out = & sbx create --no-input @size --name $name $Agent $path @mounts 2>&1 }
+    if ($LASTEXITCODE -ne 0 -and (Test-AgentSandboxSignedOut $Agent $out)) { return }
     # sbx refuses a workspace that holds its own state: the home folder or anything above it.
     if ($LASTEXITCODE -ne 0 -and ($out | Out-String) -match 'overlaps Sandboxes configuration') {
         Write-AgentSandboxMessage 'X' "$path can't be a sandbox workspace: it holds sbx's own settings and credentials (your home folder, or a folder above it). Run $Agent from a project folder, or $Agent-local to run it on the host."
