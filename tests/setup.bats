@@ -542,6 +542,8 @@ exit 3
     grep -q '^- A hook blocks `rm -r` on the project folder' "$HOME/.claude/CLAUDE.md"
     grep -q '^# Working with the user$' "$HOME/.claude/CLAUDE.md"
     grep -q '^- End a turn that leaves work open with \*\*Recommended next step:\*\*' "$HOME/.claude/CLAUDE.md"
+    grep -q '^- Run as much of the work as possible in subagents' "$HOME/.claude/CLAUDE.md"
+    grep -q '^- Say when it is safe to clear the main chat' "$HOME/.claude/CLAUDE.md"
     grep -q '^- Every wait has a budget' "$HOME/.claude/CLAUDE.md"
 }
 

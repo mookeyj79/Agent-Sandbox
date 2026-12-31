@@ -253,6 +253,8 @@ RULES
 - End a turn that leaves work open with **Recommended next step:** the one action you would take next, and the reason it comes next, in the reply itself.
 - An action the user deferred ("no PRs yet", "not done") stays parked until they raise it again. Close the turn on the work in hand.
 - Every wait has a budget. When CI, a subagent or a background command runs past it, tell the user what is still running, for how long, and what you will do about it, before they ask. The `land` skill's `wait-ci.sh` gives CI waits their budget.
+- Run as much of the work as possible in subagents, when you have them: searches, reading many files or pages, anything with images, test and screenshot runs, and edits that split into independent parts. Each returns a short text report, not what it read. Aim to keep every context, the main chat's and each subagent's, under 200k tokens: split a job that would go over. A lookup of a call or two stays in the main chat.
+- Say when it is safe to clear the main chat's context. End a turn with **Safe to clear:** yes, or no and what still depends on this chat (a running subagent or command, an unmerged pull request, an unanswered question). Before saying yes, save what the next chat needs to memory, an issue or the repo, and stop or finish everything running.
 RULES
     } >> "$2"
 }
