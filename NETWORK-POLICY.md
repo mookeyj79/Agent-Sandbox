@@ -114,6 +114,24 @@ Then repeat the blocked list with `curl --noproxy '*'`. The first pass only test
 
 **Your machine:** if something listens on port 3000, you get its response. If nothing does, you get `sbx proxy: upstream request to localhost:3000 failed: ... actively refused it` (or `connection refused`). That also passes, because it means the proxy let the request through to your machine. A `Blocked by ...` message means a deny is still in place. Check `sbx policy ls` for leftover denies from [step 2](#2-already-applied-an-older-version-of-this-guide).
 
+## Allow UDP too
+
+An allow rule covers TCP only, and `sbx` keeps UDP egress behind an experimental setting. To open every public TCP and UDP destination to every sandbox, run these on your host, settings first:
+
+```bash
+sbx settings set platform.allowExperimentalFeatures true
+sbx settings set feature.udp-egress true
+sbx policy allow network --protocol tcp,udp "**"
+```
+
+The deny rules from [step 3](#3-apply-the-rules) cover UDP as well, because [a deny applies to both unless you narrow it](https://docs.docker.com/ai-governance/local/network-rules/). Apply them first if you haven't. UDP to your local network stays blocked whatever the rules say, so mDNS and SSDP discovery don't work from a sandbox. UDP that would have to go through an upstream proxy is blocked too.
+
+Check it with `sbx policy ls --protocol udp`. To turn UDP off again:
+
+```bash
+sbx settings set feature.udp-egress false
+```
+
 ## Allowing only some ports
 
 To open only the services you use instead of every port on your machine, use port-specific allows in place of the two localhost allows:
@@ -132,7 +150,7 @@ With `**` in place this makes no difference, because the wildcard may still allo
 - **Services on your machine:** every service listening on your machine's localhost is reachable from every sandbox. That includes databases, admin consoles, and anything that trusts localhost and skips authentication, such as a Docker or Kubernetes API, a local model server, or a dev tool with an unauthenticated control port. Deny specific ports you don't want reachable (see [Allowing only some ports](#allowing-only-some-ports)).
 - **Data leaving through a malicious page:** a web page can contain instructions aimed at Claude, and with the public internet open, anything in the workspace could be sent to any site. Keep secrets out of research projects where you can.
 - **GitHub access:** the proxy adds your GitHub token to requests, so a hijacked session could act on any repo the token can reach. `balanced` has this risk too. A narrowly scoped token limits the damage.
-- **Non-TCP traffic:** this isn't opened up by these rules. [Non-TCP protocols are blocked by default](https://docs.docker.com/ai/sandboxes/security/policy/).
+- **UDP:** these rules open TCP only. [Allow UDP too](#allow-udp-too) opens UDP. ICMP (`ping`) is always blocked.
 - **Organization policy:** if your organization manages Sandboxes, its rules can still block sites. Contact IT if they do.
 
 ## Undo

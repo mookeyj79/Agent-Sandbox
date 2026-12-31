@@ -262,16 +262,26 @@ RULES
 # already set is left alone.
 set_git_identity() {
     [ -n "$(git config --global user.email)" ] && return 0
-    local user id login name q='[.id, .login, (.name // .login)] | @tsv'
+    local user id login name why err q='[.id, .login, (.name // .login)] | @tsv'
+    err="$(mktemp)"
     # Stock macOS, where the tests also run, has no timeout(1).
     if command -v timeout >/dev/null 2>&1; then
-        user="$(timeout 30 gh api user --jq "$q" 2>/dev/null)" || user=""
+        user="$(timeout 30 gh api user --jq "$q" 2>"$err")" || user=""
     else
-        user="$(gh api user --jq "$q" 2>/dev/null)" || user=""
+        user="$(gh api user --jq "$q" 2>"$err")" || user=""
     fi
+    why="$(cat "$err")"
+    rm -f "$err"
     IFS=$'\t' read -r id login name <<< "$user"
     if [ -z "$id" ] || [ -z "$login" ]; then
-        warn "Couldn't read the GitHub account, so git has no identity. Set it by hand: git config --global user.name <name>; git config --global user.email <id>+<login>@users.noreply.github.com"
+        # The host's own git identity doesn't reach in here, so say where to run what.
+        local by_hand="To commit in this sandbox anyway, run in it (not on your machine): git config --global user.name <name>; git config --global user.email <id>+<login>@users.noreply.github.com"
+        if [[ "$why" == *"HTTP 401"* ]]; then
+            # Also what a sandbox gets when sbx has no github secret: the placeholder in GH_TOKEN.
+            warn "GitHub rejected this sandbox's token, so git push and gh fail and git has no identity. On your machine, check gh auth status (gh auth login if it fails), run sbx secret set github --command 'gh auth token' -f, then start the agent again. $by_hand"
+        else
+            warn "Couldn't read the GitHub account, so git has no identity. $by_hand"
+        fi
         return 0
     fi
     git config --global user.name "$name" &&

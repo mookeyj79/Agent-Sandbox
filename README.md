@@ -222,7 +222,7 @@ To allow every public site without asking, run this on your host. It's optional,
 sbx policy allow network "**"
 ```
 
-It applies to every sandbox, including new ones. With it on, an agent misled by a malicious page could send your project's files to any site. Add the deny rules in [`NETWORK-POLICY.md`](NETWORK-POLICY.md#3-apply-the-rules) as well, to keep sandboxes off the rest of your local network. To go back to approving sites:
+It applies to every sandbox, including new ones. With it on, an agent misled by a malicious page could send your project's files to any site. Add the deny rules in [`NETWORK-POLICY.md`](NETWORK-POLICY.md#3-apply-the-rules) as well, to keep sandboxes off the rest of your local network. UDP needs two more settings: see [Allow UDP too](NETWORK-POLICY.md#allow-udp-too). To go back to approving sites:
 
 ```bash
 sbx policy rm network --resource "**"
