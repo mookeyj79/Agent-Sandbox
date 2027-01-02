@@ -8,7 +8,7 @@
 # Whether everything install_tools installs is there.
 tools_installed() {
     local t
-    for t in chromium shellcheck file node npm bun bats gitleaks ffmpeg python3 pwsh prek pre-commit; do
+    for t in chromium shellcheck file node npm bun bats gitleaks ffmpeg resvg python3 pwsh prek pre-commit; do
         command -v "$t" >/dev/null 2>&1 || return 1
     done
     # Install-PSResource ignores XDG_DATA_HOME.
@@ -18,7 +18,7 @@ tools_installed() {
     python3 -c 'import yaml' 2>/dev/null
 }
 
-# Installs Chromium, ShellCheck, file, Node.js with npm, Bun, bats, gitleaks, ffmpeg, PyYAML,
+# Installs Chromium, ShellCheck, file, Node.js with npm, Bun, bats, gitleaks, ffmpeg, resvg, PyYAML,
 # PowerShell with Pester and PSScriptAnalyzer, and prek, which the image lacks, and Python 3 if it is
 # missing.
 # Prints "exit status 0" last on success.
@@ -42,7 +42,7 @@ install_tools() {
     # What projects keep reaching for; installing them mid-session draws auto mode's refusals.
     # nodejs-24, npm-12 (nodejs-24 comes without npm), bun and gitleaks are from the Docker
     # Hardened Images repo, the rest from Debian.
-    local pkgs="file nodejs-24 npm-12 bun bats gitleaks ffmpeg python3-yaml"
+    local pkgs="file nodejs-24 npm-12 bun bats gitleaks ffmpeg resvg python3-yaml"
     # shellcheck disable=SC2086  # one argument per package
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 $pkgs ||
         failed="$failed $pkgs"
