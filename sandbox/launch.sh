@@ -26,20 +26,31 @@ own_clipboard() {
     done
 }
 
+# Starts the agent's command behind terminal-relay.py, which drops ctrl-z: no shell in the sandbox
+# could bring a suspended agent back, so it would hang. Without a terminal there's no ctrl-z.
+run() {
+    if [ -t 0 ] && [ -t 1 ]; then
+        # -I keeps Python from loading modules out of this folder or the user's settings.
+        command -v python3 >/dev/null 2>&1 && exec python3 -I "$(dirname "$0")/terminal-relay.py" "$@"
+        echo "[!] python3 is missing, so ctrl-z will hang the agent: don't press it" >&2
+    fi
+    exec "$@"
+}
+
 case "$agent" in
-    claude) exec claude "$@" ;;
-    opencode) own_clipboard; exec opencode "$@" ;;
+    claude) run claude "$@" ;;
+    opencode) own_clipboard; run opencode "$@" ;;
     # The kits put these agents' no-prompt flags in the image's entrypoint, which `sbx exec`
     # skips (codex's is in its config instead), so they're given here.
-    codex) exec codex "$@" ;;
-    copilot) exec copilot --yolo "$@" ;;
-    cursor) exec cursor-agent --yolo "$@" ;;
-    devin) exec devin --permission-mode dangerous --respect-workspace-trust=false "$@" ;;
+    codex) run codex "$@" ;;
+    copilot) run copilot --yolo "$@" ;;
+    cursor) run cursor-agent --yolo "$@" ;;
+    devin) run devin --permission-mode dangerous --respect-workspace-trust=false "$@" ;;
     # Always Docker Agent's default agent, so its default model never changes. With Ollama set,
     # prepare also wrote an agent file on the server's models (setup.sh, add_ollama_docker_agent),
     # which the user runs by giving its path: docker-agent /home/agent/.agents/ollama.yaml
-    docker-agent) exec docker-agent run --yolo "$@" ;;
-    droid) exec droid --auto high "$@" ;;
-    kiro) exec kiro-cli chat --trust-all-tools "$@" ;;
+    docker-agent) run docker-agent run --yolo "$@" ;;
+    droid) run droid --auto high "$@" ;;
+    kiro) run kiro-cli chat --trust-all-tools "$@" ;;
     *) echo "[X] Unknown agent '$agent'; launch.sh can't start it" >&2; exit 2 ;;
 esac
