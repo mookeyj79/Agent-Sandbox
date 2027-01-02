@@ -17,7 +17,7 @@ setup() {
     printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/claude"
     chmod +x "$BATS_TEST_TMPDIR/bin/claude"
     # All the tooling (sandbox/tools.sh) already present, so the background install is skipped.
-    for t in chromium shellcheck file node npm bun bats gitleaks python3 pwsh prek pre-commit; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
+    for t in chromium shellcheck file node npm bun bats gitleaks ffmpeg python3 pwsh prek pre-commit; do printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/$t"; chmod +x "$BATS_TEST_TMPDIR/bin/$t"; done
     mkdir -p "$HOME/.local/share/powershell/Modules/Pester" "$HOME/.local/share/powershell/Modules/PSScriptAnalyzer"
     # Stand-in for `gh api user`: id, login and name, as the --jq in setup prints them.
     printf '#!/bin/sh\nprintf "123\\tocto\\tOcto Cat\\n"\n' > "$BATS_TEST_TMPDIR/bin/gh"
@@ -195,7 +195,7 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
     [[ "$output" != *"[!]"* ]]
     grep -q '^apt-get update$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 chromium shellcheck python3 libicu76$' "$BATS_TEST_TMPDIR/sudo.log"
-    grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 file nodejs-24 npm-12 bun bats gitleaks python3-yaml$' "$BATS_TEST_TMPDIR/sudo.log"
+    grep -q 'install -y --no-install-recommends -o DPkg::Lock::Timeout=300 file nodejs-24 npm-12 bun bats gitleaks ffmpeg python3-yaml$' "$BATS_TEST_TMPDIR/sudo.log"
     grep -q 'Install-PSResource Pester, PSScriptAnalyzer ' "$BATS_TEST_TMPDIR/pwsh.log"
     grep -q 'releases/download/v7.7.0/powershell-7.7.0-linux-' "$BATS_TEST_TMPDIR/curl.log"
     grep -q '^ln -sf /opt/microsoft/powershell/7/pwsh /usr/bin/pwsh$' "$BATS_TEST_TMPDIR/sudo.log"
@@ -215,7 +215,7 @@ tools_result() { tail -n 1 "$HOME/.cache/agent-sandbox/tools.log"; }
 @test "a failed apt install names what's missing" {
     stub_installer gitleaks
     run run_setup = = =
-    [[ "$output" == *"[!] Failed to install: file nodejs-24 npm-12 bun bats gitleaks python3-yaml."* ]]
+    [[ "$output" == *"[!] Failed to install: file nodejs-24 npm-12 bun bats gitleaks ffmpeg python3-yaml."* ]]
 }
 
 @test "a failed PowerShell module install still installs the rest and warns" {

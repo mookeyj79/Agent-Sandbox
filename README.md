@@ -155,7 +155,7 @@ Removing an agent only removes its commands in new terminals. Its saved history 
 - **A guard on `rm -r`:** a hook in Claude, and a plugin in OpenCode, stops the agent from recursively deleting the project folder, a folder at its top, or a git repo inside it.
 - **Plan usage in view:** Claude's status line and OpenCode's prompt footer show how much of your plan's 5-hour and weekly windows is used and when each resets (`5h 42% (1h20m) 7d 18% (3d4h)`). It's hidden for API keys and models with no plan.
 - **Commits as your GitHub noreply address**, so a push is never rejected for publishing a private email. Setup reads the account with `gh api user` and leaves an identity you already set.
-- **Common tools installed** before the agent starts: Chromium, Node.js with npm, Bun, Python 3, PowerShell with Pester and PSScriptAnalyzer, bats, ShellCheck, gitleaks and [prek](https://github.com/j178/prek). The first start of each agent installs them (about a minute and a half); later starts reuse a saved template.
+- **Common tools installed** before the agent starts: Chromium, Node.js with npm, Bun, Python 3, PowerShell with Pester and PSScriptAnalyzer, bats, ShellCheck, gitleaks, ffmpeg and [prek](https://github.com/j178/prek). The first start of each agent installs them (about a minute and a half); later starts reuse a saved template.
 - **Skills installed for you:** [Matt Pocock's and my own](#-skills), in every agent.
 
 ## <img src=".github/assets/icon-usage.png" width="40" alt=""> Usage
